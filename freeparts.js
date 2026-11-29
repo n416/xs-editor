@@ -15,7 +15,7 @@ export const E1 = { kind: 'extrude', op: 'add', color: '#c3c9d2', mirror: false,
   segments: 24, arrayCount: 1, arrayStep: [0, 0.15, 0], metal: 0.55, rough: 0.38, blockout: false, bone: 'auto', team: false, glow: null, pivot: 'auto', noHit: false, noHeight: false, gun: null, opacity: null, side: null, top: null, planes: null };
 
 // ---- 付く骨・回転の中心（機体エディタと同じ決まり） ----
-export const BONE_CHOICES = { auto: '自動（名前から）', head: '頭', torso: '胴', hips: '腰', arm: '腕（肩〜ひじ）', elbow: 'ひじの節（2 重関節）', fore: '前腕・手', leg: '太もも', knee: 'ひざの節（2 重関節）', shin: 'すね', foot: '足（足首から下）', cannon: '大砲の砲身', wing: '翼（背中・ゲームが開く）', skirt: 'スカート（腰の蝶番・脚に押されて開く）' };
+export const BONE_CHOICES = { auto: '自動（名前から）', head: '頭', torso: '胴', hips: '腰', arm: '腕（肩〜ひじ）', shoulder: '肩アーマー（肩関節で回る。動きの指定が無ければ上腕と一緒）', elbow: 'ひじの節（2 重関節）', fore: '前腕・手', leg: '太もも', knee: 'ひざの節（2 重関節）', shin: 'すね', foot: '足（足首から下）', cannon: '大砲の砲身', wing: '翼（背中・ゲームが開く）', skirt: 'スカート（腰の蝶番・脚に押されて開く）' };
 export const PIVOT_CHOICES = { auto: '自動（名前から）', none: 'なし', head: '頭', torso: '胴', arm: '腕（肩）', fore: '前腕（ひじ）', leg: '太もも（股関節）', shin: 'すね（ひざ）', cannon: '大砲（付け根）', skirt: 'スカート（蝶番）' };
 const BONE_RULES = [
   ['hips', /キャタピラ|履帯|車体|転輪|起動輪|誘導輪/],
@@ -30,7 +30,7 @@ const BONE_RULES = [
 ];
 const PIVOT_RULES = [['arm', /肩関節/], ['fore', /^ひじ$|ひじ関節/], ['leg', /股関節/], ['shin', /ひざ関節|^ひざ$/], ['foot', /^足首$|足首関節|足首の関節/], ['head', /^首$/], ['torso', /^腹$|腹のフレーム|旋回/],
   ['cannon', /(大砲|キャノン|砲).*(付け根|台座|基部)|砲架/], ['skirt', /スカートの蝶番/]];
-const JOINT_PARENT = { arm: 'torso', fore: 'arm', leg: 'hips', shin: 'leg', foot: 'shin', head: 'torso', torso: 'hips', cannon: 'torso', wing: 'torso', skirt: 'hips' };
+const JOINT_PARENT = { arm: 'torso', shoulder: 'torso', fore: 'arm', leg: 'hips', shin: 'leg', foot: 'shin', head: 'torso', torso: 'hips', cannon: 'torso', wing: 'torso', skirt: 'hips' };
 const GUN_RE = /ライフル|銃|マガジン|マズル/, BAZOOKA_RE = /バズーカ/, CANNON_RE = /大砲|キャノン|砲身/, GLOW_RE = /目|センサー|バイザー|アイ/, TRACK_RE = /キャタピラ|履帯/;
 /** 回転の中心になる部品か（どの関節の）。ならなければ null */
 export const pivotOfPart = p => {
@@ -88,7 +88,7 @@ export const isGunPart = p => p.gun ?? GUN_RE.test(p.name ?? '');
 export const isHeldPart = p => isGunPart(p) || BAZOOKA_RE.test(p.name ?? '');
 export const isGlowPart = p => p.glow ?? GLOW_RE.test(p.name ?? '');
 /** 書き出しの骨の名前（左右つき：forearm_r・arm_l・skirt_front_l など）。部品の bone にこの形で入っている物がある（見本の武器 samples/w_*.json は forearm_r） */
-const SIDED_BONE = /^(arm|elbow|forearm|leg|knee|shin|foot)_([lr])$/;
+const SIDED_BONE = /^(arm|shoulder|elbow|forearm|leg|knee|shin|foot)_([lr])$/;
 /** Ver2 の画面で入れる骨の入れ物：組 g と、その形の真ん中の x（機体の左が +x）。
  *  g が左右つきの骨の名前なら、その骨の入れ物（左右も名前のとおり）。
  *  （2026-11-15 までは知らない名前として胴に入れていて、見本の銃が肘・前腕を動かしても手に付いて行かなかった。issue #693） */
@@ -96,7 +96,7 @@ export const holderKey = (g, cx) => {
   const m = SIDED_BONE.exec(g);
   if (m) return `${m[1] === 'forearm' ? 'fore' : m[1]}_${m[2]}`;
   if (/^skirt_/.test(g)) return 'hips';
-  return ['arm', 'elbow', 'fore', 'leg', 'knee', 'shin', 'foot'].includes(g) ? `${g}_${cx >= 0 ? 'l' : 'r'}` : g === 'head' ? 'headw' : g === 'hips' || g === 'skirt' ? 'hips' : 'torso';
+  return ['arm', 'shoulder', 'elbow', 'fore', 'leg', 'knee', 'shin', 'foot'].includes(g) ? `${g}_${cx >= 0 ? 'l' : 'r'}` : g === 'head' ? 'headw' : g === 'hips' || g === 'skirt' ? 'hips' : 'torso';
 };
 
 // ---- 機体エディタの部品 ⇔ ブロック ----
@@ -191,7 +191,7 @@ export function headOf(parts, boxOf) {
 const SKIRT_BONES = ['skirt_front_l', 'skirt_front_r', 'skirt_back_l', 'skirt_back_r'];
 /** 機体エディタの骨の名前：組 g と、その形の真ん中の x・z */
 export const sidedName = (g, cx, cz = 0) => (g === 'skirt' ? `skirt_${cz >= 0 ? 'front' : 'back'}_${cx >= 0 ? 'l' : 'r'}`
-  : ['arm', 'elbow', 'leg', 'knee', 'shin', 'foot', 'fore', 'wing'].includes(g) ? `${g === 'fore' ? 'forearm' : g}_${cx >= 0 ? 'l' : 'r'}` : g);
+  : ['arm', 'shoulder', 'elbow', 'leg', 'knee', 'shin', 'foot', 'fore', 'wing'].includes(g) ? `${g === 'fore' ? 'forearm' : g}_${cx >= 0 ? 'l' : 'r'}` : g);
 /**
  * 自由な機体の、骨が回る中心（機体の座標）。機体エディタの書き出しと同じ決め方：骨ごとの形の範囲から。関節の部品（肩関節・ひじ・股関節・ひざ・首 など）が
  * あればその中心。取り込んだ形（スキン）は、その骨組み（rig）の点。
@@ -211,7 +211,8 @@ export function freeJoints(pieces, rigs = []) {
   at.torso = new V(0, B('torso')?.min.y ?? at.hips.y + 0.05 * H, B('torso') ? ctr(B('torso')).z : 0);
   at.head = new V(0, B('head')?.min.y ?? whole.max.y - 0.1 * H, B('head') ? ctr(B('head')).z : 0);
   for (const s of ['l', 'r']) {
-    const sign = s === 'l' ? 1 : -1, a = B('arm_' + s), l = B('leg_' + s), k = B('shin_' + s), ft = B('foot_' + s), f = B('forearm_' + s);
+    // （肩アーマーの骨の形も、上腕の形と合わせて肩の点を決める：肩アーマーを別の骨にしても、肩の点は動かない。issue 1376）
+    const sign = s === 'l' ? 1 : -1, a = armBox(B, s), l = B('leg_' + s), k = B('shin_' + s), ft = B('foot_' + s), f = B('forearm_' + s);
     at['arm_' + s] = a ? new V(sign * (Math.min(Math.abs(a.min.x), Math.abs(a.max.x)) + 0.15 * (a.max.x - a.min.x)), a.max.y - 0.18 * (a.max.y - a.min.y), ctr(a).z) : new V(sign * 0.25 * H, at.head.y - 0.1 * H, 0);
     at['leg_' + s] = l ? new V(ctr(l).x, l.max.y - 0.05 * (l.max.y - l.min.y), ctr(l).z) : new V(sign * 0.08 * H, at.hips.y, 0);
     at['shin_' + s] = k ? new V(ctr(k).x, k.max.y - 0.08 * (k.max.y - k.min.y), ctr(k).z) : new V(at['leg_' + s].x, at['leg_' + s].y - 0.25 * H, 0);
@@ -230,5 +231,8 @@ export function freeJoints(pieces, rigs = []) {
   if (found.leg_l && found.leg_r) at.hips = new V(0, (at.leg_l.y + at.leg_r.y) / 2, (at.leg_l.z + at.leg_r.z) / 2);
   // 取り込んだ形：骨組みの点
   for (const { rig, M } of rigs) for (const [name, p] of Object.entries(rig ?? {})) if (Array.isArray(p)) at[name] = new V(...p).applyMatrix4(M);
+  for (const s of ['l', 'r']) at['shoulder_' + s] = at['arm_' + s].clone();   // （肩アーマーは肩の点で回る、issue 1376）
   return at;
 }
+/** 肩の点を決める形の範囲：上腕と肩アーマー（issue 1376）の骨の形を合わせた物。どちらも無ければ null */
+export const armBox = (B, s) => { const a = B('arm_' + s), sh = B('shoulder_' + s); return a && sh ? a.clone().union(sh) : a ?? sh ?? null; };
