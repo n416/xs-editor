@@ -155,6 +155,8 @@ const torsoJ = joint(root, [0, S.belly.y, 0]);
 const headJ = joint(torsoJ.inner, [0, S.neck.y, 0]);   // 自由な部品（機体エディタの形式）の頭：首の付け根で回る。中は体の座標のまま
 // 頭の入れ物：頭のパーツは頭の座標のまま入れ、入れ物が首の上へ縮めて置く（placeHead）。首の関節の中に入れ、ゲームの首と同じく首の付け根で回る（issue 1328）
 const headHolder = new THREE.Group(); headJ.inner.add(headHolder);
+// 頭のパーツのうち部位「首」の物：頭と同じ置き方で、胴に付く（首と一緒には回らない）。ゲームの書き出しと同じ（unitparts.js unitParts：首は骨 torso。issue 1362）
+const neckHolder = new THREE.Group(); torsoJ.inner.add(neckHolder);
 const armJ = { l: joint(torsoJ.inner, SHOULDER_AT), r: joint(torsoJ.inner, [-SHOULDER_AT[0], SHOULDER_AT[1], SHOULDER_AT[2]]) };
 const ELBOW = s => [s * (SHOULDER_AT[0] + 0.13), SHOULDER_AT[1] - 0.55, 0];
 const foreJ = { l: joint(armJ.l.inner, ELBOW(1)), r: joint(armJ.r.inner, ELBOW(-1)) };
@@ -166,7 +168,7 @@ const kneeJ = { l: joint(legJ.l.inner, up(KNEE(1), KNEE_AXES[0])), r: joint(legJ
 const shinJ = { l: joint(legJ.l.inner, KNEE(1)), r: joint(legJ.r.inner, KNEE(-1)) };
 const ANKLE = s => [s * LEG_AT[0], LEG_AT[1] - 0.87, LEG_AT[2]];   // 足首（ひざの中心の 0.87 下）
 const footJ = { l: joint(shinJ.l.inner, ANKLE(1)), r: joint(shinJ.r.inner, ANKLE(-1)) };
-const itemsIn = { head: headHolder, headw: headJ.inner, foot_l: footJ.l.inner, foot_r: footJ.r.inner, hips: root, torso: torsoJ.inner, arm_l: armJ.l.inner, arm_r: armJ.r.inner, elbow_l: elbowJ.l.inner, elbow_r: elbowJ.r.inner, fore_l: foreJ.l.inner, fore_r: foreJ.r.inner,
+const itemsIn = { head: headHolder, neck: neckHolder, headw: headJ.inner, foot_l: footJ.l.inner, foot_r: footJ.r.inner, hips: root, torso: torsoJ.inner, arm_l: armJ.l.inner, arm_r: armJ.r.inner, elbow_l: elbowJ.l.inner, elbow_r: elbowJ.r.inner, fore_l: foreJ.l.inner, fore_r: foreJ.r.inner,
   leg_l: legJ.l.inner, leg_r: legJ.r.inner, knee_l: kneeJ.l.inner, knee_r: kneeJ.r.inner, shin_l: shinJ.l.inner, shin_r: shinJ.r.inner,
   shield: foreJ.l.inner };   // 付ける骨「盾」の部品：左の前腕と一緒に動く（ゲームでは、その XS の盾として左手に持つ。盾の欄）
 /** 関節の入れ物の位置を p に（回る中心も p） */
@@ -259,6 +261,49 @@ function placeFreeJoints() {
     if (carried('foot_' + s)) moveJoint(footJ[s], P('foot_' + s));
   }
 }
+/**
+ * 首の関節（headJ）の回る中心を、ゲーム用に書き出した模型の head の骨と同じ所に置く（issue 1362：WonD さん 2026-11-29「関節位置が違いそうです」。
+ * 前は標準の骨格の [0, S.neck.y, 0] のままで、測ると .glb の head の骨から 18〜52 cm 離れていた：tools/v2neckpivottest.ts）。
+ * 決め方は xsengine.js jointPositions の head と同じ：回転の中心が「頭」のブロック（「自動」で名前が「首」）があれば、その 1 つずつの真ん中の平均。
+ * 無ければ、頭と一緒に回る物（首の関節の中の形）の箱の、いちばん下の高さ・前後の真ん中（左右は 0）。どちらも無い（仮の頭だけ）なら標準の骨格のまま。
+ * 首の長さ・頭の前後・頭の大きさの調整、脚の長さで体が上がった分は、置いた形に入っているので付いてくる。
+ * 測るのは立った姿勢で（関節の回りを一度外して測り、戻す）。座標は体（root）の中
+ */
+const POSE_JOINTS = () => [torsoJ, headJ, ...['l', 'r'].flatMap(s => [armJ[s], foreJ[s], elbowJ[s], legJ[s], kneeJ[s], shinJ[s], footJ[s]])];
+function placeHeadJoint() {
+  const js = POSE_JOINTS(), keep = js.map(j => [j.outer.quaternion.clone(), j.outer.position.clone()]);
+  for (const j of js) { j.outer.quaternion.identity(); j.outer.position.set(...j.at); }
+  root.updateMatrixWorld(true);
+  const toRoot = root.matrixWorld.clone().invert(), M = new THREE.Matrix4(), v = new THREE.Vector3();
+  // （形の頂点を体の座標へ移した、ぴったりの箱。書き出しも、置き方を焼いた形の箱で決める。回した形の箱を移すと箱が膨らみ、jg2 の頭で 4 cm 下へずれた）
+  const boxOf = o => { const P = o.geometry.attributes.position; if (!P?.count) return null; M.multiplyMatrices(toRoot, o.matrixWorld); const b = new THREE.Box3();
+    for (let i = 0; i < P.count; i++) b.expandByPoint(v.fromBufferAttribute(P, i).applyMatrix4(M)); return b; };
+  // （書き出しは、パージで外れる物・ロマン砲変形の物を除いた体で関節を決める：exportGame0 の body。ここでも数えない）
+  const off = new Set();
+  items.forEach((it, i) => { const g = groups[i]; if (!g || !(it.purge || it.roman)) return; for (const t of [g, ...g.userData.extra.values()]) t.traverse(o => off.add(o)); });
+  const counts = o => o.isMesh && o.userData.pc && !o.userData.pc.purge && !off.has(o);
+  // 回転の中心が「頭」のブロック（xsengine.js pivotOf と同じ：「自動」なら名前「首」）。体のどこにあっても数える。
+  // 頭のパーツのブロックは、部位「首」のパーツの「頭」の物だけ（書き出す時、unitparts.js unitParts がほかの頭のブロックを「なし」にし、名前に「頭・」を付ける）
+  const pivotHead = (pc, o) => {
+    for (let p = o; p && p !== root; p = p.parent) if (p === headHolder || p === neckHolder) return p === neckHolder && pc.pivot === 'head';
+    return pc.pivot === 'head' || ((!pc.pivot || pc.pivot === 'auto') && /^首$/.test(pc.name ?? ''));
+  };
+  const hubs = [];
+  root.traverse(o => { if (counts(o) && pivotHead(o.userData.pc, o)) { const b = boxOf(o); if (b) hubs.push(b.getCenter(new THREE.Vector3())); } });
+  // 頭と一緒に回る物：首の関節の中の形（頭の入れ物・自由な部品の頭）
+  const head = new THREE.Box3();
+  headJ.outer.traverse(o => { if (!counts(o)) return; const b = boxOf(o); if (b) head.union(b); });
+  for (let i = 0; i < js.length; i++) { js[i].outer.quaternion.copy(keep[i][0]); js[i].outer.position.copy(keep[i][1]); }
+  let p = null;
+  if (hubs.length) { v.set(0, 0, 0); for (const c of hubs) v.add(c); v.multiplyScalar(1 / hubs.length); p = v.toArray(); }
+  else if (!head.isEmpty()) p = [0, head.min.y, (head.min.z + head.max.z) / 2];
+  if (!p) p = [0, S.neck.y, 0];
+  // （回っている間に置き場だけ変える：回りはそのまま、回る中心を新しい所へ）
+  const q = headJ.outer.quaternion.clone();
+  moveJoint(headJ, p.map(x => round(x, 5)));
+  headJ.outer.quaternion.copy(q);
+  root.updateMatrixWorld(true);
+}
 /** 自由な部品（機体エディタの形式）の Group：形 1 個ずつ（ミラー・繰り返しの写しごと）を、付く骨の入れ物（userData.extra）へ分ける。腰に付くものは g そのもの */
 const draftMat = new THREE.MeshStandardMaterial({ color: 0x5fa8ff, transparent: true, opacity: 0.28, depthWrite: false, roughness: 0.9, metalness: 0 });
 function freeGroup(item, index, def) {
@@ -338,7 +383,8 @@ const BONE_HOLDER = { head: 'headw' };
 const canPickBone = it => !!it && !isHead(it.part) && !byId[it.part]?.free;
 /** 置いた部品を入れる骨の入れ物（腕・脚の骨は置いた x の向きで左右） */
 const holderFor = (b, item) => itemsIn[b] ?? (SIDED.includes(b) ? itemsIn[`${b}_${sideOf(item)}`] : root);
-const holderOf = item => holderFor(item.bone ? BONE_HOLDER[item.bone] ?? item.bone : boneOf(byId[item.part]), item);
+const isNeckItem = item => isHead(item.part) && byId[item.part]?.cat === '首';
+const holderOf = item => (isNeckItem(item) ? neckHolder : holderFor(item.bone ? BONE_HOLDER[item.bone] ?? item.bone : boneOf(byId[item.part]), item));
 /** 置いたパーツを Group に写す。腕・脚のパーツは、寸法の調整（関節の間の長さ）を掛けた置き方で（fitItem） */
 // 置いたパーツの形態（issue #810、v2-forms.js itemFormDelta）：今見せている形態 { from, to, el }（showFormNow が入れる。null は形態 1）。
 // el は切り替えてからのミリ秒（切り替え中でなければ Infinity）。パーツごとの途中 t は、その遅れ（issue #813 formDelayOf）を引いて出す
@@ -628,7 +674,7 @@ document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => setVie
 const headShell = () => headShellIn(items);
 /** 頭の入れ物の置き方（unitparts.js の headPlace）：{ k, at }。体の座標 = at + k · 頭の座標 */
 const headPlace = () => headPlaceIn(items, adj);
-function placeHead() { const { k, at } = headPlace(); headHolder.scale.setScalar(k); headHolder.position.set(...at); }
+function placeHead() { const { k, at } = headPlace(); for (const h of [headHolder, neckHolder]) { h.scale.setScalar(k); h.position.set(...at); } }
 function rebuild() {
   endFlash();
   rebuildMain();
@@ -673,6 +719,7 @@ function rebuildMain() {
   placeLegJoints();
   placeHead();
   placeFreeJoints();
+  placeHeadJoint();
   attachGizmo();
   renderList();
   fillFields();
@@ -855,7 +902,7 @@ const BONE_WORD = { hips: '腰', torso: '胴', head: '頭', arm: '上腕', elbow
 function holderName(h, it) {
   if (it.bone === 'shield' && h === itemsIn.shield) return 'shield';
   const k = Object.keys(itemsIn).find(n => n !== 'shield' && itemsIn[n] === h) ?? 'hips';
-  return k === 'headw' ? 'head' : k;
+  return k === 'headw' || k === 'neck' ? 'head' : k;   // （頭のパーツの首も、選ぶ時は頭のまま：issue 1362 で胴に付く入れ物に分けた）
 }
 /** 置いたパーツ i の形が入っている骨と、その形の数（Map。形の多い順）。組み上がっていなければ空 */
 function bonesOf(i) {
@@ -2517,7 +2564,7 @@ async function exportGame0(id, onStep, opt = {}) {
     await X.applyUnit(bakeForm(unitDoc(), opt.form, blockBox, { shape: true }), { weaponHand: w.hand_r });
     form = (await X.exportNow(id, true, { frame, formWhen: formWhenOf(adj), formKind: formKindOf(adj, 2) })).glb;   // （変形の種類：issue 1036。ゲームは 'flyUp' の時に倒さない：issue 1201）   // （ゲームで形態 2 になる時：模型の xs 節の extras）
   }
-  return { ...out, purged, form, floating: chk.floating, loose: chk.loose, depths: chk.depths, weapons: applied.weapons, own };
+  return { ...out, purged, form, floating: chk.floating, loose: chk.loose, depths: chk.depths, weapons: applied.weapons, own, frame: body ?? frame };   // （frame：関節の位置。検査が首の回る中心と比べる：tools/v2neckpivottest.ts）
 }
 const GAME_LIMIT = [30000, 5000, 800];
 $('#bGame').onclick = async () => {
@@ -3294,7 +3341,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'c6fbbc6';
+const BUILD = 'd155009';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
