@@ -1571,7 +1571,8 @@ function buildGameModel(opt = {}) {
       if (Q.some((v, i) => v !== (i % 4 === 3 ? 1 : 0))) g.setAttribute('skinq', new THREE.Float32BufferAttribute(Q, 4));   // (glTF: _SKINQ, read back as _skinq; only when a piece has a frame of its own)
       // (ロマン砲変形、issue #795：glTF の _ROMAN、ゲームは _roman で読む。印のある部品がある物だけ。client/src/roman.ts が撃ち切った武器のスロットで三角形を隠す・出す)
       if (lods[0].some(pc => pc.part.roman)) g.setAttribute('roman', new THREE.Float32BufferAttribute(R, 1));
-      const merged = mergeVertices(g, 1e-5);   // share identical corners: same look, far smaller file
+      // share identical corners: same look, far smaller file（opt.noMerge：まとめない。形態 2 も書き出す時、形どうしをそろえて後でまとめる：xs-editor/v2-weld.js、issue 1360）
+      const merged = opt.noMerge ? g : mergeVertices(g, 1e-5);
       const glowColor = cls === 'glow' ? new THREE.Color(list[0].part.color) : null;
       const mat = new THREE.MeshStandardMaterial({
         name: (cls === 'team' ? 'team_color' : cls === 'glow' ? `glow_${[...groups.keys()].indexOf(key)}` : cls) + sfx,

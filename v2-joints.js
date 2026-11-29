@@ -119,12 +119,13 @@ export function kidPlace({ Pr, Lr1, Lrn, J, Pc, Lc1 }) {
 // 270° は 0 → 270 と大回りに、−90° は反対の向きに回る（回す向き・大回りは値の符号と大きさで決まる）。
 // 形態の端（進み 0・1）は形態 from・to の置き方そのもの（保存した形態のずれは、丸めの分だけ違う：位置 0.1 mm・角度 0.01° まで）。
 // ジョイントの遅れは、ジョイントの値の動き出しを遅らせる（つながったパーツは、その間も付け根に付いたまま動く）。
-// エディタとみんなの機体の中の切り替えだけで、ゲームの形態 2 への移り方（頂点ごとの補い、client/src/models.ts axisMorph）は変えていない
+// ゲームの形態 2 への移り方（頂点ごとの補い、client/src/models.ts axisMorph）にも、書き出す時にこの途中の形をいくつか焼いて入れる（v2-midform.js・v2-weld.js、
+// v2.js midDocAt）：ゲームは途中の形の間をまっすぐ動かすので、270° も大回りに回る。遅れは入らない（ゲームの形態の移り方は 1 つの進みで全部が動く）
 /** ジョイント j の、形態 from → to の途中の値（k：つながる物の進み 0〜1） */
 export const jointValueAt = (j, from, to, k) => jointValue(j, from) + (jointValue(j, to) - jointValue(j, from)) * k;
 const _be = new THREE.Euler();
 /** ブロック pc の、形態 from → to の途中 k の { p, q }（v2-forms.js look・showForms と同じ補い方。ミラーの写しは返さない） */
-function blockLerp(pc, from, to, k) {
+export function blockLerp(pc, from, to, k) {
   const at = n => { const f = n > 1 ? pc?.forms?.[n] : null, p = f?.p ?? [0, 0, 0], r = f?.r ?? [0, 0, 0]; return { p: new THREE.Vector3(...p), q: new THREE.Quaternion().setFromEuler(_be.set(r[0] * D, r[1] * D, r[2] * D, 'XYZ')) }; };
   const a = at(from), b = at(to);
   return { p: a.p.lerp(b.p, k), q: a.q.slerp(b.q, k) };

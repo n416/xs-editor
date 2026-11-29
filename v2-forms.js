@@ -82,9 +82,13 @@ const mirroredMesh = o => !!o.userData.pc?.mirror && (o.userData.inst ?? 0) % 2 
  * { p: Vector3（位置に足す）, q: Quaternion（向きの後ろに掛ける）, s: 拡大に掛ける数（出さない形態へ 0 まで縮む） }
  */
 export function itemFormDelta(it, view) {
-  if (!it?.forms || !view || (view.from === 1 && view.to === 1)) return null;
-  const k = ease(Math.min(1, Math.max(0, view.t))), qb = new THREE.Quaternion(), q = new THREE.Quaternion();
-  const a = look(it, view.from, false, q), b = look(it, view.to, false, qb);
+  return view ? itemFormAt(it, view.from, view.to, ease(Math.min(1, Math.max(0, view.t)))) : null;
+}
+/** 置いたパーツ it の、形態 from → to の進み k（ease した後の 0〜1）のずれ（itemFormDelta と同じ形。ゲームへ書き出す途中の形にも使う：v2.js midDocAt） */
+export function itemFormAt(it, from, to, k) {
+  if (!it?.forms || (from === 1 && to === 1)) return null;
+  const qb = new THREE.Quaternion(), q = new THREE.Quaternion();
+  const a = look(it, from, false, q), b = look(it, to, false, qb);
   return { p: a.p.lerp(b.p, k), q: q.slerp(qb, k), s: Math.max(a.s + (b.s - a.s) * k, 1e-4) };
 }
 // 噴射口の部品・炎の点（parts/back/jetshield.js）は、形態ごとに炎を出さない事もできる（issue #812、テスター ポッチャさん

@@ -27,7 +27,9 @@ import { initShare } from './v2-share.js';
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
 import { initPartEdit } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
-import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, FORM_WHEN, formWhenOf, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms } from './v2-forms.js';
+import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, FORM_WHEN, formWhenOf, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms } from './v2-forms.js';
+import { addMidShapes, midKs } from './v2-midform.js';
+import { weldShapes } from './v2-weld.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix } from './partgeo.js';
 import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
@@ -39,7 +41,7 @@ import { fitTiltBoth, tilted, TILT_GRID } from './kneetilt.js';
 import { autoFix } from './v2-autofix.js';
 import { P, XH, XL, YH, YL, ZH, ZL, box } from './xsasm-lib.js';
 import { JET_R, JET, FX_KINDS, FX_WHEN, FX_N, FX_S, fxOf, STOW_KINDS } from './parts/back/jetshield.js';
-import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, makeJointLinks, jointRowMarks, dropJoint } from './v2-joints.js';
+import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, blockLerp, makeJointLinks, jointRowMarks, dropJoint } from './v2-joints.js';
 import { byId, register, boneOf as boneOf0, SIDED, sideOf, hasLink as hasLinkIn, bodyParts, fitItem, jointsOf, kneeAxesOf, SEG, ADJ0 } from './bodyparts.js';
 
 const $ = s => document.querySelector(s);
@@ -1168,17 +1170,61 @@ let midMemo = new Map();
 // （window.__jointMidOff = true で前のやり方：ずらす・回すを別々に補う。比べる用。client/src/skinsphere.ts の __skinSphereOff に合わせた）
 function jointMidDelta(it) {
   if (!itemView || itemView.from === itemView.to || !it?.jt || PE.active() || window.__jointMidOff) return null;
-  if (midMemo.has(it)) return midMemo.get(it);
-  midMemo.set(it, null);   // （輪になったつながりでも止まる）
+  return jointMidAt(it, itemView.from, itemView.to, x => formEase(Math.min(1, Math.max(0, viewOf(x).t))), midMemo);
+}
+/** つながったパーツ it の、形態 from → to の途中のずれ（jointMidDelta の中身）。kOf(パーツ)：そのパーツの進み（ease した後の 0〜1）、memo：1 回の中の覚え */
+function jointMidAt(it, from, to, kOf, memo) {
+  if (from === to || !it?.jt) return null;
+  if (memo.has(it)) return memo.get(it);
+  memo.set(it, null);   // （輪になったつながりでも止まる）
   const hit = jointById(items, it.jt), rt = hit?.it, ri = rt ? items.indexOf(rt) : -1, ci = items.indexOf(it);
   const Pr = ri >= 0 ? parentWorld(ri) : null, Pc = ci >= 0 ? parentWorld(ci) : null;
   if (!hit || !Pr || !Pc) return null;
-  const r1 = formPlace(rt, 1, false), dr = (rt.jt && jointMidDelta(rt)) || itemFormDelta(rt, viewOf(rt));
+  const r1 = formPlace(rt, 1, false), dr = (rt.jt && jointMidAt(rt, from, to, kOf, memo)) || itemFormAt(rt, from, to, kOf(rt));
   const Lrt = dr ? new THREE.Matrix4().compose(new THREE.Vector3(...r1.f.mov).add(dr.p), r1.q0.clone().multiply(dr.q), new THREE.Vector3(1, 1, 1)) : r1.L;
-  const vw = viewOf(it), k = formEase(Math.min(1, Math.max(0, vw.t))), c1 = formPlace(it, 1, true);
-  const { pos, q } = kidPlace({ Pr: Pr.clone(), Lr1: r1.L, Lrn: Lrt, J: jointMotion(hit.j, jointValueAt(hit.j, vw.from, vw.to, k)), Pc: Pc.clone(), Lc1: c1.L });
-  const out = { p: pos.sub(new THREE.Vector3(...c1.f.mov)), q: c1.q0.clone().invert().multiply(q), s: itemFormDelta(it, vw)?.s ?? 1 };
-  midMemo.set(it, out);
+  const k = kOf(it), c1 = formPlace(it, 1, true);
+  const { pos, q } = kidPlace({ Pr: Pr.clone(), Lr1: r1.L, Lrn: Lrt, J: jointMotion(hit.j, jointValueAt(hit.j, from, to, k)), Pc: Pc.clone(), Lc1: c1.L });
+  const out = { p: pos.sub(new THREE.Vector3(...c1.f.mov)), q: c1.q0.clone().invert().multiply(q), s: itemFormAt(it, from, to, k)?.s ?? 1 };
+  memo.set(it, out);
+  return out;
+}
+// ---- ゲームへ書き出す途中の形（issue 1360 の 2：v2-midform.js）----
+/** ジョイントの形態 1 → 2 の回る量のいちばん大きい物（度。置いたパーツと自分のパーツのブロックの、スライダーでないジョイント） */
+function jointTurnMax(doc) {
+  let m = 0;
+  const of = list => { for (const it of list ?? []) for (const j of jointsOn(it)) if (!isSlide(j)) m = Math.max(m, Math.abs(jointValue(j, 2) - jointValue(j, 1))); };
+  of(doc.items);
+  for (const def of Object.values(doc.userParts ?? {})) of(def?.pieces);
+  return m;
+}
+/**
+ * 形態 1 → 2 の進み k（ease した後。ゲームの axisMorph の k と同じ）の見た目を、形態 2 として持つ機体の文書（bakeForm(…, 2, …) で焼く）。
+ * つながったパーツ・ブロックはエディタの途中と同じ置き方（jointMidAt・blockJointAt）、ほかは 1 と 2 の間（itemFormAt・blockLerp）。
+ * 遅れ（formDelay）は入れない：ゲームの形態の移り方は 1 つの進みで全部が動く。出さない（hide）は形態 2 のまま（形態 2 の模型と同じ三角形の並びにする）
+ */
+function midDocAt(k) {
+  const doc = unitDoc(), out = structuredClone(doc), memo = new Map(), kOf = () => k, D = Math.PI / 180;
+  const put = (o, f2, d) => {
+    const e = new THREE.Euler().setFromQuaternion(d.q, 'XYZ');
+    o.forms = { 2: { ...(f2.hide ? { hide: true } : {}), p: d.p.toArray(), r: [e.x / D, e.y / D, e.z / D] } };
+  };
+  doc.items.forEach((it, i) => {
+    const f2 = formOf(it, 2);
+    if (!f2) { delete out.items[i].forms; return; }
+    const d = (it.jt && jointMidAt(it, 1, 2, kOf, memo)) || itemFormAt(it, 1, 2, k);
+    if (d) put(out.items[i], f2, d);
+  });
+  for (const [id, def] of Object.entries(doc.userParts ?? {})) {
+    const pieces = def?.pieces; if (!Array.isArray(pieces)) continue;
+    const at = new Map(), cs = new Map(), cen = p => { if (!cs.has(p)) cs.set(p, blockBox(p).getCenter(new THREE.Vector3())); return cs.get(p); };
+    pieces.forEach((pc, i) => {
+      const f2 = formOf(pc, 2), o = out.userParts[id].pieces[i];
+      if (!f2) { delete o.forms; return; }
+      const d = (pc.jt && blockJointAt(pieces, pc, 1, 2, kOf, cen, at)) || blockLerp(pc, 1, 2, k);
+      put(o, f2, d);
+      if (f2.color) o.forms[2].color = f2.color;
+    });
+  }
   return out;
 }
 /** つながったブロックの、形態の途中の置き方（v2-forms.js showForms の jointAt。ブロックの真ん中は v2-partedit.js centerOf と同じ boxOf の真ん中） */
@@ -2532,6 +2578,9 @@ for (const id of ['fxYaw', 'fxPitch']) $('#' + id).oninput = () => {
 
 // opt.form（2〜）：その形態の形（v2-forms.js bakeForm。色は形態 1 のまま：三角形の並びを変えない）も、形態 1 と同じ骨・床・高さで書き出す（out.form）。
 // ゲームで能力の間だけ姿を替える機体（client/src/models.ts axisMorph、AXIS の間のブルーフェイト1号機）の、替えた後の模型
+// （base64 ⇔ バイト：書き出しの glb は base64 で返る）
+const b64bytes = b64 => { const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return u8; };
+const bytesB64 = u8 => { let bin = ''; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(bin); };
 async function exportGame(id, onStep, opt = {}) { return onEngine(() => exportGame0(id, onStep, opt)); }
 async function exportGame0(id, onStep, opt = {}) {
   const X = await editorWorker();
@@ -2549,7 +2598,10 @@ async function exportGame0(id, onStep, opt = {}) {
   }
   X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
   const applied = await X.applyUnit(structuredClone(unitDoc()), { weaponHand: w.hand_r });
-  const chk = await X.checkAsync(id, onStep), { frame, ...out } = await X.exportNow(id, true, { height: !!body || opt.form > 1, body });
+  // 形態 2 も書き出す時は、形態 1・形態 2（・途中の形）をまとめずに書き出し、後でどの形でも同じ所の頂点だけを 1 つの対応でまとめる（issue 1360 の 2、v2-weld.js）：
+  // 形ごとにまとめると、部品が動いた所でまとまる頂点が変わって頂点の数・並びがずれ、ゲームが頂点ごとに動かせなかった（window.__midFormOff = true で前のやり方）
+  const joint = opt.form > 1 && !window.__midFormOff;
+  const chk = await X.checkAsync(id, onStep), { frame, ...out } = await X.exportNow(id, true, { height: !!body || opt.form > 1, body, noMerge: joint });
   // パージで外れる部品（item.purge、issue #745）があれば、それを除いた姿（外れた後）も、付けた姿と同じ骨・床・高さで書き出す。
   // ゲームでは増加装甲の 2 機（shared/data.ts PLATE）だけが、付けた姿（PLATE_MODEL）と外れた姿（modelOf）の 2 つの模型を使う
   let purged = null;
@@ -2558,13 +2610,31 @@ async function exportGame0(id, onStep, opt = {}) {
     await X.applyUnit(purgedDoc(unitDoc()), { weaponHand: w.hand_r });
     purged = (await X.exportNow(id, true, { frame })).glb;
   }
-  let form = null;
+  let form = null, midInfo = null;
   if (opt.form > 1) {
     X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
     await X.applyUnit(bakeForm(unitDoc(), opt.form, blockBox, { shape: true }), { weaponHand: w.hand_r });
-    form = (await X.exportNow(id, true, { frame, formWhen: formWhenOf(adj), formKind: formKindOf(adj, 2) })).glb;   // （変形の種類：issue 1036。ゲームは 'flyUp' の時に倒さない：issue 1201）   // （ゲームで形態 2 になる時：模型の xs 節の extras）
+    form = (await X.exportNow(id, true, { frame, noMerge: joint, formWhen: formWhenOf(adj), formKind: formKindOf(adj, 2) })).glb;   // （変形の種類：issue 1036。ゲームは 'flyUp' の時に倒さない：issue 1201）   // （ゲームで形態 2 になる時：模型の xs 節の extras）
+    // ジョイントで回る機体は、途中の形も焼いて形態 2 の模型に入れる（issue 1360 の 2、v2-midform.js）：ゲームの変形も軸の点の回りを大回りに回る
+    // （window.__midFormOff = true で入れない：比べる用）
+    const ks = joint && opt.form === 2 ? midKs(jointTurnMax(unitDoc())) : [];
+    const mids = [];
+    for (const k of ks) {
+      X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
+      await X.applyUnit(bakeForm(midDocAt(k), 2, blockBox, { shape: true }), { weaponHand: w.hand_r });
+      mids.push(b64bytes((await X.exportNow(id, true, { frame, noMerge: true })).glb));
+    }
+    if (joint) {
+      const wd = weldShapes(b64bytes(out.glb), b64bytes(form), mids);
+      out.glb = bytesB64(wd.base);
+      form = bytesB64(wd.form);
+      if (ks.length) {
+        const m = addMidShapes(wd.base, wd.form, wd.mids, ks);
+        form = bytesB64(m.glb); midInfo = { ks, prims: m.prims, verts: m.verts, maxDev: m.maxDev };
+      }
+    }
   }
-  return { ...out, purged, form, floating: chk.floating, loose: chk.loose, depths: chk.depths, weapons: applied.weapons, own, frame: body ?? frame };   // （frame：関節の位置。検査が首の回る中心と比べる：tools/v2neckpivottest.ts）
+  return { ...out, purged, form, midInfo, floating: chk.floating, loose: chk.loose, depths: chk.depths, weapons: applied.weapons, own, frame: body ?? frame };   // （frame：関節の位置。検査が首の回る中心と比べる：tools/v2neckpivottest.ts）
 }
 const GAME_LIMIT = [30000, 5000, 800];
 $('#bGame').onclick = async () => {
@@ -2610,6 +2680,7 @@ $('#bGame').onclick = async () => {
       + `炎の出る噴射口 ${r.report.jets} 個（${r.report.ownJets ? '置いた噴射口' : '部品の噴射口'}）、盾 ${r.report.shield ? `あり（三角形 ${r.report.shield.tris.toLocaleString()}）` : 'なし（ゲームのいつもの盾）'}<br>`
       + (r.purged ? `パージで外れた姿 ${id}_purged.glb も書き出しました（「パージで外れる」の部品 ${purgeCount().items} 個${purgeCount().blocks ? `・ブロック ${purgeCount().blocks} 個` : ''}を除いた姿。ゲームでパージできる機体で、外れた後の姿に使う）<br>` : '')
       + (r.form ? `形態 2 の姿 ${id}_form2.glb も書き出しました（ゲームの自分のスキンで ${id}.glb と一緒に選ぶと、AXIS の間・飛行形態の間その姿になる）<br>` : '')
+      + (r.midInfo ? `ジョイントで回る部品の途中の形 ${r.midInfo.ks.length} つも ${id}_form2.glb に入れました（ゲームの変形でも、軸の点の回りを大回りに回る）<br>` : '')
       + skinStepsHtml(id, { purged: !!r.purged, form: !!r.form, bad: r.floating.length > 0 || r.loose.length > 0 })
       + [...r.floating.slice(0, 4).map(f => '離れている：' + esc(f)), ...r.loose.slice(0, 4).map(esc)].map(t => `<span style="color:var(--warn)">${t}</span><br>`).join('')
       + `<span class="hint">（開発者向け）ゲームの標準の形にするには public/models/${id}.glb に置き、出す前のテスト 3 つ（docs/models.md）を通す。手持ちの武器は${id[0] === 'b' ? ' GIO' : '連合'}の強襲のもの</span>`;
@@ -3341,7 +3412,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'd155009';
+const BUILD = 'a1eacd2';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
