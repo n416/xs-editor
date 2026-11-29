@@ -27,7 +27,7 @@ export const halfOf = id => (armById[id] ? 'arm' : legById[id] ? 'leg' : backByI
 export const register = list => { for (const it of list) if (it.gen) byId[it.part] = pipeDef(it.gen); return list; };
 /** 部品が付く骨（部品の最初の piece の bone。無ければ半身ごとの既定：上半身は胸、下半身は腰） */
 export const boneOf = def => def.pieces[0].bone ?? (['upper', 'back'].includes(halfOf(def.id)) ? 'torso' : 'hips');
-export const SIDED = ['arm', 'shoulder', 'elbow', 'fore', 'leg', 'knee', 'shin', 'foot'];   // （shoulder：肩アーマーの骨、issue 1376）
+export const SIDED = ['arm', 'elbow', 'fore', 'leg', 'knee', 'shin', 'foot'];
 export const sideOf = item => (item.mov[0] >= 0 ? 'l' : 'r');
 /** 足首（ひざの中心の 0.87 下） */
 export const ANKLE_DROP = 0.87;
