@@ -152,9 +152,9 @@ function joint(parent, p) {
   return { outer, inner, at: p.slice() };
 }
 const torsoJ = joint(root, [0, S.belly.y, 0]);
-// 頭の入れ物：頭のパーツは頭の座標のまま入れ、入れ物が首の上へ縮めて置く（placeHead）
-const headHolder = new THREE.Group(); torsoJ.inner.add(headHolder);
 const headJ = joint(torsoJ.inner, [0, S.neck.y, 0]);   // 自由な部品（機体エディタの形式）の頭：首の付け根で回る。中は体の座標のまま
+// 頭の入れ物：頭のパーツは頭の座標のまま入れ、入れ物が首の上へ縮めて置く（placeHead）。首の関節の中に入れ、ゲームの首と同じく首の付け根で回る（issue 1328）
+const headHolder = new THREE.Group(); headJ.inner.add(headHolder);
 const armJ = { l: joint(torsoJ.inner, SHOULDER_AT), r: joint(torsoJ.inner, [-SHOULDER_AT[0], SHOULDER_AT[1], SHOULDER_AT[2]]) };
 const ELBOW = s => [s * (SHOULDER_AT[0] + 0.13), SHOULDER_AT[1] - 0.55, 0];
 const foreJ = { l: joint(armJ.l.inner, ELBOW(1)), r: joint(armJ.r.inner, ELBOW(-1)) };
@@ -396,7 +396,7 @@ const ghostLimb = { arm_l: [], arm_r: [], leg_l: [], leg_r: [] };   // 腕・脚
   ghostHips.push(...ghost(root, [...box(-S.waist.hw, S.waist.hw, S.hip.y - 0.08, S.waist.yTop, -S.waist.hd, S.waist.hd), P([0, -1, 1], [0, S.hip.y - 0.08, S.waist.hd - 0.06]), P([0, -1, -1], [0, S.hip.y - 0.08, -S.waist.hd + 0.06])], zero).meshes,   // 腰
     ...ghost(root, [...box(-S.belly.r, S.belly.r, S.waist.yTop - 0.02, S.chest.yBot + 0.02, -S.belly.r, S.belly.r)], zero).meshes);   // 腰の関節
   ghostHead.push(...ghost(torsoJ.inner, [...box(-0.06, 0.06, S.neck.y - 0.08, S.neck.y + 0.06, -0.06, 0.06)], zero).meshes,           // 首
-    ...ghost(torsoJ.inner, [...box(-0.14, 0.14, S.neck.y + 0.02, S.neck.y + 0.3, -0.14, 0.14)], zero).meshes);           // 頭
+    ...ghost(headJ.inner, [...box(-0.14, 0.14, S.neck.y + 0.02, S.neck.y + 0.3, -0.14, 0.14)], zero).meshes);           // 頭（首の関節で回る）
   for (const [side, s] of [['l', 1], ['r', -1]]) {
     const ax = s * (SHOULDER_AT[0] + 0.13), ey = SHOULDER_AT[1] - 0.55, y = SHOULDER_AT[1];
     const X = (c, h) => [XL(Math.min(c - h, c + h)), XH(Math.max(c - h, c + h))];
@@ -468,7 +468,7 @@ function placeLegJoints() {
   const y = 1.9 + (adj.thigh + adj.shin) / 2;
   if (Math.abs(AT.y - y) > 1e-6) { camera.position.y += y - AT.y; AT.y = y; orbit.target.copy(AT); orbit.update(); }
 }
-const SLIDERS = ['legL', 'legR', 'shinL', 'shinR', 'twist', 'pitch', 'roll', 'armL', 'armR', 'armLz', 'armRz', 'foreL', 'foreR'];
+const SLIDERS = ['legL', 'legR', 'shinL', 'shinR', 'twist', 'pitch', 'roll', 'armL', 'armR', 'armLz', 'armRz', 'foreL', 'foreR', 'headY', 'headP'];
 const X1 = new THREE.Vector3(1, 0, 0);
 /** その側に 2 重関節の節（骨 elbow・knee）の部品があるか */
 const hasLink = (bone, s) => hasLinkIn(items, bone, s);
@@ -494,6 +494,8 @@ function applyPose() {
   // 上半身と腕：ゲームの骨の回転（ひねり y、前後 x（前へ倒すと正）、横 z。腕は前へ上げると x が正、外へ開くと z）
   const mp = movePose ?? {};
   setJoint(torsoJ, mp.torso ?? { x: val('pitch') * D, y: val('twist') * D, z: val('roll') * D });
+  // 頭（首）：ゲームの首の骨の回転（左右 y、上下 x（上を向くと正））。ゲームの動きを選んでいる間はその首の回転（issue 1328）
+  setJoint(headJ, mp.head ?? { x: val('headP') * D, y: val('headY') * D });
   setJoint(armJ.l, mp.arm_l ?? { x: val('armL') * D, z: -val('armLz') * D });
   setJoint(armJ.r, mp.arm_r ?? { x: val('armR') * D, z: val('armRz') * D });
   // 前腕（ひじ）：2 重関節なら先に前腕が下の軸で曲がり（曲がり切るまで）、残りを節が上の軸で曲がる
@@ -3247,7 +3249,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '7f245ca';
+const BUILD = 'cc48ec7';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -3411,7 +3413,7 @@ save();
 showUnitName();
 requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
-window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, userParts, byId, jointMark };
+window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, userParts, byId, jointMark, headJ };
 // ?unit=<機体ファイル（この画面からの相対パス）>：開いたときにその機体を読み込む（試作を見せる用。&save=<名前> を付けると「つづきから」の保存を別の場所にする）
 {
   const u = new URLSearchParams(location.search).get('unit');
