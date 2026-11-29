@@ -160,6 +160,8 @@ const headHolder = new THREE.Group(); headJ.inner.add(headHolder);
 // 頭のパーツのうち部位「首」の物：頭と同じ置き方で、胴に付く（首と一緒には回らない）。ゲームの書き出しと同じ（unitparts.js unitParts：首は骨 torso。issue 1362）
 const neckHolder = new THREE.Group(); torsoJ.inner.add(neckHolder);
 const armJ = { l: joint(torsoJ.inner, SHOULDER_AT), r: joint(torsoJ.inner, [-SHOULDER_AT[0], SHOULDER_AT[1], SHOULDER_AT[2]]) };
+// 肩アーマーの骨（issue 1376）：胴に付き、腕と同じ肩の点で回る。腕の回りをそのまま受け、その上に「肩アーマー」のつまみの分だけ回る
+const shoulderJ = { l: joint(torsoJ.inner, SHOULDER_AT), r: joint(torsoJ.inner, [-SHOULDER_AT[0], SHOULDER_AT[1], SHOULDER_AT[2]]) };
 const ELBOW = s => [s * (SHOULDER_AT[0] + 0.13), SHOULDER_AT[1] - 0.55, 0];
 const foreJ = { l: joint(armJ.l.inner, ELBOW(1)), r: joint(armJ.r.inner, ELBOW(-1)) };
 const up = (p, d) => [p[0], p[1] + d, p[2]];
@@ -170,7 +172,7 @@ const kneeJ = { l: joint(legJ.l.inner, up(KNEE(1), KNEE_AXES[0])), r: joint(legJ
 const shinJ = { l: joint(legJ.l.inner, KNEE(1)), r: joint(legJ.r.inner, KNEE(-1)) };
 const ANKLE = s => [s * LEG_AT[0], LEG_AT[1] - 0.87, LEG_AT[2]];   // 足首（ひざの中心の 0.87 下）
 const footJ = { l: joint(shinJ.l.inner, ANKLE(1)), r: joint(shinJ.r.inner, ANKLE(-1)) };
-const itemsIn = { head: headHolder, neck: neckHolder, headw: headJ.inner, foot_l: footJ.l.inner, foot_r: footJ.r.inner, hips: root, torso: torsoJ.inner, arm_l: armJ.l.inner, arm_r: armJ.r.inner, elbow_l: elbowJ.l.inner, elbow_r: elbowJ.r.inner, fore_l: foreJ.l.inner, fore_r: foreJ.r.inner,
+const itemsIn = { head: headHolder, neck: neckHolder, headw: headJ.inner, foot_l: footJ.l.inner, foot_r: footJ.r.inner, hips: root, torso: torsoJ.inner, arm_l: armJ.l.inner, arm_r: armJ.r.inner, shoulder_l: shoulderJ.l.inner, shoulder_r: shoulderJ.r.inner, elbow_l: elbowJ.l.inner, elbow_r: elbowJ.r.inner, fore_l: foreJ.l.inner, fore_r: foreJ.r.inner,
   leg_l: legJ.l.inner, leg_r: legJ.r.inner, knee_l: kneeJ.l.inner, knee_r: kneeJ.r.inner, shin_l: shinJ.l.inner, shin_r: shinJ.r.inner,
   shield: foreJ.l.inner };   // 付ける骨「盾」の部品：左の前腕と一緒に動く（ゲームでは、その XS の盾として左手に持つ。盾の欄）
 /** 関節の入れ物の位置を p に（回る中心も p） */
@@ -256,7 +258,7 @@ function placeFreeJoints() {
   const has = new Set(pieces.map(p => p.bone)), carried = n => has.has(n) || rigs.some(r => Array.isArray(r.rig?.[n]));
   moveJoint(torsoJ, carried('torso') ? P('torso') : [0, S.belly.y, 0]); moveJoint(headJ, carried('head') ? P('head') : [0, S.neck.y, 0]);
   for (const [s, sg] of [['l', 1], ['r', -1]]) {
-    if (carried('arm_' + s)) moveJoint(armJ[s], P('arm_' + s));
+    if (carried('arm_' + s) || carried('shoulder_' + s)) { moveJoint(armJ[s], P('arm_' + s)); moveJoint(shoulderJ[s], P('arm_' + s)); }
     if (carried('forearm_' + s)) { moveJoint(foreJ[s], P('forearm_' + s)); moveJoint(elbowJ[s], P('forearm_' + s)); }
     moveJoint(legJ[s], carried('leg_' + s) ? P('leg_' + s) : [sg * S.hip.x, S.hip.y, 0]);
     if (carried('shin_' + s)) { moveJoint(shinJ[s], P('shin_' + s)); moveJoint(kneeJ[s], P('shin_' + s)); }
@@ -271,7 +273,7 @@ function placeFreeJoints() {
  * 首の長さ・頭の前後・頭の大きさの調整、脚の長さで体が上がった分は、置いた形に入っているので付いてくる。
  * 測るのは立った姿勢で（関節の回りを一度外して測り、戻す）。座標は体（root）の中
  */
-const POSE_JOINTS = () => [torsoJ, headJ, ...['l', 'r'].flatMap(s => [armJ[s], foreJ[s], elbowJ[s], legJ[s], kneeJ[s], shinJ[s], footJ[s]])];
+const POSE_JOINTS = () => [torsoJ, headJ, ...['l', 'r'].flatMap(s => [armJ[s], shoulderJ[s], foreJ[s], elbowJ[s], legJ[s], kneeJ[s], shinJ[s], footJ[s]])];
 function placeHeadJoint() {
   const js = POSE_JOINTS(), keep = js.map(j => [j.outer.quaternion.clone(), j.outer.position.clone()]);
   for (const j of js) { j.outer.quaternion.identity(); j.outer.position.set(...j.at); }
@@ -380,7 +382,7 @@ function groupOf(item, index) {
 }
 /** 部品ごとに選べる付ける骨（item.bone。issue #185、テスター vault さん 2026-11-05）：無ければ部位の決まり（boneOf）。腕・脚は置いた x の向きの側。
  *  頭は、首の付け根で回る体の座標の入れ物（自由な部品の頭と同じ）。ひじ・ひざの節（2 重関節）は、節の部品のある時だけ骨があるので選ばせない */
-const BONE_PICK = [['hips', '腰'], ['torso', '胴'], ['head', '頭'], ['arm', '上腕'], ['fore', '前腕'], ['leg', '太もも'], ['shin', 'すね'], ['foot', '足'], ['shield', '盾（左手に持つ）']];
+const BONE_PICK = [['hips', '腰'], ['torso', '胴'], ['head', '頭'], ['arm', '上腕'], ['shoulder', '肩アーマー'], ['fore', '前腕'], ['leg', '太もも'], ['shin', 'すね'], ['foot', '足'], ['shield', '盾（左手に持つ）']];
 const BONE_HOLDER = { head: 'headw' };
 const canPickBone = it => !!it && !isHead(it.part) && !byId[it.part]?.free;
 /** 置いた部品を入れる骨の入れ物（腕・脚の骨は置いた x の向きで左右） */
@@ -495,7 +497,7 @@ function placeArmJoints() {
     const sj = items.find(it => byId[it.part].cat === '肩関節' && Math.sign(it.mov[0] || 1) === sign);
     const p = sj ? sj.mov : [sign * SHOULDER_AT[0], SHOULDER_AT[1], SHOULDER_AT[2]];
     const j = armJ[s], d = new THREE.Vector3(p[0] - j.at[0], p[1] - j.at[1], p[2] - j.at[2]);
-    if (d.lengthSq() >= 1e-10) moveJoint(j, p);
+    if (d.lengthSq() >= 1e-10) { moveJoint(j, p); moveJoint(shoulderJ[s], p); }
     // ひじは肩の 0.13 外・0.55 下（骨格図）
     const E = [p[0] + sign * 0.13, p[1] - SEG.upperArm - adj.upperArm, p[2]];
     moveJoint(foreJ[s], E); moveJoint(elbowJ[s], up(E, ELBOW_AXES[0]));
@@ -516,7 +518,7 @@ function placeLegJoints() {
   const y = 1.9 + (adj.thigh + adj.shin) / 2;
   if (Math.abs(AT.y - y) > 1e-6) { camera.position.y += y - AT.y; AT.y = y; orbit.target.copy(AT); orbit.update(); }
 }
-const SLIDERS = ['legL', 'legR', 'shinL', 'shinR', 'twist', 'pitch', 'roll', 'armL', 'armR', 'armLz', 'armRz', 'foreL', 'foreR', 'headY', 'headP'];
+const SLIDERS = ['legL', 'legR', 'shinL', 'shinR', 'twist', 'pitch', 'roll', 'armL', 'armR', 'armLz', 'armRz', 'foreL', 'foreR', 'headY', 'headP', 'shL', 'shR', 'shLz', 'shRz'];
 const X1 = new THREE.Vector3(1, 0, 0);
 /** その側に 2 重関節の節（骨 elbow・knee）の部品があるか */
 const hasLink = (bone, s) => hasLinkIn(items, bone, s);
@@ -546,6 +548,12 @@ function applyPose() {
   setJoint(headJ, mp.head ?? { x: val('headP') * D, y: val('headY') * D });
   setJoint(armJ.l, mp.arm_l ?? { x: val('armL') * D, z: -val('armLz') * D });
   setJoint(armJ.r, mp.arm_r ?? { x: val('armR') * D, z: val('armRz') * D });
+  // 肩アーマー（issue 1376）：腕の回りの上に、腕の向きで足す回し（つまみ。x 前後・z 外へ。ゲームのモーションエディタの肩アーマーと同じ向き）
+  for (const s of ['l', 'r']) {
+    moveJoint(shoulderJ[s], armJ[s].at);
+    const g = new THREE.Quaternion().setFromEuler(new THREE.Euler(val(s === 'l' ? 'shL' : 'shR') * D, 0, (s === 'l' ? -1 : 1) * val(s === 'l' ? 'shLz' : 'shRz') * D, 'XYZ'));
+    shoulderJ[s].outer.quaternion.copy(armJ[s].outer.quaternion).multiply(new THREE.Quaternion().setFromRotationMatrix(_flip.clone().multiply(new THREE.Matrix4().makeRotationFromQuaternion(g)).multiply(_flip)));
+  }
   // 前腕（ひじ）：2 重関節なら先に前腕が下の軸で曲がり（曲がり切るまで）、残りを節が上の軸で曲がる
   for (const s of ['l', 'r']) {
     setJoint(foreJ[s], mp[`forearm_${s}`] ?? { x: val(s === 'l' ? 'foreL' : 'foreR') * D });
@@ -1019,7 +1027,7 @@ function fillFields() {
   const it = items[selected];
   $('#fName').value = it.name ?? byId[it.part]?.name ?? it.part;
   const b0 = canPickBone(it) ? boneOf(byId[it.part]) : '', auto = BONE_PICK.find(([b]) => b === b0)?.[1] ?? '部位の決まり';
-  $('#fBone').innerHTML = `<option value="">自動（${auto}）</option>` + BONE_PICK.map(([b, l]) => `<option value="${b}">${l}${['arm', 'fore', 'leg', 'shin', 'foot'].includes(b) ? `（${sideOf(it) === 'l' ? '+x' : '−x'} の側）` : ''}</option>`).join('');
+  $('#fBone').innerHTML = `<option value="">自動（${auto}）</option>` + BONE_PICK.map(([b, l]) => `<option value="${b}">${l}${['arm', 'shoulder', 'fore', 'leg', 'shin', 'foot'].includes(b) ? `（${sideOf(it) === 'l' ? '+x' : '−x'} の側）` : ''}</option>`).join('');
   $('#fBone').value = it.bone ?? ''; $('#fBone').disabled = !canPickBone(it);
   $('#fPurge').checked = pickedList().every(i => items[i].purge);
   { const r = pickedList().map(i => items[i].roman ? `${items[i].roman.s}${items[i].roman.m}` : ''); $('#fRoman').value = r.every(v => v === r[0]) ? r[0] : ''; }
@@ -2313,7 +2321,7 @@ function canShield(it) { return !!it && !isHead(it.part) && !isJet(it) && !isFx(
 let engineQ = Promise.resolve();
 const onEngine = fn => { const r = engineQ.then(fn, fn); engineQ = r.catch(() => {}); return r; };
 /** ゲームの骨（書き出しの名前）→ 付ける骨（BONE_PICK） */
-const pickOfBone = b => { const m = /^(arm|elbow|forearm|leg|knee|shin|foot|wing|skirt_front|skirt_back)_([lr])$/.exec(b); return m ? { arm: 'arm', elbow: 'arm', forearm: 'fore', leg: 'leg', knee: 'leg', shin: 'shin', foot: 'foot', wing: 'torso' }[m[1]] ?? 'hips' : b === 'hips' || b === 'head' ? b : 'torso'; };
+const pickOfBone = b => { const m = /^(arm|shoulder|elbow|forearm|leg|knee|shin|foot|wing|skirt_front|skirt_back)_([lr])$/.exec(b); return m ? { arm: 'arm', shoulder: 'shoulder', elbow: 'arm', forearm: 'fore', leg: 'leg', knee: 'leg', shin: 'shin', foot: 'foot', wing: 'torso' }[m[1]] ?? 'hips' : b === 'hips' || b === 'head' ? b : 'torso'; };
 /** 部品の名前による噴射口（ランドセルの口など。噴射口の部品・炎の点は入れない）→ [{ pos, dir, r, bone }]（エディタの座標、立った姿勢） */
 const partNozzles = () => onEngine(async () => {
   const X = await editorWorker();
@@ -3412,7 +3420,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'a1eacd2';
+const BUILD = '99f8553';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
