@@ -156,10 +156,17 @@ export function unitParts(doc, { shaped = false } = {}) {
       p.blockout = true; p.noHeight = true;
       if (!firstOf.has(p.src)) { firstOf.add(p.src); p.fx = fxOf(it); }
     }
+    // 武器を掛ける点（jetshield.js の stowgun・stowmelee、issue 1318）：形は書き出さない（あたり）。最初のブロック（原点が武器の真ん中、
+    // −z が武器の先、+y が上）に印 stow（'gun' | 'melee'。xsengine.js が骨 stow_gun / stow_melee にする）
+    const stow = byId[it.part]?.stow;
+    if (stow) {
+      p.blockout = true; p.noHeight = true;
+      if (!firstOf.has(p.src)) { firstOf.add(p.src); p.stow = stow; }
+    }
     delete p.editorOnly;
     // ロマン砲変形（issue #795）：その武器スロットを撃ち切ると外れる・出る部品。書き出す形の頂点の印 roman（xsengine.js romanCode）になる
     if (it.roman && it.roman.s >= 1 && it.roman.s <= 3) p.roman = it.roman.s * 2 + (it.roman.m === 's' ? 1 : 0);
-    if (jet || fx) continue;
+    if (jet || fx || stow) continue;
     if (it.bone === 'shield') { p.blockout = true; p.shield = true; p.noHeight = true; p.bone = 'shield'; p.pivot = 'none'; }
   }
   return { parts, anchors: body.anchors, head: head.length > 0 || items.some(it => byId[it.part]?.free) };

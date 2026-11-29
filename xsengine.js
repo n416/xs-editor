@@ -58,6 +58,8 @@ export const DEFAULTS = {
                            //     with a flame point among them, from these alone (the parts named 噴射口 no longer)
   fx: null,                // Ver2's smoke / spark point (parts/back/jetshield.js fxpoint, issue 1024): { k, w, n, s } (fxOf); a blockout at
                            //     the point, blowing along its -z. Exported as a bone fx_<n> with these in its extras (buildGameModel)
+  stow: null,              // Ver2's 武器を掛ける点 (parts/back/jetshield.js stowgun / stowmelee, issue 1318): 'gun' | 'melee'; a blockout at the
+                           //     weapon's middle, its tip along -z, its top along +y. Exported as the bone stow_gun / stow_melee (buildGameModel)
   shield: false,           // a part of the shield's look (Ver2: a part on the bone 盾; a blockout): exported as the node `shield` (buildGameModel)
   roman: 0,                // ロマン砲変形 (Ver2's item.roman, issue #795): weapon slot × 2, + 1 when it shows only once that slot is spent (else it comes
                            //     off then); 0 none. The game model's vertices carry it (_ROMAN; client/src/roman.ts)
@@ -656,6 +658,18 @@ function fxPointsOf() {
     const M = p.proxy.matrixWorld, pos = new THREE.Vector3().applyMatrix4(M), dir = new THREE.Vector3(0, 0, -1).transformDirection(M);
     return { pos, dir, fx: { ...p.fx, w: p.fx.w.slice() }, bone: sided(boneGroupOf(p), pos.x, pos.z) };
   });
+}
+// Ver2's 武器を掛ける点 (issue 1318): the first placed of each kind ('gun', 'melee'), with its place, the weapon's tip way (its -z) and
+// its top (its +y)
+function stowPointsOf() {
+  const out = {};
+  for (const p of parts) {
+    if (!p.stow || p.op !== 'add' || out[p.stow]) continue;
+    p.proxy.updateMatrixWorld();
+    const M = p.proxy.matrixWorld, pos = new THREE.Vector3().applyMatrix4(M);
+    out[p.stow] = { pos, dir: new THREE.Vector3(0, 0, -1).transformDirection(M), up: new THREE.Vector3(0, 1, 0).transformDirection(M), bone: sided(boneGroupOf(p), pos.x, pos.z) };
+  }
+  return out;
 }
 function autoNozzles(pieces) {
   const groups = new Map();
@@ -1422,6 +1436,18 @@ function buildGameModel(opt = {}) {
     Object.assign(n.userData, z.fx);
     bones[z.bone].add(n);
   });
+  // 武器を掛ける点 (Ver2, issue 1318): a bone stow_gun / stow_melee at each, turned as a weapon in the hand is laid out (its grip
+  // at its origin, its length along -Z, its top along +Y): here its -Z the weapon's tip way, its +Y its top; the point is the weapon's
+  // middle (client/src/models.ts setupStow hangs the weapon not in the hand there)
+  const stowList = Object.entries(stowPointsOf()).filter(([, z]) => bones[z.bone]);
+  for (const [k, z] of stowList) {
+    const n = new THREE.Bone(); n.name = 'stow_' + k;
+    n.position.copy(toGame(z.pos, floor).sub(toGame(at[z.bone], floor)));
+    const back = new THREE.Vector3(z.dir.x, -z.dir.y, z.dir.z).normalize();   // (+Z: the weapon's tail way in the game's frame (x, z turned over))
+    const up = new THREE.Vector3(-z.up.x, z.up.y, -z.up.z); up.addScaledVector(back, -up.dot(back)).normalize();
+    n.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(up, back), up, back));
+    bones[z.bone].add(n);
+  }
   // ankles: how far they can turn goes into the model (the foot bones' extras; client/src/models.ts reads it)
   const ankle = bones.foot_l || bones.foot_r ? safeAnkle(lods[0], at, H) : null;
   ankleNow = ankle;
@@ -1611,7 +1637,7 @@ function buildGameModel(opt = {}) {
     root.add(node);
     report.shield = { tris: Math.round(tris), height: box.max.y - box.min.y };
   }
-  report.jets = jetList.length; report.ownJets = jetList.some(z => z.own); report.fx = fxList.length;
+  report.jets = jetList.length; report.ownJets = jetList.some(z => z.own); report.fx = fxList.length; report.stow = stowList.map(([k]) => k);
   report.attach = Object.keys(attach).filter(k => attach[k]);
   report.height = whole.max.y - whole.min.y;
   return { root, report, frame };

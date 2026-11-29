@@ -70,6 +70,20 @@ export const FX_POINT = {
   ],
 };
 
+// 武器を掛ける点 stowgun・stowmelee（「武器を掛ける所」の欄の「＋ 銃を掛ける所」「＋ 格闘の武器を掛ける所」が置く。issue 1318、テスター ポッチャさん
+// の要望「武器を懸架する（背負う・腰に付ける）場所を決められるように」）：形の無い点。ゲームで手にしていない方の武器を、ここに掛けて見せる：
+// 格闘の武器を手にしている間は銃（stowgun）、銃を手にしている間は格闘の武器（stowmelee）。原点が武器の真ん中、−z が武器の先（銃口・刃の先）の向き、
+// +y が武器の上。書き出しはここに骨 stow_gun / stow_melee（xsengine.js、それぞれ最初に置いた 1 つ）、ゲームは client/src/models.ts setupStow・setStowed。
+// エディタでは、武器の長さの目安の棒（長さ 8 m）と、先の向きの矢印、上の向きの小さな板だけ（書き出さない）[長さ・色 独自]
+const stowMark = (color, what) => [
+  hull(`${what}の棒`, [...ring(0.012, 0.67, 4, 0), ...ring(0.012, -0.6, 4, 0)], { ...P, color, glow: true, opacity: 0.9, editorOnly: true }),
+  hull(`${what}の先の矢印`, [...ring(0.045, -0.6, 4, 0), [0, 0, -0.72]], { ...P, color, glow: true, opacity: 0.95, editorOnly: true }),
+  hull(`${what}の上の板`, [[-0.006, 0.01, 0.12], [0.006, 0.01, 0.12], [-0.006, 0.01, -0.12], [0.006, 0.01, -0.12], [-0.006, 0.12, 0.04], [0.006, 0.12, 0.04], [-0.006, 0.12, -0.04], [0.006, 0.12, -0.04]], { ...P, color, glow: true, opacity: 0.8, editorOnly: true }),
+];
+export const STOW_GUN = { id: 'stowgun', name: '銃を掛ける所', cat: '噴射口', size: [0.12, 0.14, 1.4], stow: 'gun', pieces: stowMark('#ffd24a', '銃を掛ける所') };
+export const STOW_MELEE = { id: 'stowmelee', name: '格闘の武器を掛ける所', cat: '噴射口', size: [0.12, 0.14, 1.4], stow: 'melee', pieces: stowMark('#ff7ae0', '格闘の武器を掛ける所') };
+export const STOW_KINDS = { gun: '銃', melee: '格闘の武器' };
+
 // 置いたパーツの item.fx = { k: 種類, w: 出す時, n: 量（1 秒に出す数）, s: 大きさ（倍） }。書いていない所は下の既定 [独自]
 export const FX_KINDS = { smoke: '煙', spark: '火花' };
 // 出す時（どれか 1 つでも当てはまる間に出す）：ずっと・移動中（地面でも空中でも、横へ 3 m/s より速い）・ブースト中（噴射の炎が出ている間：
