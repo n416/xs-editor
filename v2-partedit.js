@@ -17,7 +17,7 @@ import { ROLE_LABEL, ROLE_COLOR, GLOW_ROLES, roleOf } from './paint.js';
 import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, pointsOf, roundCorners, latheLoop, tfMatrix, loftSecs } from './partgeo.js';
 import { BONE_CHOICES, PIVOT_CHOICES, groupOfPart, pivotOfPart, isGlowPart, isTrackedSet, markTurret } from './freeparts.js';
 import { profileEditor, symOk, symTwin, symInsert, symRemove, mirrorRight } from './v2-profile.js';
-import { FORM_DELAY_MAX, FORM_MAX, formDelayOf, formOf, setForm } from './v2-forms.js';
+import { FORM_DELAY_MAX, FORM_MAX, formDelayOf, formOf, setForm, ownWhenHtml, wireOwnWhen, setOwnWhen, FORM_WHEN } from './v2-forms.js';
 import { JOINT_KIND, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointCycle, makeJoint, clampJoint, jointValue, setJointType, syncBlockJoints, makeAxisMark, makeJointLinks, jointRowMarks } from './v2-joints.js';
 
 /** 「武器の口」（issue #144）：その武器の弾・ビームが、このブロックの真ん中から出る（ゲーム用に書き出した形で。xsengine.js MOUTH_NODE）。武器の種類と強さは機体の種別で決まる */
@@ -819,13 +819,15 @@ export function initPartEdit(ctx) {
     on('#peJDel', 'onclick', () => { for (const k of kids) delete k.jt; putJoints(rt, all.filter(x => x !== j)); commit(); renderLeft(); renderRight(); ctx.note(`ジョイント ${j.id} を消しました（形態のずれはそのまま）`); });
   }
   /** 右の欄の「形態」の節。pc：値を見せるブロック、n：掛けるブロックの数（2 以上ならまとめて掛ける） */
-  function formsHtml(pc, n) {
+  function formsHtml(pc, n, pcs = [pc]) {
     const fN = ctx.form(), fAll = ctx.forms(), fv = formOf(pc, fN) ?? {}, many = n > 1;
     const tie = !many && pc.jt ? jointById(st.def.pieces, pc.jt) : null, tieDelay = !!tie && tie.j.delay != null;   // （ジョイントにつながったブロック：issue 1293）
     const html = ['<h2>形態（変形の見た目）</h2>', `<div class="seg">${Array.from({ length: fAll }, (_, i) => `<button data-form="${i + 1}" class="${i + 1 === fN ? 'on' : ''}">形態 ${i + 1}</button>`).join('')}${fAll < FORM_MAX ? '<button id="peFormAdd" title="形態を 1 つ足す">＋</button>' : ''}</div>`];
     // 移る時の遅れ（pc.formDelay）：形態が 2 つからの時に出す。秒で見せ、ミリ秒で持つ。置いたパーツの「遅れ」の後に、さらにこの分待つ
     if (fAll > 1) html.push(`<div class="row"><label>遅れ（秒）</label><input type="number" id="peFDelay" ${tieDelay ? 'disabled' : ''} min="0" max="${FORM_DELAY_MAX / 1000}" step="0.05" value="${formDelayOf(pc) / 1000}" title="形態を切り替えた時、${many ? 'このブロックたち' : 'このブロック'}が動き出すまでの秒（0〜${FORM_DELAY_MAX / 1000}）"></div>`,
       `<div class="hint">遅れ：形態を切り替えた時、${many ? `選んだ ${n} 個のブロック` : 'このブロック'}がこの秒数だけ待ってから動く。ブロックごとに変えると、順に変形して見える。行きも帰りも同じ。置いたパーツの「遅れ」があれば、その後にさらに待つ</div>`);
+    // ゲームで形態 2 になる時の、ブロックだけの決まり（issue 1377）：形態が 2 つからの時に出す。いくつも選んでいる時は、選んだ全部にまとめて
+    if (fAll > 1) html.push(ownWhenHtml('peFWhen', pcs, pc, '置いたパーツ'));
     if (fN === 1) html.push(`<div class="hint">形態 1 はいつもの形（ゲーム用に書き出す形）。形態 2 からを選ぶと、その形態での${many ? `選んだ ${n} 個のブロック` : 'このブロック'}の見た目（出す・消す、色、位置と向き）を決められる。戦場では、自分のスキンが機体の「形態」の「ゲームで形態 2 になる時」の間だけ形態 2 になる</div>`);
     else {
       const p = fv.p ?? [0, 0, 0], r = fv.r ?? [0, 0, 0];
@@ -859,6 +861,10 @@ export function initPartEdit(ctx) {
       for (const p of pcs) { if (ms) p.formDelay = ms; else delete p.formDelay; }
       e.target.value = ms / 1000; commit();
     };
+    wireOwnWhen(E.right, 'peFWhen', list => {
+      setOwnWhen(pcs, list); commit();
+      ctx.note(list ? `${pcs.length > 1 ? `選んだ ${pcs.length} 個のブロック` : 'このブロック'}だけの、ゲームで形態 2 になる時：${list.length ? list.map(k => FORM_WHEN[k]).join('・') : 'なし（ゲームでは形態 1 のまま）'}` : `${pcs.length > 1 ? `選んだ ${pcs.length} 個のブロック` : 'このブロック'}は、置いたパーツの決まりに従う`);
+    });
     if (!$('#peFHide')) return;
     if ($('#peFReset')) $('#peFReset').onclick = () => { apply(() => null); commit(); renderRight(); };
     $('#peFHide').onchange = e => { apply(() => ({ hide: e.target.checked || null })); commit(); };
@@ -910,7 +916,7 @@ export function initPartEdit(ctx) {
           };
           $('#peSameRole').onclick = e => selectSameRole(rs, e.ctrlKey || e.shiftKey || e.metaKey);
         }
-        E.right.insertAdjacentHTML('beforeend', formsHtml(show, pcs.length));
+        E.right.insertAdjacentHTML('beforeend', formsHtml(show, pcs.length, pcs));
         wireForms(pcs, show);
       }
       return;

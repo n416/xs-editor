@@ -116,11 +116,13 @@ export function keepBase(o) { o.userData.fb = { p: o.position.clone(), q: o.quat
  */
 // jointAt(o, pc, from, to, kOf)：ジョイントにつながったブロックの、形態の途中の { p: Vector3, q: Quaternion }（無ければ null。v2-joints.js blockJointAt、issue 1360）。
 //   kOf(pc)：ブロック pc の途中の進み（遅れを引いて ease した物）。つながったブロックは、ずらす・回すを別々に補わず、付け根の今の置き方とジョイントの今の角度で置く
-export function showForms(roots, from, to, t, baseMat, opAt = null, jointAt = null) {
+// still(pc)：形態 1 のままにするブロックか（「条件を選んで見る」で、選んだ条件では形態 2 にならないブロック：issue 1377。null は全部動かす）
+export function showForms(roots, from0, to0, t, baseMat, opAt = null, jointAt = null, still = null) {
   const kOf = pc => ease(Math.min(1, Math.max(0, t - formDelayOf(pc) / FORM_MS)));
   for (const root of roots) root.traverse(o => {
     if (!o.isMesh || !o.userData.pc) return;
     const fb = o.userData.fb ?? (keepBase(o), o.userData.fb), pc = o.userData.pc;
+    const stay = !!still?.(pc), from = stay ? 1 : from0, to = stay ? 1 : to0;
     // （ブロックの遅れ pc.formDelay：その分だけ遅れて移る）
     const k = ease(Math.min(1, Math.max(0, t - formDelayOf(pc) / FORM_MS)));
     // 形態ごとの塗りの透明度（issue #863、paint.js opacityAt）：opAt(o, n) は形態 n の不透明度（null＝不透明）。形態 1 と違う所だけ変える
@@ -287,6 +289,46 @@ export const FORM_WHEN = {
 };
 /** 機体の adj から、形態 2 になる時の並び（知らない物は除く。書いていなければ ['sys']） */
 export const formWhenOf = adj => (Array.isArray(adj?.formWhen) ? adj.formWhen.filter(k => k in FORM_WHEN) : ['sys']);
+
+// 部品・ブロックごとの「ゲームで形態 2 になる時」（issue 1377、ポッチャさん 2026-11-30 #色々なツールへの要望「部品及びブロックごとに、形態の条件を個別に設定できるようにしてほしい
+// （一括で選択できる機能も一緒に）」）：置いたパーツ item.formWhen・ブロック pc.formWhen に、機体の adj.formWhen と同じ形の並びを持つ（空の並び＝ゲームでは形態 1 のまま）。
+//   書いていない物は今までどおり：ブロックは置いたパーツの決まり、置いたパーツは機体の決まりに従う（ブロック → 置いたパーツ → 機体の順に、先に決めてある物）。
+//   ゲームは模型ごと 1 つの進みでなく、頂点ごとの印（書き出しの頂点の属性 _FORMW：決まりの並びの印 formWhenCode、0 は機体の決まりに従う）の組ごとに別の進みで形態 2 へ動かす
+//   （client/src/models.ts axisMorphPrep・axisMorphOf、world.ts）。形態 3 からはゲームでは使わないので、決めるのは形態 2 になる時だけ（機体の決まりと同じ）
+/** 置いたパーツ・ブロック x の自分の決まり（知らない物は除く。書いていなければ null：上の決まりに従う） */
+export const ownWhenOf = x => (Array.isArray(x?.formWhen) ? x.formWhen.filter(k => k in FORM_WHEN) : null);
+/** ブロック pc（置いたパーツ it の中）の決まり：ブロック → 置いたパーツ → 機体（adj）の順に、先に決めてある物 */
+export const effWhenOf = (adj, it, pc = null) => ownWhenOf(pc) ?? ownWhenOf(it) ?? formWhenOf(adj);
+/** 決まりの並びの印（頂点の属性 _FORMW）：FORM_WHEN の並びの順のビット ＋ 1（0 は「機体の決まりに従う」に取ってある）。null は 0 */
+export const formWhenCode = list => (list ? 1 + Object.keys(FORM_WHEN).reduce((a, k, i) => a | (list.includes(k) ? 1 << i : 0), 0) : 0);
+/** 置いたパーツ・ブロックの並び xs に、決まり list（null で消す：上の決まりに従う）を付ける */
+export function setOwnWhen(xs, list) {
+  for (const x of xs) { if (list) x.formWhen = Object.keys(FORM_WHEN).filter(k => list.includes(k)); else delete x.formWhen; }
+}
+/** 機体の文書 doc（unitDoc() の物）に、自分の決まりを持つ置いたパーツ・ブロックがあるか */
+export const hasOwnWhen = doc => (doc.items ?? []).some(it => ownWhenOf(it)) || Object.values(doc.userParts ?? {}).some(d => (d?.pieces ?? []).some(pc => ownWhenOf(pc)));
+/**
+ * 「ゲームで形態 2 になる時」の欄（置いたパーツ・ブロックの、自分の決まり）。xs：掛ける物（2 つから：まとめて）、shown：値を見せる物、
+ * up：上の決まりの名前（'置いたパーツ'・'機体'）、id：欄の印。つなぐのは wireOwnWhen
+ */
+export function ownWhenHtml(id, xs, shown, up) {
+  const own = ownWhenOf(shown), on = new Set(own ?? []), many = xs.length > 1;
+  const mixed = many && new Set(xs.map(x => JSON.stringify(ownWhenOf(x)))).size > 1;
+  return `<div class="hint" style="margin-top:6px"><b>ゲームで形態 2 になる時</b>（${many ? `選んだ ${xs.length} 個` : 'これ'}だけの決まり。形態 3 からはゲームでは使わない）${mixed ? '：選んだ物で違う（下は最後に選んだ物の値。変えると全部が同じになる）' : ''}</div>`
+    + `<label class="chk"><input type="checkbox" id="${id}Own" ${own ? 'checked' : ''}>${up}の決まりでなく、${many ? 'これらだけ' : 'これだけ'}の決まりにする</label>`
+    + `<div id="${id}Keys" ${own ? '' : 'hidden'}>${Object.entries(FORM_WHEN).map(([k, v]) => `<label class="chk"><input type="checkbox" data-owhen="${k}" ${on.has(k) ? 'checked' : ''}>${v}</label>`).join('')}`
+    + '<div class="hint">どれか 1 つでも当てはまる間、ゲームの自分のスキンでこの部分が形態 2 になる。何も選ばなければ、ゲームではこの部分は形態 1 のまま</div></div>';
+}
+/** ownWhenHtml の欄をつなぐ（root：欄のある要素）。onSet(list | null) */
+export function wireOwnWhen(root, id, onSet) {
+  const own = root.querySelector(`#${id}Own`), keys = root.querySelector(`#${id}Keys`);
+  if (!own || !keys) return;
+  const read = () => (own.checked ? Object.keys(FORM_WHEN).filter(k => keys.querySelector(`[data-owhen="${k}"]`).checked) : null);
+  own.onchange = () => { keys.hidden = !own.checked; onSet(read()); };
+  for (const el of keys.querySelectorAll('[data-owhen]')) el.onchange = () => onSet(read());
+}
+/** 画面の「条件を選んで見る」：選んだ条件 on（Set。null は全部を今までどおり）で、決まり list の部分が形態 2 になるか */
+export const whenMatches = (list, on) => !on || list.some(k => on.has(k));
 
 // 変形の種類（issue 1036、モデレーター Hotaru さん 2026-11-20 #要望用「変形機体がほしいです！地走でも空中でもいいです！」、
 // 依頼主「これは作るのであれば、まずXSエディタからです。」）：形態 n（2 から）に「空を飛ぶ形」「地上を走る形」の種類を付ける。

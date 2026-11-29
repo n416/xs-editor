@@ -63,6 +63,8 @@ export const DEFAULTS = {
   shield: false,           // a part of the shield's look (Ver2: a part on the bone 盾; a blockout): exported as the node `shield` (buildGameModel)
   roman: 0,                // ロマン砲変形 (Ver2's item.roman, issue #795): weapon slot × 2, + 1 when it shows only once that slot is spent (else it comes
                            //     off then); 0 none. The game model's vertices carry it (_ROMAN; client/src/roman.ts)
+  formw: 0,                // 「ゲームで形態 2 になる時」の、Ver2 のブロック・置いたパーツだけの決まり（issue 1377、v2-forms.js formWhenCode）: 0 follows the
+                           //     unit's (adj.formWhen). The game model's vertices carry it (_FORMW; client/src/models.ts axisMorphPrep)
 };
 const FIELDS = Object.keys(DEFAULTS);
 
@@ -1547,7 +1549,7 @@ function buildGameModel(opt = {}) {
     }
     for (const [key, list] of groups) {
       const cls = key.split(/[:|]/)[0], { alpha, form: formAlpha, sfx } = alphaOfKey(key);
-      const P = [], N = [], C = [], SI = [], SW = [], UV = [], Q = [], R = [];   // R：ロマン砲変形の印（unitparts.js p.roman：スロット × 2 + 出るなら 1、0 は印なし）
+      const P = [], N = [], C = [], SI = [], SW = [], UV = [], Q = [], R = [], FW = [];   // R：ロマン砲変形の印（unitparts.js p.roman：スロット × 2 + 出るなら 1、0 は印なし）
       const skinTex = cls === 'skin' ? MESHES.get(list[0].part.mesh)?.tex : null;
       let metal = 0, rough = 0, n = 0;
       const partRanges = [];   // LOD0: which triangles belong to which part, for checks outside the editor (tools/jointcheck.ts)
@@ -1560,9 +1562,9 @@ function buildGameModel(opt = {}) {
         const bl = !si && pc.orb == null ? blendOfPiece(pc) : null, bt = bl ? boneIndex[bl.to] : undefined, bw = bt !== undefined ? blendWeights(pc, bl) : null;   // a part bending over a joint
         const map = si ? IMPORT_BONES.map(n => boneIndex[n] ?? (n.startsWith('foot_') ? boneIndex['shin_' + n.slice(-1)] : undefined) ?? boneIndex.torso) : null;   // (an ankle not exported: the shin)
         const tq = (cls === 'body' || cls === 'team' || cls === 'metal') && !si ? texFrame(pc.geo) ?? [0, 0, 0, 1] : [0, 0, 0, 1];
-        const rc = pc.part.roman | 0;
+        const rc = pc.part.roman | 0, fw = pc.part.formw | 0;
         for (let i = 0; i < pos.count; i++) {
-          Q.push(tq[0], tq[1], tq[2], tq[3]); R.push(rc);
+          Q.push(tq[0], tq[1], tq[2], tq[3]); R.push(rc); FW.push(fw);
           if (uv) UV.push(uv.getX(i), uv.getY(i));
           P.push(-pos.getX(i), pos.getY(i) - floor, -pos.getZ(i));
           if (nor) N.push(-nor.getX(i), nor.getY(i), -nor.getZ(i));
@@ -1583,6 +1585,8 @@ function buildGameModel(opt = {}) {
       if (Q.some((v, i) => v !== (i % 4 === 3 ? 1 : 0))) g.setAttribute('skinq', new THREE.Float32BufferAttribute(Q, 4));   // (glTF: _SKINQ, read back as _skinq; only when a piece has a frame of its own)
       // (ロマン砲変形、issue #795：glTF の _ROMAN、ゲームは _roman で読む。印のある部品がある物だけ。client/src/roman.ts が撃ち切った武器のスロットで三角形を隠す・出す)
       if (lods[0].some(pc => pc.part.roman)) g.setAttribute('roman', new THREE.Float32BufferAttribute(R, 1));
+      // (部品・ブロックごとの「ゲームで形態 2 になる時」、issue 1377：glTF の _FORMW、ゲームは _formw で読む。決まりのある部品がある物だけ（無い機体の書き出しは前と同じ）)
+      if (lods[0].some(pc => pc.part.formw)) g.setAttribute('formw', new THREE.Float32BufferAttribute(FW, 1));
       // share identical corners: same look, far smaller file（opt.noMerge：まとめない。形態 2 も書き出す時、形どうしをそろえて後でまとめる：xs-editor/v2-weld.js、issue 1360）
       const merged = opt.noMerge ? g : mergeVertices(g, 1e-5);
       const glowColor = cls === 'glow' ? new THREE.Color(list[0].part.color) : null;

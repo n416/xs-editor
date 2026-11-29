@@ -19,6 +19,7 @@ import { FREE_SETS as EYE_SETS } from './parts/free/eyes.js';
 import * as THREE from 'three';
 import { headDims, faceOf } from './xsasm-random.js';
 import { colorOf, roleAlpha, roleAlphaForm, roleOf } from './paint.js';
+import { formWhenCode, ownWhenOf } from './v2-forms.js';
 import { makeSheet } from './xsbody.js';
 
 const S = makeSheet();
@@ -143,6 +144,10 @@ export function unitParts(doc, { shaped = false } = {}) {
   const firstOf = new Set();
   for (const p of parts) {
     const it = srcOf(p);
+    // ゲームで形態 2 になる時の、ブロック・置いたパーツごとの決まり（issue 1377、v2-forms.js effWhenOf）：書き出す形の頂点の印 formw（xsengine.js、v2-forms.js formWhenCode）。
+    // ブロックの決まり（部品に写った pc.formWhen）→ 置いたパーツの決まり。どちらも無ければ 0（機体の決まりに従う）
+    p.formw = formWhenCode(ownWhenOf(p) ?? ownWhenOf(it));
+    delete p.formWhen;
     if (!it) continue;
     const jet = byId[it.part]?.jet;
     if (jet) {
