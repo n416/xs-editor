@@ -61,7 +61,8 @@ export function dropFormIn(obj, key, n) {
   return JSON.stringify(obj[key] ?? null) !== before;
 }
 
-const ease = t => t * t * (3 - 2 * t);
+/** 形態の間の進み（0〜1 の t を、動き出しと止まりをなめらかに）。ジョイントの途中の角度も同じ進みで（v2-joints.js、issue 1360） */
+export const ease = t => t * t * (3 - 2 * t);
 const _q = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _e = new THREE.Euler();
 const _c = new THREE.Vector3(), _mid = new THREE.Vector3(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _col = new THREE.Color(), _cb = new THREE.Color();
 /** 形態 n の値（ミラーの写しは左右を返す）：{ p: Vector3, q: Quaternion, s: 0|1, color: string|null } */
@@ -109,7 +110,10 @@ export function keepBase(o) { o.userData.fb = { p: o.position.clone(), q: o.quat
  * roots の中のメッシュを、形態 from → to の途中 t（0〜1）の見た目にする。baseMat(o)：塗りの材質（色を変える時はその写しに色を入れる）
  * 形態 1 のまま（from = to = 1）なら、覚えた置き方と塗りの材質に戻すだけ
  */
-export function showForms(roots, from, to, t, baseMat, opAt = null) {
+// jointAt(o, pc, from, to, kOf)：ジョイントにつながったブロックの、形態の途中の { p: Vector3, q: Quaternion }（無ければ null。v2-joints.js blockJointAt、issue 1360）。
+//   kOf(pc)：ブロック pc の途中の進み（遅れを引いて ease した物）。つながったブロックは、ずらす・回すを別々に補わず、付け根の今の置き方とジョイントの今の角度で置く
+export function showForms(roots, from, to, t, baseMat, opAt = null, jointAt = null) {
+  const kOf = pc => ease(Math.min(1, Math.max(0, t - formDelayOf(pc) / FORM_MS)));
   for (const root of roots) root.traverse(o => {
     if (!o.isMesh || !o.userData.pc) return;
     const fb = o.userData.fb ?? (keepBase(o), o.userData.fb), pc = o.userData.pc;
@@ -131,7 +135,11 @@ export function showForms(roots, from, to, t, baseMat, opAt = null) {
     }
     const mir = mirroredMesh(o), a = look(pc, from, mir, _qa), b = look(pc, to, mir, _qb);
     const sc = a.s + (b.s - a.s) * k;
-    _q.copy(_qa).slerp(_qb, k);
+    const jm = pc.jt && from !== to ? jointAt?.(o, pc, from, to, kOf) : null;
+    if (jm) {   // （ミラーの写しは左右を返す：look と同じ。回りは x の面に写すと y・z が返る）
+      _q.copy(jm.q); if (mir) { _q.y = -_q.y; _q.z = -_q.z; }
+      a.p.copy(jm.p); if (mir) a.p.x = -a.p.x; b.p.copy(a.p);
+    } else _q.copy(_qa).slerp(_qb, k);
     // ブロックの真ん中（形の箱の中心）で回す：置き方 fb のまま真ん中 C へ、そこから回した・縮めた形を戻す
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
     o.geometry.boundingBox.getCenter(_c);

@@ -13,7 +13,7 @@
 // 連鎖（issue 1293、ポッチャさん 2026-11-28「親が回ったら、子のパーツ・ブロック（ジョイントの軸）も一緒に付いて回るように」）：
 //   つながるパーツをさらに付け根にしてよい。親のジョイントから先に計算する（jointOrder）ので、子の付け根の形態 n の置き方に親の動きが入り、子の軸もその先も付いて回る。
 //   輪になるつながり（自分の先祖につなぐ）は作らせず、あれば外す（jointCycle）。
-// 形態の間の動きは今までどおり、パーツごとに真っ直ぐ（v2-forms.js itemFormDelta）
+// 形態の間の動き：つながったパーツは、途中も付け根とジョイントの今の値で置く（下の「形態の途中」、issue 1360）。ほかのパーツは今までどおり、パーツごとに真っ直ぐ（v2-forms.js itemFormDelta）
 import * as THREE from 'three';
 
 export const JOINT_KIND = { hinge: 'ヒンジ', spin: '回転', slide: 'スライダー' };
@@ -98,12 +98,94 @@ export function jointMotion(j, v) {
  * 返すのは { p: [x, y, z], r: [x, y, z]（度、'XYZ'） }（v2-forms.js look と同じ形：位置に p を足し、向きの後ろに r を掛ける）
  */
 export function kidForm({ Pr, Lr1, Lrn, J, Pc, Lc1, mov, q0 }) {
-  const M = Pc.clone().invert().multiply(Pr).multiply(Lrn).multiply(J).multiply(Lr1.clone().invert()).multiply(Pr.clone().invert()).multiply(Pc).multiply(Lc1);
-  const pos = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
-  M.decompose(pos, q, s);
+  const { pos, q } = kidPlace({ Pr, Lr1, Lrn, J, Pc, Lc1 });
   const e = new THREE.Euler().setFromQuaternion(q0.clone().invert().multiply(q), 'XYZ'), D = Math.PI / 180;
   const r4 = v => Math.round(v * 1e4) / 1e4, r2 = v => Math.round(v * 100) / 100;
   return { p: pos.sub(mov).toArray().map(r4), r: [e.x, e.y, e.z].map(v => r2(v / D)) };
+}
+/** つながるパーツの置き方（骨の入れ物の座標の位置 pos と向き q）：kidForm の行列。Lrn は付け根の今の置き方（形態 n でも、形態の途中でも） */
+export function kidPlace({ Pr, Lr1, Lrn, J, Pc, Lc1 }) {
+  const M = Pc.clone().invert().multiply(Pr).multiply(Lrn).multiply(J).multiply(Lr1.clone().invert()).multiply(Pr.clone().invert()).multiply(Pc).multiply(Lc1);
+  const pos = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+  M.decompose(pos, q, s);
+  return { pos, q };
+}
+// ---- 形態の途中（issue 1360、ポッチャさん 2026-11-29「親に子が付いて回る時、途中でずれる部分がある。ピタッと 1 つのパーツのように動くように」
+//      「逆向きに回すにしても、形態の間の動きは短い方へ回ってしまう。大回りもできるように」）----
+// 形態の間の動きは、パーツごとに ずらす を真っ直ぐ・回す を短い方の回り（slerp）で別々に補っていたので、つながったパーツは軸の点の回りの円の上を通らず
+// （途中で付け根から食い込む・離れる）、270° は −90° の向きへ回っていた。つながったパーツ・ブロックは、途中も
+//   置き方 ＝ 付け根の今の置き方（付け根がつながっていれば、その途中の置き方）× ジョイントの今の値の動き × …（形態 n と同じ式）
+// で置く。ジョイントの今の値は、形態 from の値から形態 to の値へ、そのパーツの進み（遅れを引いて ease した物）で真っ直ぐ：
+// 270° は 0 → 270 と大回りに、−90° は反対の向きに回る（回す向き・大回りは値の符号と大きさで決まる）。
+// 形態の端（進み 0・1）は形態 from・to の置き方そのもの（保存した形態のずれは、丸めの分だけ違う：位置 0.1 mm・角度 0.01° まで）。
+// ジョイントの遅れは、ジョイントの値の動き出しを遅らせる（つながったパーツは、その間も付け根に付いたまま動く）。
+// エディタとみんなの機体の中の切り替えだけで、ゲームの形態 2 への移り方（頂点ごとの補い、client/src/models.ts axisMorph）は変えていない
+/** ジョイント j の、形態 from → to の途中の値（k：つながる物の進み 0〜1） */
+export const jointValueAt = (j, from, to, k) => jointValue(j, from) + (jointValue(j, to) - jointValue(j, from)) * k;
+const _be = new THREE.Euler();
+/** ブロック pc の、形態 from → to の途中 k の { p, q }（v2-forms.js look・showForms と同じ補い方。ミラーの写しは返さない） */
+function blockLerp(pc, from, to, k) {
+  const at = n => { const f = n > 1 ? pc?.forms?.[n] : null, p = f?.p ?? [0, 0, 0], r = f?.r ?? [0, 0, 0]; return { p: new THREE.Vector3(...p), q: new THREE.Quaternion().setFromEuler(_be.set(r[0] * D, r[1] * D, r[2] * D, 'XYZ')) }; };
+  const a = at(from), b = at(to);
+  return { p: a.p.lerp(b.p, k), q: a.q.slerp(b.q, k) };
+}
+/**
+ * つながったブロック pc の、形態 from → to の途中の { p: Vector3（ずらす）, q: Quaternion（ブロックの真ん中で回す） }（つながっていなければ null）。
+ * pieces：同じパーツのブロック、kOf(pc)：ブロックの進み、centerOf(pc)：ブロックの真ん中（syncBlockJoints と同じ物）、memo：1 回の描き直しの中の覚え
+ */
+export function blockJointAt(pieces, pc, from, to, kOf, centerOf, memo = new Map()) {
+  if (!pc?.jt || from === to) return null;
+  if (memo.has(pc)) return memo.get(pc);
+  memo.set(pc, null);   // （輪になったつながりでも止まる）
+  const rt = jointParent(pieces, pc), j = rt && jointsOn(rt).find(x => x.id === pc.jt);
+  if (!j) return null;
+  const Cr = centerOf(rt), Ck = centerOf(pc), r = blockJointAt(pieces, rt, from, to, kOf, centerOf, memo) ?? blockLerp(rt, from, to, kOf(rt));
+  const T = new THREE.Matrix4().makeTranslation(Cr.x + r.p.x, Cr.y + r.p.y, Cr.z + r.p.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(r.q)).multiply(new THREE.Matrix4().makeTranslation(-Cr.x, -Cr.y, -Cr.z))
+    .multiply(blockMotion(j, jointValueAt(j, from, to, kOf(pc)), Cr));
+  const out = { p: Ck.clone().applyMatrix4(T).sub(Ck), q: new THREE.Quaternion().setFromRotationMatrix(T) };
+  memo.set(pc, out);
+  return out;
+}
+// ---- 親子の印（issue 1360 の 1・3、ポッチャさん 2026-11-29「パーツエディタのジョイントに軸の表示が無く、調整しづらい」
+//      「どれが親でどれが子か分かりにくい」）：選んでいるジョイントの軸の線と軸の点（機体の画面の印と同じ橙）に、
+//      軸の点から つながる物（子）へ緑の線、付け根がさらに親のジョイントにつながっていれば その軸の点へ青の線を引く ----
+export const JOINT_MARK_COLOR = 0xffb02e, JOINT_KID_COLOR = 0x5fd35f, JOINT_UP_COLOR = 0x4aa8ff;
+/** 軸の線（±0.25、x の向き）と軸の点の印。入れた先の座標で、matrix を外から決める（機体の画面の jointMark と同じ形） */
+export function makeAxisMark() {
+  const g = new THREE.Group(), mat = new THREE.LineBasicMaterial({ color: JOINT_MARK_COLOR, depthTest: false, transparent: true });
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-0.25, 0, 0), new THREE.Vector3(0.25, 0, 0)]), mat);
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.012, 12, 8), new THREE.MeshBasicMaterial({ color: JOINT_MARK_COLOR, depthTest: false, transparent: true }));
+  line.renderOrder = dot.renderOrder = 9; line.raycast = dot.raycast = () => {};
+  dot.name = 'dot'; line.name = 'line'; g.add(line, dot);
+  g.visible = false; g.matrixAutoUpdate = false;
+  return g;
+}
+/** 親子の線。set(from, kids, up)：from（軸の点）から kids（点の並び）へ子の線、up（点か null）へ親の線。点は入れた先の座標 */
+export function makeJointLinks() {
+  const N = 64, pos = new Float32Array(N * 6), col = new Float32Array(N * 6), geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const m = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true }));
+  m.renderOrder = 9; m.raycast = () => {}; m.frustumCulled = false; m.visible = false;
+  const kc = new THREE.Color(JOINT_KID_COLOR), uc = new THREE.Color(JOINT_UP_COLOR);
+  m.userData.set = (from, kids, up) => {
+    const segs = [...kids.map(k => [k, kc]), ...(up ? [[up, uc]] : [])].slice(0, N);
+    segs.forEach(([p, c], i) => { from.toArray(pos, i * 6); p.toArray(pos, i * 6 + 3); c.toArray(col, i * 6); c.toArray(col, i * 6 + 3); });
+    geo.setDrawRange(0, segs.length * 2);
+    geo.attributes.position.needsUpdate = geo.attributes.color.needsUpdate = true;
+    m.userData.count = segs.length;   // （検査用：子の線と親の線の数）
+    m.userData.kids = kids.length; m.userData.up = !!up;
+    m.visible = segs.length > 0;
+  };
+  return m;
+}
+/** 一覧の行の印（線と同じ色）：選んでいる物 it の見ているジョイント j の、付け根（橙）・つながる物（緑）・付け根の親の付け根（青）。Map(物 → CSS の色) */
+export function jointRowMarks(list, it, j) {
+  const out = new Map(), rt = jointRoot(list, it), hex = c => '#' + c.toString(16).padStart(6, '0');
+  if (!rt || !j) return out;
+  for (const k of jointKids(list, rt, j)) out.set(k, hex(JOINT_KID_COLOR));
+  out.set(rt, hex(JOINT_MARK_COLOR));
+  const up = jointParent(list, rt); if (up) out.set(up, hex(JOINT_UP_COLOR));
+  return out;
 }
 /** つないだパーツの遅れ（ミリ秒）：付け根の遅れ ＋ ジョイントの遅れ。ジョイントに遅れを決めていなければ null（パーツの遅れのまま） */
 export const jointDelayOf = (j, rootDelay) => (j && j.delay != null ? Math.max(0, Math.round(rootDelay + (+j.delay || 0))) : null);

@@ -27,7 +27,7 @@ import { initShare } from './v2-share.js';
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
 import { initPartEdit } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
-import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, FORM_WHEN, formWhenOf, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms } from './v2-forms.js';
+import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, FORM_WHEN, formWhenOf, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms } from './v2-forms.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix } from './partgeo.js';
 import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
@@ -39,7 +39,7 @@ import { fitTiltBoth, tilted, TILT_GRID } from './kneetilt.js';
 import { autoFix } from './v2-autofix.js';
 import { P, XH, XL, YH, YL, ZH, ZL, box } from './xsasm-lib.js';
 import { JET_R, JET, FX_KINDS, FX_WHEN, FX_N, FX_S, fxOf, STOW_KINDS } from './parts/back/jetshield.js';
-import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, dropJoint } from './v2-joints.js';
+import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, makeJointLinks, jointRowMarks, dropJoint } from './v2-joints.js';
 import { byId, register, boneOf as boneOf0, SIDED, sideOf, hasLink as hasLinkIn, bodyParts, fitItem, jointsOf, kneeAxesOf, SEG, ADJ0 } from './bodyparts.js';
 
 const $ = s => document.querySelector(s);
@@ -345,7 +345,7 @@ const holderOf = item => holderFor(item.bone ? BONE_HOLDER[item.bone] ?? item.bo
 let itemView = null;
 const viewOf = item => itemView && { from: itemView.from, to: itemView.to, t: (itemView.el - formDelayOf(item)) / FORM_MS };
 function applyToGroup(item, g) {
-  const f = fitItem(item, adj), d = itemFormDelta(item, viewOf(item));
+  const f = fitItem(item, adj), d = (item.jt && jointMidDelta(item)) || itemFormDelta(item, viewOf(item));
   g.userData.fdelta = d;   // （読み戻す時に外す分）
   for (const t of [g, ...(g.userData.extra?.values() ?? [])]) {
     t.position.set(...f.mov);
@@ -940,12 +940,15 @@ const ONE_EACH = new Set(['前スカート', '横スカート', '後ろスカー
 function renderList() {
   const el = $('#items');
   el.innerHTML = '';
+  // （ジョイントの親子：選んでいる物のジョイントの付け根・つながるパーツ・親の付け根の行の左に、3D の線と同じ色の帯。issue 1360 の 3）
+  const sit = selected >= 0 && !PE.active() ? items[selected] : null, rowMk = jointRowMarks(items, sit, shownJoint(sit, jointRoot(items, sit)));
   items.forEach((it, i) => {
     const d = document.createElement('div');
     d.className = picked.includes(i) ? 'sel' : '';
+    if (rowMk.has(it)) d.style.boxShadow = `inset 4px 0 0 ${rowMk.get(it)}`;
     // 1 か所に 1 つの部位（スカート・太もも・すね・足）が同じ側に 2 つ以上あれば、重なっていると知らせる（別々に動くので、板が 2 枚に見える）
     const cat = byId[it.part]?.cat, dup = ONE_EACH.has(cat) ? items.findIndex((o, j) => j !== i && byId[o.part]?.cat === cat && sideOf(o) === sideOf(it)) : -1;
-    d.innerHTML = `<span>${i + 1}. ${labelOf(it)}${it.grp ? ` <b class="grp" title="グループ（押すと全部が選ばれる。1 つだけはダブルクリック）">［${it.grp.replace(/^g/, 'グループ ')}］</b>` : ''}${it.bone ? ` <i class="bone">骨：${BONE_PICK.find(([b]) => b === it.bone)?.[1] ?? it.bone}</i>` : ''}${it.purge ? ' <i class="bone" title="パージで外れる">パージ</i>' : ''}${jointsOn(it).length ? ` <i class="bone" title="ジョイントの付け根（issue 1225）">ジョイント ${jointsOn(it).map(j => j.id).join('・')}</i>` : ''}${it.jt ? ` <i class="bone" title="ジョイントにつながっている（形態 2 からのずらす・回すはジョイントで決まる）">→${it.jt}</i>` : ''}${it.roman ? ` <i class="bone" title="ロマン砲変形：スロット ${it.roman.s} を撃ち切ると${it.roman.m === 'd' ? '外れる' : '出る'}">撃切${it.roman.s}${it.roman.m === 'd' ? '外' : '出'}</i>` : ''}${dup >= 0 ? ` <b style="color:#e8a33d">⚠ ${dup + 1} 番と同じ部位（重なっている）</b>` : ''}</span>`;
+    d.innerHTML = `<span>${i + 1}. ${labelOf(it)}${it.grp ? ` <b class="grp" title="グループ（押すと全部が選ばれる。1 つだけはダブルクリック）">［${it.grp.replace(/^g/, 'グループ ')}］</b>` : ''}${it.bone ? ` <i class="bone">骨：${BONE_PICK.find(([b]) => b === it.bone)?.[1] ?? it.bone}</i>` : ''}${it.purge ? ' <i class="bone" title="パージで外れる">パージ</i>' : ''}${jointsOn(it).length ? ` <i class="bone" title="ジョイントの付け根（親）。かっこの中は、つながっているパーツ（子）の数（issue 1225・1360）">ジョイント ${jointsOn(it).map(j => `${j.id}（子 ${jointKids(items, it, j).length}）`).join('・')}</i>` : ''}${it.jt ? ` <i class="bone" title="ジョイントにつながっている（子）。かっこの中は付け根（親）の番号。形態 2 からのずらす・回すはジョイントで決まる">→${it.jt}（親 ${(() => { const p = jointParent(items, it); return p ? `${items.indexOf(p) + 1} 番` : 'なし'; })()}）</i>` : ''}${it.roman ? ` <i class="bone" title="ロマン砲変形：スロット ${it.roman.s} を撃ち切ると${it.roman.m === 'd' ? '外れる' : '出る'}">撃切${it.roman.s}${it.roman.m === 'd' ? '外' : '出'}</i>` : ''}${dup >= 0 ? ` <b style="color:#e8a33d">⚠ ${dup + 1} 番と同じ部位（重なっている）</b>` : ''}</span>`;
     d.onclick = e => (e.detail >= 2 && !(e.ctrlKey || e.shiftKey || e.metaKey) ? selectOne(i) : select(i, e.ctrlKey || e.shiftKey || e.metaKey));   // 2 度目の押し（ダブルクリック）はグループの中の 1 つだけ（行は押すたびに作り直すので dblclick は届かない）
     el.appendChild(d);
   });
@@ -1111,6 +1114,36 @@ function syncJoints() {
   }
   return changed;
 }
+// 形態の途中のつながったパーツ（issue 1360、v2-joints.js の「形態の途中」）：ずらす・回すを別々に補わず、付け根の今の置き方（付け根もつながっていれば、
+// その途中の置き方）とジョイントの今の値で置く。付け根が軸の点の回りに回す円の上を通り、270° は大回り、−90° は反対の向きに回る
+let midMemo = new Map();
+/** つながったパーツ it の、今の形態の途中のずれ（applyToGroup の d の形）。切り替えの途中でない・つながっていない時は null（保存した形態のずれのまま） */
+// （window.__jointMidOff = true で前のやり方：ずらす・回すを別々に補う。比べる用。client/src/skinsphere.ts の __skinSphereOff に合わせた）
+function jointMidDelta(it) {
+  if (!itemView || itemView.from === itemView.to || !it?.jt || PE.active() || window.__jointMidOff) return null;
+  if (midMemo.has(it)) return midMemo.get(it);
+  midMemo.set(it, null);   // （輪になったつながりでも止まる）
+  const hit = jointById(items, it.jt), rt = hit?.it, ri = rt ? items.indexOf(rt) : -1, ci = items.indexOf(it);
+  const Pr = ri >= 0 ? parentWorld(ri) : null, Pc = ci >= 0 ? parentWorld(ci) : null;
+  if (!hit || !Pr || !Pc) return null;
+  const r1 = formPlace(rt, 1, false), dr = (rt.jt && jointMidDelta(rt)) || itemFormDelta(rt, viewOf(rt));
+  const Lrt = dr ? new THREE.Matrix4().compose(new THREE.Vector3(...r1.f.mov).add(dr.p), r1.q0.clone().multiply(dr.q), new THREE.Vector3(1, 1, 1)) : r1.L;
+  const vw = viewOf(it), k = formEase(Math.min(1, Math.max(0, vw.t))), c1 = formPlace(it, 1, true);
+  const { pos, q } = kidPlace({ Pr: Pr.clone(), Lr1: r1.L, Lrn: Lrt, J: jointMotion(hit.j, jointValueAt(hit.j, vw.from, vw.to, k)), Pc: Pc.clone(), Lc1: c1.L });
+  const out = { p: pos.sub(new THREE.Vector3(...c1.f.mov)), q: c1.q0.clone().invert().multiply(q), s: itemFormDelta(it, vw)?.s ?? 1 };
+  midMemo.set(it, out);
+  return out;
+}
+/** つながったブロックの、形態の途中の置き方（v2-forms.js showForms の jointAt。ブロックの真ん中は v2-partedit.js centerOf と同じ boxOf の真ん中） */
+let blockFrame = {}, blockCenters = new WeakMap();   // （描き直しごとに作り直す覚え：showFormNow）
+function blockMid(o, pc, from, to, kOf) {
+  const pieces = o.userData.def?.pieces;
+  if (!pieces?.includes(pc) || window.__jointMidOff) return null;
+  let memo = blockCenters.get(pieces);
+  if (!memo || memo.frame !== blockFrame) blockCenters.set(pieces, memo = { frame: blockFrame, at: new Map(), c: new Map() });
+  const cen = p => { if (!memo.c.has(p)) memo.c.set(p, blockBox(p).getCenter(new THREE.Vector3())); return memo.c.get(p); };
+  return blockJointAt(pieces, pc, from, to, kOf, cen, memo.at);
+}
 /** 計算し直して、今の形態の見た目にする */
 function jointsNow() { if (syncJoints()) showFormNow(); }
 // 3D の軸の印：付け根（またはつながったパーツ）を選んでいる間、軸の線と軸の点を出す（スライダーは向きの線だけ）
@@ -1123,6 +1156,15 @@ const jointMark = new THREE.Group();
   dot.name = 'dot'; jointMark.add(line, dot);
 }
 jointMark.visible = false; jointMark.matrixAutoUpdate = false; scene.add(jointMark);
+// 親子の線（issue 1360 の 3、v2-joints.js makeJointLinks）：軸の点から、そのジョイントにつながるパーツの原点へ緑、付け根が親のジョイントにつながっていれば その軸の点へ青
+const jointLinks = makeJointLinks(); scene.add(jointLinks);
+/** 付け根 ri のジョイント j の軸の点（世界の座標。スライダーは付け根の原点） */
+function jointPointW(ri, j) {
+  const g = groups[ri]; g.updateWorldMatrix(true, false);
+  const pos = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+  g.matrixWorld.decompose(pos, q, s);
+  return new THREE.Vector3(...(isSlide(j) ? [0, 0, 0] : j.at ?? [0, 0, 0])).applyQuaternion(q).add(pos);
+}
 const AXQ = { x: new THREE.Quaternion(), y: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)), z: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -Math.PI / 2, 0)) };
 /** 欄と軸の印に出すジョイント：つながっているだけのパーツなら、そのジョイント。付け根なら、選んでいる物（jointCur）か最初の物（issue 1293） */
 let jointCur = null;
@@ -1135,7 +1177,7 @@ function shownJoint(it, rt) {
 function jointMarkTick() {
   const it = selected >= 0 && !PE.active() ? items[selected] : null, rt = jointRoot(items, it), ri = rt ? items.indexOf(rt) : -1, g = groups[ri], j = shownJoint(it, rt);
   jointMark.visible = !!j && !!g?.parent && !!g.visible;
-  if (!jointMark.visible) return;
+  if (!jointMark.visible) { jointLinks.visible = false; return; }
   g.updateWorldMatrix(true, false);
   const pos = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
   g.matrixWorld.decompose(pos, q, s);   // （拡大は掛けない：軸の点は付け根の原点からの、拡大の無い座標）
@@ -1143,6 +1185,9 @@ function jointMarkTick() {
   jointMark.matrix.compose(pos, q, new THREE.Vector3(1, 1, 1)).multiply(new THREE.Matrix4().compose(new THREE.Vector3(...at), AXQ[j.axis] ?? AXQ.x, new THREE.Vector3(1, 1, 1)));
   jointMark.matrixWorldNeedsUpdate = true;
   jointMark.getObjectByName('dot').visible = !isSlide(j);
+  const kids = jointKids(items, rt, j).map(k => groups[items.indexOf(k)]).filter(kg => kg?.parent && kg.visible).map(kg => { kg.updateWorldMatrix(true, false); return new THREE.Vector3().setFromMatrixPosition(kg.matrixWorld); });
+  const up = jointById(items, rt.jt), ui = up ? items.indexOf(up.it) : -1;
+  jointLinks.userData.set(jointPointW(ri, j), kids, ui >= 0 && groups[ui]?.parent ? jointPointW(ui, up.j) : null);
 }
 /** 置いたパーツ i の原点（形態 1）を、付け根 ri の座標（拡大の無い）で */
 function originIn(ri, i) {
@@ -1169,7 +1214,7 @@ function fillJoint() {
     save(); renderList(); fillFields();
     note(`ジョイント ${nj.id} を${has ? '足しました' : '作りました'}（付け根：${labelOf(it)}、つなぐ：${kids.length} 個${kids.length < others.length ? '。親のジョイントの付け根は外しました' : ''}）。形態 2 からで角度を決めます`);
   }; };
-  const about = '<div class="hint">ジョイント：付け根のパーツに軸（ヒンジ・回転・スライダー）を置き、ほかのパーツをつなぐ。形態 2 からで角度（スライダーは距離）を決めると、つないだパーツの、その形態のずらす・回すがまとめて入る（付け根を形態で動かすと、つないだパーツも付いて行く）。作るには、つなぐパーツを選び、最後に付け根を Ctrl を押しながら選んで「ジョイントを作る」。もうジョイントのある付け根で同じようにすると、別の軸を足せる（「ジョイントを足す」）。エディタの中の道具で、ゲームには形態のずれとして入る</div>';
+  const about = '<div class="hint">ジョイント：付け根のパーツに軸（ヒンジ・回転・スライダー）を置き、ほかのパーツをつなぐ。形態 2 からで角度（スライダーは距離）を決めると、つないだパーツの、その形態のずらす・回すがまとめて入る（付け根を形態で動かすと、つないだパーツも付いて行く）。作るには、つなぐパーツを選び、最後に付け根を Ctrl を押しながら選んで「ジョイントを作る」。もうジョイントのある付け根で同じようにすると、別の軸を足せる（「ジョイントを足す」）。エディタの中の道具で、ゲームには形態のずれとして入る。形態の切り替えの途中も、つないだパーツは軸の回りに回る（値が 0 から 270 なら大回りに 270°、−90 なら反対の向きに 90°。180° を超えるには、種類を「回転」にするか上限・下限を広げる）。選ぶと、軸から子のパーツへ緑、親のジョイントの軸へ青の線が出て、一覧の行の左に同じ色の帯が付く（付け根は橙）</div>';
   if (!rt) { box.innerHTML = head + makeBtn + about; makeOn(); return; }
   const j = shownJoint(it, rt); if (!j) { box.innerHTML = head + makeBtn + about; makeOn(); return; }
   const ri = items.indexOf(rt), kid = rt !== it, kids = jointKids(items, rt, j), fN = formNow, slide = isSlide(j), all = jointsOn(rt);
@@ -1195,7 +1240,7 @@ function fillJoint() {
     + `<div class="bar">${addable.length ? `<button class="small" id="bJointAdd" title="ほかに選んでいるパーツを、このジョイントにつなぐ">選んでいる ${addable.length} 個をつなぐ</button>` : ''}${kid ? '<button class="small" id="bJointOff" title="このパーツをジョイントから外す（今の形態のずれはそのまま残る）">このパーツを外す</button><button class="small" id="bJointRoot">付け根を選ぶ</button>' : ''}<button class="small" id="bJointDel" title="ジョイントを消す（つながっていたパーツの形態のずれはそのまま残る）">ジョイントを消す</button></div>`
     + about;
   const redo = () => { jointsNow(); save(); };
-  if ($('#jPick')) $('#jPick').onchange = e => { jointCur = e.target.value; fillJoint(); };
+  if ($('#jPick')) $('#jPick').onchange = e => { jointCur = e.target.value; fillJoint(); renderList(); };
   $('#jType').onchange = e => { setJointType(j, e.target.value); redo(); fillJoint(); };
   $('#jAxis').onchange = e => { j.axis = e.target.value; redo(); if (all.length > 1) fillJoint(); };   // （ジョイントを選ぶ欄の「軸」の字も直す）
   $('#jRev').onchange = e => { if (e.target.checked) j.rev = true; else delete j.rev; redo(); };
@@ -1714,14 +1759,14 @@ function formOp(o, n) {
   return opacityAt(pc, paint, n);
 }
 function showFormNow() {
-  const v = formView();
+  const v = formView(); blockFrame = {};
   // （置いたパーツごとに、その遅れを引いた途中の見た目：issue #813）
-  groups.forEach((g, i) => showForms([g, ...g.userData.extra.values()], v.from, v.to, (v.el - formDelayOf(items[i])) / FORM_MS, formMat, formOp));
+  groups.forEach((g, i) => showForms([g, ...g.userData.extra.values()], v.from, v.to, (v.el - formDelayOf(items[i])) / FORM_MS, formMat, formOp, blockMid));
   placeItemForms(v);
 }
 /** 置いたパーツの形態（item.forms）を、形態の途中 v（null は形態 1）の置き方にする */
 function placeItemForms(v) {
-  itemView = v;
+  itemView = v; midMemo = new Map();
   groups.forEach((g, i) => { if (items[i] && (items[i].forms || g.userData.fdelta)) applyToGroup(items[i], g); });
 }
 /** 今の形態の途中：{ from, to, el（移り始めてからのミリ秒） }。「変形の途中」のつまみ（formScrub）を動かしている間は、形態 1 → 見ている形態のその時 */
@@ -3249,7 +3294,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'cc48ec7';
+const BUILD = 'c6fbbc6';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -3413,7 +3458,7 @@ save();
 showUnitName();
 requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
-window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, userParts, byId, jointMark, headJ };
+window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, userParts, byId, jointMark, jointLinks, headJ };
 // ?unit=<機体ファイル（この画面からの相対パス）>：開いたときにその機体を読み込む（試作を見せる用。&save=<名前> を付けると「つづきから」の保存を別の場所にする）
 {
   const u = new URLSearchParams(location.search).get('unit');

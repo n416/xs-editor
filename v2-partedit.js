@@ -18,7 +18,7 @@ import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, pointsOf, roundCorne
 import { BONE_CHOICES, PIVOT_CHOICES, groupOfPart, pivotOfPart, isGlowPart, isTrackedSet, markTurret } from './freeparts.js';
 import { profileEditor, symOk, symTwin, symInsert, symRemove, mirrorRight } from './v2-profile.js';
 import { FORM_DELAY_MAX, FORM_MAX, formDelayOf, formOf, setForm } from './v2-forms.js';
-import { JOINT_KIND, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointCycle, makeJoint, clampJoint, jointValue, setJointType, syncBlockJoints } from './v2-joints.js';
+import { JOINT_KIND, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointCycle, makeJoint, clampJoint, jointValue, setJointType, syncBlockJoints, makeAxisMark, makeJointLinks, jointRowMarks } from './v2-joints.js';
 
 /** 「武器の口」（issue #144）：その武器の弾・ビームが、このブロックの真ん中から出る（ゲーム用に書き出した形で。xsengine.js MOUTH_NODE）。武器の種類と強さは機体の種別で決まる */
 export const MOUTH_CHOICES = { '': 'なし（名前に「銃口」「ビームの口」があればそこ）', muzzle: '手に持つ武器の銃口', arm: '腕の武器の口（ビーム・腕の銃）', head: '頭の機関砲の口', chest: '胸の武器の口', belly: '腹の武器の口', shoulder: '肩の砲・ロケットの口', back: 'ミサイルの発射口（背中・肩当て）', shield: '盾の武器の口' };
@@ -601,9 +601,11 @@ export function initPartEdit(ctx) {
   }
   function renderLeft() {
     const d = st.def;
+    // （ジョイントの親子：選んでいるブロックのジョイントの付け根・つながるブロック・親の付け根の行の左に、3D の線と同じ色の帯。issue 1360 の 3）
+    const sb = block(), srt = sb && jointable(sb) ? jointRoot(d.pieces, sb) : null, rowMk = jointRowMarks(d.pieces, sb, srt ? shownJ(sb, srt) : null);
     E.left.innerHTML = `
       <h2>ブロック <i style="font-style:normal;font-weight:400">${d.pieces.length} 個</i></h2>
-      <div class="pelist">${d.pieces.map((p, i) => `<div data-i="${i}" class="${blocksOf().includes(i) ? 'sel' : ''}"><span class="bd ${isSub(p) ? 'sub' : ''}" ${p.blockout ? 'style="background:#7fbfff" title="あたり（下書き）"' : ''}>${p.blockout ? 'あ' : isSub(p) ? '−' : '+'}</span>${isSub(p) ? '' : `<span class="sw" style="background:${ctx.colorOf(p, d)}"></span>`}<span class="nm">${esc(p.name)}</span><span class="mk">${p.mirror ? '⇋' : ''}${val(p, 'arrayCount') > 1 ? ` ×${val(p, 'arrayCount')}` : ''}${jointsOn(p).length ? ` ⚙${jointsOn(p).map(j => esc(j.id)).join('・')}` : ''}${p.jt ? ` ↳${esc(p.jt)}` : ''}</span></div>`).join('')}</div>
+      <div class="pelist">${d.pieces.map((p, i) => `<div data-i="${i}" class="${blocksOf().includes(i) ? 'sel' : ''}"${rowMk.has(p) ? ` style="box-shadow:inset 4px 0 0 ${rowMk.get(p)}"` : ''}><span class="bd ${isSub(p) ? 'sub' : ''}" ${p.blockout ? 'style="background:#7fbfff" title="あたり（下書き）"' : ''}>${p.blockout ? 'あ' : isSub(p) ? '−' : '+'}</span>${isSub(p) ? '' : `<span class="sw" style="background:${ctx.colorOf(p, d)}"></span>`}<span class="nm">${esc(p.name)}</span><span class="mk">${p.mirror ? '⇋' : ''}${val(p, 'arrayCount') > 1 ? ` ×${val(p, 'arrayCount')}` : ''}${jointsOn(p).length ? ` ⚙${jointsOn(p).map(j => esc(j.id)).join('・')}` : ''}${p.jt ? ` ↳${esc(p.jt)}` : ''}</span></div>`).join('')}</div>
       <div class="pebar"><button id="peUp" title="一覧の上へ">↑</button><button id="peDown" title="一覧の下へ">↓</button><button id="peDup" title="同じブロックをもう 1 つ（Ctrl+D）">複製</button><button id="peMir" title="左右（x）を反転した写しを足す">反転の複製</button><button id="peDel" title="選んだブロックを消す（Delete）">消す</button></div>
       <div class="hint">「−」は引くブロック：自分より上に並ぶブロックを削る。Ctrl か Shift を押しながら押すと、いくつも選べる</div>
       <h2>ブロックを足す</h2>
@@ -722,7 +724,7 @@ export function initPartEdit(ctx) {
     const l = jointsOn(rt);
     return l.find(j => j.id === jCur) ?? l[0] ?? null;
   }
-  const JABOUT = '<div class="hint">ジョイント：付け根のブロックに軸（ヒンジ・回転・スライダー）を置き、ほかのブロックをつなぐ。形態 2 からで角度（スライダーは距離）を決めると、つないだブロックの、その形態のずらす・回すがまとめて入る（付け根を形態で動かすと、つないだブロックも付いて行く）。作るには、つなぐブロックを選び、最後に付け根を Ctrl か Shift を押しながら選んで「ジョイントを作る」。もうジョイントのある付け根で同じようにすると、別の軸を足せる。軸の点は付け根のブロックの真ん中から、向きはパーツの左右（x）・上下（y）・前後（z）。機体の画面のジョイントと同じ使い方で、ゲームには形態のずれとして入る。繰り返しの写しは写しごとに自分の真ん中で回るので、回るジョイントではずれる</div>';
+  const JABOUT = '<div class="hint">ジョイント：付け根のブロックに軸（ヒンジ・回転・スライダー）を置き、ほかのブロックをつなぐ。形態 2 からで角度（スライダーは距離）を決めると、つないだブロックの、その形態のずらす・回すがまとめて入る（付け根を形態で動かすと、つないだブロックも付いて行く）。作るには、つなぐブロックを選び、最後に付け根を Ctrl か Shift を押しながら選んで「ジョイントを作る」。もうジョイントのある付け根で同じようにすると、別の軸を足せる。軸の点は付け根のブロックの真ん中から、向きはパーツの左右（x）・上下（y）・前後（z）。機体の画面のジョイントと同じ使い方で、ゲームには形態のずれとして入る。繰り返しの写しは写しごとに自分の真ん中で回るので、回るジョイントではずれる。形態の切り替えの途中も、つないだブロックは軸の回りに回る（値が 270 なら大回り、−90 なら反対の向き）。選ぶと、軸の線と点（橙）、子のブロックへ緑、親のジョイントの軸へ青の線が出て、左の一覧の行にも同じ色の帯が付く</div>';
   /** いくつも選んだ時の「ジョイントを作る・足す」（付け根：最後に選んだブロック） */
   function jointMakeHtml() {
     const ps = st.def.pieces, rt = block(), others = blocksOf().map(i => ps[i]).filter(p => p !== rt && jointable(p));
@@ -784,7 +786,7 @@ export function initPartEdit(ctx) {
     const all = jointsOn(rt), kids = jointKids(ps, rt, j), fN = ctx.form(), up = jointParent(ps, rt);
     const redo = () => { commit(); renderRight(); };
     const on = (id, ev, fn) => { const el = $(id); if (el) el[ev] = fn; };
-    on('#peJPick', 'onchange', e => { jCur = e.target.value; renderRight(); });
+    on('#peJPick', 'onchange', e => { jCur = e.target.value; renderRight(); renderLeft(); });
     on('#peJUp', 'onclick', () => selectBlock(ps.indexOf(up)));
     on('#peJType', 'onchange', e => { setJointType(j, e.target.value); redo(); });
     on('#peJAxis', 'onchange', e => { j.axis = e.target.value; redo(); });
@@ -1254,8 +1256,38 @@ export function initPartEdit(ctx) {
     fl = { t0: performance.now(), meshes: src.map(o => { const m = new THREE.Mesh(o.geometry, flashMat); m.renderOrder = 8; m.raycast = () => {}; o.add(m); return m; }) };
     E.left.querySelector(`.pelist [data-i="${st.sel}"]`)?.classList.add('flash');
   }
+  // 軸の印と親子の線（issue 1360 の 1・3、ポッチャさん 2026-11-29「パーツエディタのジョイントに軸の表示が無く、調整しづらい」「どれが親でどれが子か分かりにくい」）：
+  // 付け根かつながるブロックを選んでいる間、機体の画面と同じ橙の軸の線と軸の点を、付け根のブロックの今の形態の置き方に付けて出す。
+  // 軸の点から、つながるブロックの真ん中へ緑、付け根が親のジョイントにつながっていれば その軸の点へ青の線。holder の中なので座標はパーツの座標
+  const jMark = makeAxisMark(), jLinks = makeJointLinks();
+  /** ブロック p の今の形態の置き方（パーツの座標の行列）：画面のメッシュ（写しの 0 番）の置き方 × 形態 1 の置き方の逆（v2-forms.js keepBase の fb） */
+  function placeNow(p) {
+    const ins = instance(); let m = null;
+    if (ins?.group) for (const t of [ins.group, ...ins.group.userData.extra.values()]) t.traverse(o => { if (!m && o.isMesh && o.userData.pc === p && !(o.userData.inst > 0)) m = o; });
+    if (!m?.userData.fb || !m.userData.formed) return new THREE.Matrix4();
+    const fb = m.userData.fb; m.updateMatrix();
+    return m.matrix.clone().multiply(new THREE.Matrix4().compose(fb.p, fb.q, fb.s).invert());
+  }
+  /** 付け根 rt のジョイント j の軸の点（パーツの座標、今の形態） */
+  const jPoint = (rt, j) => centerOf(rt).add(new THREE.Vector3(...(isSlide(j) ? [0, 0, 0] : j.at ?? [0, 0, 0]))).applyMatrix4(placeNow(rt));
+  function jointMarkTick() {
+    const pc = block(), ps = st?.def.pieces ?? [], rt = pc && st.mode === 'block' ? jointRoot(ps, pc) : null, j = rt ? shownJ(pc, rt) : null;
+    jMark.visible = !!j && !!holder.parent;
+    if (!jMark.visible) { jLinks.visible = false; return; }
+    if (jMark.parent !== holder) holder.add(jMark, jLinks);   // （枠・つまみを作り直す時に holder を空にする：clearHelpers）
+    const T = placeNow(rt), at = jPoint(rt, j), q = new THREE.Quaternion().setFromRotationMatrix(T);
+    const AXQ = { x: new THREE.Quaternion(), y: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)), z: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -Math.PI / 2, 0)) };
+    const sz = boxOf(rt).getSize(new THREE.Vector3()), L = Math.max(0.05, Math.max(sz.x, sz.y, sz.z) * 0.9) / 0.25, k = 1 / worldScale();
+    // （軸の線は付け根のブロックの大きさほど、点は画面で同じほどの大きさ：拡大は holder の分を外す）
+    jMark.matrix.compose(at, q.multiply(AXQ[j.axis] ?? AXQ.x), new THREE.Vector3(L, 1, 1));
+    jMark.matrixWorldNeedsUpdate = true;
+    const dot = jMark.getObjectByName('dot'); dot.visible = !isSlide(j); dot.scale.set(k / L, k, k);
+    const up = jointById(ps, rt.jt);
+    jLinks.userData.set(at, jointKids(ps, rt, j).map(p => centerOf(p).applyMatrix4(placeNow(p))), up ? jPoint(up.it, up.j) : null);
+  }
   function tick(now = performance.now()) {
     sizeHandles();
+    if (st) jointMarkTick(); else jMark.visible = jLinks.visible = false;
     if (!fl) return;
     const t = (now - fl.t0) / 900;
     if (t >= 1) endFlash(); else flashMat.opacity = 0.55 * Math.abs(Math.sin(t * Math.PI * 2));
@@ -1603,6 +1635,6 @@ export function initPartEdit(ctx) {
     gizmo.setSpace(st.mode !== 'block' || (m === 'scale' && block() && !hullEdit(block()) && blocksOf().length < 2) ? 'local' : 'world');
   }
   return { active: () => !!st, editing: () => st?.def.id ?? null, touch: () => { if (st) { commit(); refresh(); } }, start, startDef, startNew, pick, onGizmoChange, onDragEnd, afterRebuild: refresh, key, undo, redo, setGizmoMode, tick,
-    debug: () => st,
+    debug: () => st, jointMarks: () => ({ mark: jMark, links: jLinks }),
     state: () => st && { sel: st.sel, mode: st.mode, corner: st.corner, edge: st.edge, face: st.face, hist: st.hist.length, hpos: st.hpos, blocks: st.def.pieces.length, chosen: blocksOf() } };
 }
