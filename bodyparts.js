@@ -39,7 +39,20 @@ export const ANKLE_DROP = 0.87;
  * 脚が伸びた分は体全体が上がる（足の裏は地面のまま）。[独自]
  */
 export const SEG = { upperArm: 0.55, foreArm: 0.5, thigh: 0.46, shin: 0.87 };
-export const ADJ0 = { up: 0, sh: 0, shY: 0, neck: 0, headK: 1, headZ: 0, upperArm: 0, foreArm: 0, thigh: 0, shin: 0 };
+export const ADJ0 = { up: 0, sh: 0, shY: 0, neck: 0, headK: 1, headZ: 0, upperArm: 0, foreArm: 0, thigh: 0, shin: 0, hip: 0 };
+/**
+ * 片側だけ変えられる寸法（issue 1383、オランゲさん 2026-11-30「それぞれのボーンの長さや位置を変える機能」）：上腕・前腕・肩の左右・肩の高さ・股の幅。
+ * 両側と同じ値は adj のその名前に、片側だけの値は adj.side.l / adj.side.r に持つ（無ければ両側と同じ）。
+ * 太もも・すねは片側だけにしない（長さが左右で違うと、足の裏を地面に置くと片方の足が浮く）[独自]
+ */
+export const SIDE_KEYS = ['upperArm', 'foreArm', 'sh', 'shY', 'hip'];
+/** その側（'l'・'r'）の寸法の調整：片側だけの値を重ねたもの */
+export const adjSide = (adj = {}, s) => (adj.side?.[s] ? { ...adj, ...adj.side[s] } : adj);
+/**
+ * 股の幅 adj.hip（股関節の左右、外へ正）で一緒に動く下半身の部品：股関節・脚の台・左右のスカート（どれも股関節の中心を原点に、左右の対で置く。
+ * parts/lower/index.js の placementOf）。腰の帯・腰の関節など真ん中の部品は動かない
+ */
+const HIP_SIDE = new Set(['股関節', '脚の台', '前スカート', '横スカート', '後ろスカート']);
 /**
  * 区間のパーツの伸び縮み：[動かさない点 y0, 反対の端 y1]（パーツの座標。原点はひじ・ひざの中心）。y0 は、となりのパーツとつながる端：
  *   上腕  ：下の端（ひじの部品の上の端 +0.092 に合う）を動かさず、上（肩）へ伸びる
@@ -55,9 +68,14 @@ export const segK = (adj = {}) => ({ kU: kOf(STRETCH.上腕, adj.upperArm), kF: 
 /** ひざの 2 重関節の軸 [上の軸までの高さ, 下の軸までの深さ, 先に曲がる角度]：上の軸は動かず、下の軸はすねと一緒に伸び縮みする */
 export const kneeAxesOf = (adj = {}) => { const { kS } = segK(adj), y0 = STRETCH.すね[0]; return [KNEE_AXES[0], (KNEE_AXES[0] + KNEE_AXES[1]) * kS - y0, KNEE_AXES[2]]; };
 /** 置いたパーツ it を、寸法の調整 adj の骨格に合わせたもの（位置の y と拡大の y だけが変わる。変わらなければ it そのもの） */
-export function fitItem(it, adj) {
-  const def = byId[it.part], half = def && adj ? halfOf(it.part) : '';
-  if (half !== 'arm' && half !== 'leg') return it;
+export function fitItem(it, adj0) {
+  const def = byId[it.part], half = def && adj0 ? halfOf(it.part) : '';
+  const lowerSide = half === 'lower' && !def.free && HIP_SIDE.has(def.cat);
+  if (half !== 'arm' && half !== 'leg' && !lowerSide) return it;
+  const adj = adjSide(adj0, sideOf(it));
+  // 股の幅：脚の部品と、股関節の周りの下半身の部品を、外へ（右は −x へ）
+  const dx = half === 'arm' ? 0 : (it.mov[0] >= 0 ? 1 : -1) * (adj.hip || 0);
+  if (lowerSide) return dx ? { ...it, mov: [it.mov[0] + dx, it.mov[1], it.mov[2]] } : it;
   const { kU, kF, kT, kS } = segK(adj), c = def.cat;
   // dy：ひじ・ひざの中心が下がる分。区間のパーツ（上腕・前腕・太もも・すね）は、長さを骨格が決める：置いたパーツの縦の拡大は使わず
   //（太さ＝横と前後の拡大だけが効く）、となりとつながる端 y0 がいつも同じ所に来る。太くしようと全体を 1.5 倍にした上腕が、
@@ -72,26 +90,27 @@ export function fitItem(it, adj) {
   else if (c === 'すね') seg(kS, STRETCH.すね[0]);
   else if ((c === 'ひざ当て' && def.pieces[0].bone === 'shin') || c === 'すねの増加装甲') { ky = kS; dy += STRETCH.すね[0] * (1 - kS) * sy; }   // すねに付くひざ当ては、すねと一緒に伸び縮みする（付け根が離れない）
   else if (c === '足') dy -= adj.shin || 0;
-  if (!dy && ky === 1) return it;
-  return { ...it, mov: [it.mov[0], it.mov[1] + dy, it.mov[2]], scal: [it.scal[0], it.scal[1] * ky, it.scal[2]] };
+  if (!dy && !dx && ky === 1) return it;
+  return { ...it, mov: [it.mov[0] + dx, it.mov[1] + dy, it.mov[2]], scal: [it.scal[0], it.scal[1] * ky, it.scal[2]] };
 }
 const up = (p, d) => [p[0], p[1] + d, p[2]];
 /** その側に 2 重関節の節（骨 elbow・knee）の部品があるか */
 export const hasLink = (items, bone, s) => items.some(it => sideOf(it) === s && byId[it.part]?.pieces.some(pc => pc.bone === bone));
 
 /** 骨が回る中心（立った姿勢の座標）。節の無い側は、ひじ・ひざの中心の 1 点。adj：寸法の調整（関節の間の長さ） */
-export function jointsOf(items, adj = {}) {
-  const ax = kneeAxesOf(adj);
+export function jointsOf(items, adj0 = {}) {
+  const ax = kneeAxesOf(adj0);
   const J = { torso: [0, S.belly.y, 0] };
   for (const [s, sign] of [['l', 1], ['r', -1]]) {
+    const adj = adjSide(adj0, s), hx = adj.hip || 0;   // （その側の寸法。股の幅 hx の分、股関節から下が外へ）
     const sj = items.find(it => byId[it.part]?.cat === '肩関節' && Math.sign(it.mov[0] || 1) === sign);
     const sh = sj ? sj.mov.slice() : [sign * SHOULDER_AT[0], SHOULDER_AT[1], SHOULDER_AT[2]];
     const E = [sh[0] + sign * 0.13, sh[1] - SEG.upperArm - (adj.upperArm || 0), sh[2]], el = hasLink(items, 'elbow', s);
     J['arm_' + s] = sh;
     if (el) J['elbow_' + s] = up(E, ELBOW_AXES[0]);
     J['fore_' + s] = el ? up(E, -ELBOW_AXES[1]) : E;
-    const K = [sign * LEG_AT[0], LEG_AT[1] - (adj.thigh || 0), LEG_AT[2]], kn = hasLink(items, 'knee', s);
-    J['leg_' + s] = [sign * S.hip.x, S.hip.y, 0];
+    const K = [sign * (LEG_AT[0] + hx), LEG_AT[1] - (adj.thigh || 0), LEG_AT[2]], kn = hasLink(items, 'knee', s);
+    J['leg_' + s] = [sign * (S.hip.x + hx), S.hip.y, 0];
     if (kn) J['knee_' + s] = up(K, ax[0]);
     J['shin_' + s] = kn ? up(K, -ax[1]) : K;
     J['foot_' + s] = up(K, -ANKLE_DROP - (adj.shin || 0));

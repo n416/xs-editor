@@ -42,7 +42,7 @@ import { autoFix } from './v2-autofix.js';
 import { P, XH, XL, YH, YL, ZH, ZL, box } from './xsasm-lib.js';
 import { JET_R, JET, FX_KINDS, FX_WHEN, FX_N, FX_S, fxOf, STOW_KINDS } from './parts/back/jetshield.js';
 import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, blockLerp, makeJointLinks, jointRowMarks, dropJoint } from './v2-joints.js';
-import { byId, register, boneOf as boneOf0, SIDED, sideOf, hasLink as hasLinkIn, bodyParts, fitItem, jointsOf, kneeAxesOf, SEG, ADJ0 } from './bodyparts.js';
+import { byId, register, boneOf as boneOf0, SIDED, sideOf, hasLink as hasLinkIn, bodyParts, fitItem, jointsOf, kneeAxesOf, SEG, ADJ0, adjSide, SIDE_KEYS } from './bodyparts.js';
 
 const $ = s => document.querySelector(s);
 const D = Math.PI / 180;
@@ -237,10 +237,14 @@ setMeshHost({
   changed: () => { meshDirty = true; },
   closed: () => { persistUser(); meshDirty = true; if (PE.active()) PE.touch(); else save(); },
 });
+/** その側の股の幅（寸法の調整。外へ正、issue 1383） */
+const hipOf = s => adjSide(adj, s).hip || 0;
+/** 標準の骨格の股関節（股の幅の分、外へ） */
+const hipAt = (s, sg) => [sg * (S.hip.x + hipOf(s)), S.hip.y, 0];
 /** 自由な機体（置いたまま）の骨が回る中心を、機体エディタと同じ決め方で出して、関節の入れ物を動かす。無ければ標準の骨格 */
 function placeFreeJoints() {
   const i = items.findIndex(it => byId[it.part]?.free && !byId[it.part].tab && atRest(it));
-  if (i < 0 || !groups[i]) { moveJoint(torsoJ, [0, S.belly.y, 0]); moveJoint(headJ, [0, S.neck.y, 0]); for (const [s, sg] of [['l', 1], ['r', -1]]) moveJoint(legJ[s], [sg * S.hip.x, S.hip.y, 0]); return; }
+  if (i < 0 || !groups[i]) { moveJoint(torsoJ, [0, S.belly.y, 0]); moveJoint(headJ, [0, S.neck.y, 0]); for (const [s, sg] of [['l', 1], ['r', -1]]) moveJoint(legJ[s], hipAt(s, sg)); return; }
   const g = groups[i], pieces = [], rigs = [];
   for (const t of [g, ...g.userData.extra.values()]) for (const o of t.children) {
     if (!o.isMesh || !o.userData.pc) continue;
@@ -260,7 +264,7 @@ function placeFreeJoints() {
   for (const [s, sg] of [['l', 1], ['r', -1]]) {
     if (carried('arm_' + s) || carried('shoulder_' + s)) { moveJoint(armJ[s], P('arm_' + s)); moveJoint(shoulderJ[s], P('arm_' + s)); }
     if (carried('forearm_' + s)) { moveJoint(foreJ[s], P('forearm_' + s)); moveJoint(elbowJ[s], P('forearm_' + s)); }
-    moveJoint(legJ[s], carried('leg_' + s) ? P('leg_' + s) : [sg * S.hip.x, S.hip.y, 0]);
+    moveJoint(legJ[s], carried('leg_' + s) ? P('leg_' + s) : hipAt(s, sg));
     if (carried('shin_' + s)) { moveJoint(shinJ[s], P('shin_' + s)); moveJoint(kneeJ[s], P('shin_' + s)); }
     if (carried('foot_' + s)) moveJoint(footJ[s], P('foot_' + s));
   }
@@ -414,9 +418,9 @@ function readBackFromGroup(item, g) {
   const e = new THREE.Euler().setFromQuaternion(q, 'YXZ');   // Ry·Rx·Rz：この組み立ての回転の順
   item.rot = [round(e.x / D, 1), round(e.y / D, 1), round(e.z / D, 1)];
   item.scal = sc.toArray().map(v => round(v, 3));
-  // 寸法の調整で掛かっている分（位置の y・拡大の y）は、置いたパーツの数値からは外す
-  const f0 = fitItem({ ...item, mov: [0, 0, 0], scal: [1, 1, 1] }, adj);
-  item.mov[1] = round(item.mov[1] - f0.mov[1], 4); item.scal[1] = round(item.scal[1] / f0.scal[1], 3);
+  // 寸法の調整で掛かっている分（位置の x・y、拡大の y）は、置いたパーツの数値からは外す（x は股の幅。左右はその部品の側で決める）
+  const sx = item.mov[0] < 0 ? -1e-9 : 0, f0 = fitItem({ ...item, mov: [sx, 0, 0], scal: [1, 1, 1] }, adj);
+  item.mov[0] = round(item.mov[0] - (f0.mov[0] - sx), 4); item.mov[1] = round(item.mov[1] - f0.mov[1], 4); item.scal[1] = round(item.scal[1] / f0.scal[1], 3);
 }
 
 // ---- 周りの仮の部品：胸（腹の中心で回る）、首と頭、腕（肩で回り、前腕はひじで曲がる）、左右の脚（股関節で回り、すねはひざで曲がる） ----
@@ -500,7 +504,7 @@ function placeArmJoints() {
     const j = armJ[s], d = new THREE.Vector3(p[0] - j.at[0], p[1] - j.at[1], p[2] - j.at[2]);
     if (d.lengthSq() >= 1e-10) { moveJoint(j, p); moveJoint(shoulderJ[s], p); }
     // ひじは肩の 0.13 外・0.55 下（骨格図）
-    const E = [p[0] + sign * 0.13, p[1] - SEG.upperArm - adj.upperArm, p[2]];
+    const E = [p[0] + sign * 0.13, p[1] - SEG.upperArm - adjSide(adj, s).upperArm, p[2]];
     moveJoint(foreJ[s], E); moveJoint(elbowJ[s], up(E, ELBOW_AXES[0]));
   }
 }
@@ -510,7 +514,7 @@ const kneeAxes = () => kneeAxesOf(adj);
 function placeLegJoints() {
   const ax = kneeAxes();
   for (const [s, sign] of [['l', 1], ['r', -1]]) {
-    const K = [sign * LEG_AT[0], LEG_AT[1] - adj.thigh, LEG_AT[2]];
+    const K = [sign * (LEG_AT[0] + hipOf(s)), LEG_AT[1] - adj.thigh, LEG_AT[2]];
     moveJoint(shinJ[s], K); moveJoint(kneeJ[s], up(K, ax[0])); moveJoint(footJ[s], up(K, -SEG.shin - adj.shin));
   }
   root.position.y = adj.thigh + adj.shin;
@@ -1466,28 +1470,59 @@ function toNewBody(list, a) {
   if (!a.upperArm && !a.foreArm) { a.upperArm = NEW_ADJ.upperArm; a.foreArm = NEW_ADJ.foreArm; }
   return true;
 }
-// 関節の間の長さ・頭：置いたパーツの数値は変えず、表示と書き出しのときに掛ける（bodyparts.js の fitItem・jointsOf、headPlace）
-const SEG_ADJ = [['neck', 'adjNeck'], ['headZ', 'adjHeadZ'], ['upperArm', 'adjUArm'], ['foreArm', 'adjFArm'], ['thigh', 'adjThigh'], ['shin', 'adjShin']];
+// 関節の間の長さ・頭・股の幅：置いたパーツの数値は変えず、表示と書き出しのときに掛ける（bodyparts.js の fitItem・jointsOf、headPlace）
+const SEG_ADJ = [['neck', 'adjNeck'], ['headZ', 'adjHeadZ'], ['upperArm', 'adjUArm'], ['foreArm', 'adjFArm'], ['thigh', 'adjThigh'], ['shin', 'adjShin'], ['hip', 'adjHip']];
+const MOVE_ADJ = [['up', 'adjUp'], ['sh', 'adjSh'], ['shY', 'adjShY']];
+/** 変える側（issue 1383）：'' は両側、'l' は機体の左（+x）だけ、'r' は右（−x）だけ。片側だけにできるのは SIDE_KEYS（上腕・前腕・肩の左右・肩の高さ・股の幅）。
+ *  ほかのつまみは片側を選んでいる間は止める */
+const adjSel = () => $('#adjSide').value;
+const cm = v => Math.round(v * 100);
 function showAdj() {
-  for (const [k, id] of [['up', 'adjUp'], ['sh', 'adjSh'], ['shY', 'adjShY'], ...SEG_ADJ]) { $('#' + id).value = Math.round(adj[k] * 100); $('#' + id + 'v').textContent = `${Math.round(adj[k] * 100)} cm`; }
-  $('#adjHeadK').value = Math.round(adj.headK * 100); $('#adjHeadKv').textContent = `${Math.round(adj.headK * 100)} %`;
-}
-for (const [k, id] of SEG_ADJ) $('#' + id).oninput = () => { adj[k] = +$('#' + id).value / 100; showAdj(); rebuild(); save(); };
-$('#adjHeadK').oninput = () => { adj.headK = +$('#adjHeadK').value / 100; showAdj(); rebuild(); save(); };
-$('#bAdjReset').onclick = () => { for (const [k] of SEG_ADJ) adj[k] = 0; adj.headK = 1; showAdj(); rebuild(); save(); };
-/** 上半身の上下・肩の左右・肩の高さを v にする：前の値との差だけ、置いた部品を動かす */
-function moveAdj(k, v) {
-  const d = v - adj[k];
-  adj[k] = v;
-  for (const it of items) {
-    if (!withUpper(it.part)) continue;
-    const sh = followsShoulder(byId[it.part]);
-    if (k === 'up') it.mov[1] = round(it.mov[1] + d, 4);
-    else if (k === 'shY' && sh) it.mov[1] = round(it.mov[1] + d, 4);
-    else if (k === 'sh' && sh) it.mov[0] = round(it.mov[0] + Math.sign(it.mov[0] || 1) * d, 4);
+  const s = adjSel(), L = adjSide(adj, 'l'), R = adjSide(adj, 'r');
+  for (const [k, id] of [...MOVE_ADJ, ...SEG_ADJ]) {
+    const sided = SIDE_KEYS.includes(k), v = sided && s ? adjSide(adj, s)[k] : sided ? L[k] : adj[k];
+    $('#' + id).value = cm(v); $('#' + id).disabled = !!s && !sided;
+    // 両側を見ている時に左右で違えば、両方の値を出す
+    $('#' + id + 'v').textContent = sided && !s && cm(L[k]) !== cm(R[k]) ? `左 ${cm(L[k])}・右 ${cm(R[k])} cm` : `${cm(v)} cm`;
   }
+  $('#adjHeadK').value = Math.round(adj.headK * 100); $('#adjHeadKv').textContent = `${Math.round(adj.headK * 100)} %`; $('#adjHeadK').disabled = !!adjSel();
 }
-for (const [k, id] of [['up', 'adjUp'], ['sh', 'adjSh'], ['shY', 'adjShY']]) $('#' + id).oninput = () => { moveAdj(k, +$('#' + id).value / 100); showAdj(); rebuild(); save(); };
+/** 寸法 k を v に：s が 'l'・'r' ならその側だけ（両側と同じ値なら片側の値は消す）、無ければ両側（片側だけの値も消す）。adj は新しい物に替える（元に戻すの記録と分ける） */
+function setAdj(k, v, s = null) {
+  const side = { ...(adj.side ?? {}) }, next = { ...adj };
+  if (!s) next[k] = v;
+  for (const t of ['l', 'r']) {
+    if (s && t !== s) continue;
+    const o = { ...(side[t] ?? {}) };
+    if (s && Math.abs(v - next[k]) > 1e-9) o[k] = v; else delete o[k];
+    if (Object.keys(o).length) side[t] = o; else delete side[t];
+  }
+  if (Object.keys(side).length) next.side = side; else delete next.side;
+  adj = next;
+}
+for (const [k, id] of SEG_ADJ) $('#' + id).oninput = () => { setAdj(k, +$('#' + id).value / 100, SIDE_KEYS.includes(k) ? adjSel() || null : null); showAdj(); rebuild(); save(); };
+$('#adjHeadK').oninput = () => { adj.headK = +$('#adjHeadK').value / 100; showAdj(); rebuild(); save(); };
+$('#adjSide').onchange = showAdj;
+$('#bAdjReset').onclick = () => { for (const [k] of SEG_ADJ) setAdj(k, 0); adj.headK = 1; showAdj(); rebuild(); save(); };
+/** 上半身の上下・肩の左右・肩の高さを v にする：前の値との差だけ、置いた部品を動かす。肩の左右・高さは s の側だけ（無ければ両側を v に） */
+function moveAdj(k, v, s = null) {
+  if (k === 'up') {
+    const d = v - adj.up;
+    for (const it of items) if (withUpper(it.part)) it.mov[1] = round(it.mov[1] + d, 4);
+    setAdj(k, v);
+    return;
+  }
+  for (const t of s ? [s] : ['l', 'r']) {
+    const d = v - adjSide(adj, t)[k];
+    for (const it of items) {
+      if (!withUpper(it.part) || !followsShoulder(byId[it.part]) || sideOf(it) !== t) continue;
+      if (k === 'shY') it.mov[1] = round(it.mov[1] + d, 4);
+      else it.mov[0] = round(it.mov[0] + (t === 'l' ? 1 : -1) * d, 4);
+    }
+  }
+  setAdj(k, v, s);
+}
+for (const [k, id] of MOVE_ADJ) $('#' + id).oninput = () => { moveAdj(k, +$('#' + id).value / 100, SIDE_KEYS.includes(k) ? adjSel() || null : null); showAdj(); rebuild(); save(); };
 /**
  * 体型の雛形：ゲームの XS の関節の位置に合わせる（テスターの声 2026-11-21「ニャーノの肩の位置は今の寸法の調整で設定できる位置よりも下にある」、依頼主「対応してあげて」）。
  * ニャーノ（GIO の支援機。ゲームの形は機体エディタの部品でできた「自由な機体」1 つで、カタログの骨格と違う）の関節を、ゲームの模型
@@ -1509,10 +1544,10 @@ function neckBaseY() {
   return !neck.isEmpty() ? (neck.min.y + neck.max.y) / 2 : all.isEmpty() ? null : all.min.y;
 }
 function applyBodyType(T) {
-  for (const k of ['thigh', 'shin', 'upperArm', 'foreArm']) adj[k] = T[k];
-  const lift = adj.thigh + adj.shin, J = jointsOf(items, adj).arm_l;
-  moveAdj('sh', round(adj.sh + T.shoulder[0] - Math.abs(J[0]), 4));
-  moveAdj('shY', round(adj.shY + T.shoulder[1] - lift - J[1], 4));
+  for (const k of ['thigh', 'shin', 'upperArm', 'foreArm']) setAdj(k, T[k]);   // （片側だけの値も両側の値にそろえる）
+  const lift = adj.thigh + adj.shin, J = jointsOf(items, adj).arm_l, L = adjSide(adj, 'l');
+  moveAdj('sh', round(L.sh + T.shoulder[0] - Math.abs(J[0]), 4));
+  moveAdj('shY', round(L.shY + T.shoulder[1] - lift - J[1], 4));
   rebuild();
   const y = neckBaseY();
   if (y !== null) { adj.neck = round(adj.neck + T.neckBase - y, 4); rebuild(); }
@@ -1611,7 +1646,8 @@ function place(def) {
   }
   // エフェクト・遠隔砲台は、ほかの部品と同じく押すたびに増える（いくつ置いてもよい。入れ替えたいときは「同じ部位は入れ替える」）
   const { mov, pair, based, rot: rot0 = [0, 0, 0] } = placeOf(def);
-  if (withUpper(def.id) && !based) { mov[1] += adj.up + (followsShoulder(def) ? adj.shY : 0); if (followsShoulder(def)) mov[0] += adj.sh; }
+  const shL = adjSide(adj, 'l'), shR = adjSide(adj, 'r');
+  if (withUpper(def.id) && !based) { mov[1] += adj.up + (followsShoulder(def) ? shL.shY : 0); if (followsShoulder(def)) mov[0] += shL.sh; }
   if (!isMulti(def) && !grp && !addOnly && !addMore()) dropSameCat(def);   // （背中の入れ替えは上で済んでいる）
   if (halfOf(def.id) === 'leg' && !addOnly && !addMore()) { const n = items.length; items = items.filter(it => byId[it.part]?.cat !== TRACK_CAT); if (items.length !== n) selected = -1; }   // 脚の部品を置いたら、キャタピラの車体は外す
   const same = m => items.some(it => it.part === def.id && Math.abs(it.mov[0] - m[0]) < 1e-6 && Math.abs(it.mov[1] - m[1]) < 1e-6 && Math.abs(it.mov[2] - m[2]) < 1e-6);
@@ -1620,6 +1656,8 @@ function place(def) {
   // rot0：決まった傾き（斜め下のタンク）。反対側は鏡像（回転の y・z の符号を返す）
   const add = pair ? [1, -1].map(s => ({ part: def.id, mov: [s * at[0], at[1], at[2]], rot: [rot0[0], s * rot0[1], s * rot0[2]], scal: [s, 1, 1] }))
     : [{ part: def.id, mov: at, rot: rot0.slice(), scal: [1, 1, 1] }];
+  // 右側（鏡像）の肩の部品は、右の肩の寸法の所へ（左右で肩の寸法が違う時、issue 1383）
+  if (pair && withUpper(def.id) && !based && followsShoulder(def)) add[1].mov = [round(add[1].mov[0] - (shR.sh - shL.sh), 4), round(add[1].mov[1] + shR.shY - shL.shY, 4), add[1].mov[2]];
   addItems(add);
   if (base && !addOnly) reseatGear(def);
   // ラック（ひれ付きの吊り柱）を置いたら、吊り柱の無い装備（タンク）をラックの下の端へ移す
@@ -1776,8 +1814,8 @@ $('#bRedo').onclick = () => (PE.active() ? PE.redo() : redo());
 function load() { try { const d = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null'); if (d && Array.isArray(d.items)) { items = register(d.items).filter(it => byId[it.part] && !it.tmp); adj = { ...ADJ0, ...(d.adj ?? {}) }; toNewBody(items, adj); unitName = d.name ?? ''; saveId = d.saveId ?? ''; savedHash = d.savedHash ?? ''; if (d.paint?.pal) { paint = d.paint; const same = savedHash && (() => { try { return savedHash === docHash(); } catch { return false; } })(); paint = loadPaint(d.paint); if (same) savedHash = docHash(); /* 足した色の枠で埋めただけなら、保存した時のままと見る */ } return true; } } catch { /* storage blocked */ } return false; }
 /** 上半身・腕の見本・ランダムの部品を、今の寸法の調整の位置へずらす */
 const adjusted = list => list.map(it => {
-  const sh = followsShoulder(byId[it.part]), m = (it.mov ?? [0, 0, 0]).slice();
-  m[1] += adj.up + (sh ? adj.shY : 0); if (sh) m[0] += Math.sign(m[0] || 1) * adj.sh;
+  const sh = followsShoulder(byId[it.part]), m = (it.mov ?? [0, 0, 0]).slice(), a = adjSide(adj, m[0] >= 0 ? 'l' : 'r');
+  m[1] += adj.up + (sh ? a.shY : 0); if (sh) m[0] += Math.sign(m[0] || 1) * a.sh;
   return { ...it, mov: m };
 });
 const tidy = list => register(list).filter(it => byId[it.part]).map(it => ({ part: it.part, name: it.name, ...(it.gen ? { gen: it.gen } : {}), ...(it.tilt != null ? { tilt: it.tilt } : {}), ...(it.bone ? { bone: it.bone } : {}), ...(it.grp ? { grp: it.grp } : {}), ...(it.purge ? { purge: true } : {}), ...(it.roman ? { roman: { s: it.roman.s, m: it.roman.m } } : {}), ...(it.forms ? { forms: it.forms } : {}), ...(formDelayOf(it) ? { formDelay: formDelayOf(it) } : {}), ...(ownWhenOf(it) ? { formWhen: ownWhenOf(it) } : {}), ...(it.joint ? { joint: it.joint } : {}), ...(it.jt ? { jt: it.jt } : {}), mov: it.mov ?? [0, 0, 0], rot: it.rot ?? [0, 0, 0], scal: it.scal ?? [1, 1, 1] }));
@@ -1791,7 +1829,7 @@ $('#bApply').onclick = () => {
     persistUser(); renderCatalog();
     // 部位だけの JSON（half 付き）：その部位だけを入れ替える。色・寸法の調整は今のまま
     if (d.half) { replaceHalf(d.half, list.filter(it => halfOf(it.part) === d.half)); note(`${HALF_NAME[d.half] ?? d.half}だけ入れ替えました`); return; }
-    if (d.adj) adj = { ...adj, std: 0, ...d.adj };
+    if (d.adj) { adj = { ...adj, std: 0, ...d.adj }; if (!d.adj.side) delete adj.side; }   // （片側だけの寸法は、貼った機体の物だけ）
     if (d.paint?.pal) { paint = loadPaint(d.paint); showPaint(); }
     items = tidy(list); const fixed = d.adj && toNewBody(items, adj); showAdj(); selected = -1; rebuild(); save(); note(fixed ? '読みました。前の頭身の機体なので、新しい頭身（上半身を腰の帯に載せる）に直しました' : '読みました（保存した機体としては、まだ保存していません）');
   } catch (e) { note('読めません：' + e.message, true); }
@@ -3450,7 +3488,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'b69ce80';
+const BUILD = 'b47e064';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
