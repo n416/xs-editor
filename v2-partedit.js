@@ -281,6 +281,36 @@ export function initPartEdit(ctx) {
     return true;
   }
   const worldScale = () => { const s = holder.getWorldScale(new THREE.Vector3()); return (Math.abs(s.x) + Math.abs(s.y) + Math.abs(s.z)) / 3 || 1; };
+  /** 置いた 1 個の伸び（issue 1407）：holder の世界の行列の線形の部分 L を極分解した L = R·S の S（対称、パーツの座標）。
+   *  機体の画面でパーツを左右・上下・前後で違う倍率に拡大していると、パーツの座標で丸い形は画面でつぶれ、パーツの座標で回すと画面ではゆがむ。
+   *  返す物：S・S⁻¹（Matrix4、平行移動なし）と fix = k·S⁻¹（k = S の行列式の 3 乗根：等倍の分は残す）。置いていなければ、どれも単位行列 */
+  function seatStretch() {
+    const I = () => new THREE.Matrix4();
+    if (!holder.parent) return { S: I(), Si: I(), fix: I() };
+    holder.updateMatrixWorld(true);
+    const e = holder.matrixWorld.elements, L = [[e[0], e[4], e[8]], [e[1], e[5], e[9]], [e[2], e[6], e[10]]];
+    // 極分解：R ← (R + R⁻ᵀ) / 2 をくり返すと、直交の R に寄る（鏡に映した置き方でも、行列式 −1 の R に寄る）
+    const inv3 = m => { const v = new THREE.Matrix3().set(...m.flat()).invert().elements; return [[v[0], v[3], v[6]], [v[1], v[4], v[7]], [v[2], v[5], v[8]]]; };
+    let R = L.map(r => r.slice());
+    for (let it = 0; it < 60; it++) {
+      const Ri = inv3(R), N = R.map((r, i) => r.map((v, j) => (v + Ri[j][i]) / 2));
+      const d = Math.max(...N.flat().map((v, k) => Math.abs(v - R.flat()[k]))); R = N;
+      if (d < 1e-13) break;
+    }
+    const S = [0, 1, 2].map(i => [0, 1, 2].map(j => R[0][i] * L[0][j] + R[1][i] * L[1][j] + R[2][i] * L[2][j]));
+    const Ss = S.map((r, i) => r.map((v, j) => (v + S[j][i]) / 2));
+    const m4 = m => new THREE.Matrix4().set(m[0][0], m[0][1], m[0][2], 0, m[1][0], m[1][1], m[1][2], 0, m[2][0], m[2][1], m[2][2], 0, 0, 0, 0, 1);
+    const S4 = m4(Ss), Si = S4.clone().invert(), k = Math.cbrt(Math.abs(S4.determinant())) || 1;
+    const fix = Si.clone(); for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 10]) fix.elements[i] *= k;
+    return { S: S4, Si, fix };
+  }
+  /** パーツの座標の動き M（つかんだ時の点 c のまわりの、回転・拡大＋移動）を、画面で見た動きに直す（issue 1407）：
+   *  線形の部分を S⁻¹·A·S に。置いた 1 個が等倍・左右の拡大だけなら前と同じ。移動（M が c をどこへ運ぶか）はそのまま */
+  function seenMove(M, c) {
+    const { S, Si } = seatStretch(), A = M.clone().setPosition(0, 0, 0), to = c.clone().applyMatrix4(M);
+    const B = Si.clone().multiply(A).multiply(S);
+    return new THREE.Matrix4().makeTranslation(to.x, to.y, to.z).multiply(B).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+  }
   const posOf = pc => pc.pos ?? [0, 0, 0];
 
   // ---- ほかのパーツの見せ方・視点 ----
@@ -1327,9 +1357,29 @@ export function initPartEdit(ctx) {
   /** 面で囲った形を足す：選んだブロックの上に、半分ほどの大きさで。cut：引くブロックとして、前の面に埋めて */
   function addPrim(kind, cut = false) {
     const ref = block() ?? st.def.pieces[0], b = refBox(), lo = b.min.toArray(), hi = b.max.toArray();
-    const s = [0, 1, 2].map(k => Math.max(0.01, (hi[k] - lo[k]) * 0.5));
-    const c = cut ? [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, hi[2]] : [(lo[0] + hi[0]) / 2, hi[1] + s[1] / 2, (lo[2] + hi[2]) / 2];
-    pushBlock({ ...carry(ref), kind: 'hull', bevel: 0, bevelSegs: 1, color: ROLE_COLOR.main, name: uniqueName(cut ? '削る箱' : kind), planes: planesOf(PRIMS[kind](c, s)), pos: [0, 0, 0], ...(cut ? { op: 'sub' } : {}) });
+    let pts;
+    if (cut) {
+      // 削る箱：前の面に、選んだブロックの半分ほどの大きさで（前のまま）
+      const s = [0, 1, 2].map(k => Math.max(0.01, (hi[k] - lo[k]) * 0.5));
+      pts = PRIMS[kind]([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, hi[2]], s);
+    } else {
+      // 元の形のまま（issue 1407）：大きさは左右・上下・前後で同じ（選んだブロックのいちばん長い向きの半分。断面から作る形と同じ）にし、
+      // 置いた 1 個の伸び（seatStretch）を打ち消して、画面で円は円・直角は直角に見えるようにする。底を選んだブロックの上に
+      const a = Math.max(0.01, Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 0.5), fix = seatStretch().fix;
+      pts = PRIMS[kind]([0, 0, 0], [a, a, a]).map(p => V(p).applyMatrix4(fix));
+      const bb = new THREE.Box3().setFromPoints(pts), mid = bb.getCenter(new THREE.Vector3());
+      const to = new THREE.Vector3((lo[0] + hi[0]) / 2 - mid.x, hi[1] - bb.min.y, (lo[2] + hi[2]) / 2 - mid.z);
+      pts = pts.map(p => p.add(to).toArray());
+    }
+    pushBlock({ ...carry(ref), kind: 'hull', bevel: 0, bevelSegs: 1, color: ROLE_COLOR.main, name: uniqueName(cut ? '削る箱' : kind), planes: planesOf(pts), pos: [0, 0, 0], ...(cut ? { op: 'sub' } : {}) });
+  }
+  /** 置き方（tf）を持つ形を足すときの拡大（issue 1407）：置いた 1 個の伸びを、向き turn の形の軸で打ち消す。
+   *  伸びが形の軸に沿っていなければ（置いた 1 個を回してから拡大した等）、置き方では打ち消せないので [1, 1, 1] */
+  function seenScale(turn = [0, 0, 0]) {
+    const D = Math.PI / 180, Rt = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(turn[0] * D, turn[1] * D, turn[2] * D, 'XYZ'));
+    const m = Rt.clone().transpose().multiply(seatStretch().fix).multiply(Rt).elements;
+    const d = [m[0], m[5], m[10]], off = [m[1], m[2], m[4], m[6], m[8], m[9]];
+    return off.every(v => Math.abs(v) < 1e-6 * Math.max(...d.map(Math.abs))) ? d.map(r4) : [1, 1, 1];
   }
   /** 断面から作る形を足す：大きさをパーツに合わせて縮めて、選んだブロックの上（削る形は前の面）に置く */
   function addShape(name) {
@@ -1342,8 +1392,9 @@ export function initPartEdit(ctx) {
     for (const f of ['depth', 'bevel', 'corner']) if (pc[f] != null) pc[f] = sc(pc[f]);
     if (pc.arrayStep) pc.arrayStep = pc.arrayStep.map(sc);
     const cx = (lo[0] + hi[0]) / 2, cz = (lo[2] + hi[2]) / 2;
-    const p = at === 'front' ? [cx, (lo[1] + hi[1]) / 2 - (pc.arrayStep ? pc.arrayStep[1] * ((pc.arrayCount ?? 1) - 1) / 2 : 0), hi[2]] : [cx, hi[1] + h * k / 2, cz];
-    pc.tf = { p: p.map(r5), r: turn ?? [0, 0, 0], s: [1, 1, 1] };
+    const s = seenScale(turn);   // 置いた 1 個の伸びを打ち消す（issue 1407）
+    const p = at === 'front' ? [cx, (lo[1] + hi[1]) / 2 - (pc.arrayStep ? pc.arrayStep[1] * s[1] * ((pc.arrayCount ?? 1) - 1) / 2 : 0), hi[2]] : [cx, hi[1] + h * k * s[1] / 2, cz];
+    pc.tf = { p: p.map(r5), r: turn ?? [0, 0, 0], s };
     pushBlock(pc);
   }
   /** 断面をつなぐ形を足す：大きさをパーツに合わせて縮めて、選んだブロックの上に置く */
@@ -1351,8 +1402,9 @@ export function initPartEdit(ctx) {
     const src = structuredClone(LOFTS[name]), ref = block() ?? st.def.pieces[0], b = refBox(), lo = b.min.toArray(), hi = b.max.toArray();
     const k = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 0.02) * 0.5;
     for (const sec of src.secs) for (const f of ['y', 'w', 'f', 'b', 'x', 'z']) if (sec[f] != null) sec[f] = r5(sec[f] * k);
+    const s = seenScale();   // 置いた 1 個の伸びを打ち消す（issue 1407）
     pushBlock({ ...carry(ref), kind: 'loft', ...src, color: ROLE_COLOR.main, name: uniqueName(name), pos: [0, 0, 0],
-      tf: { p: [(lo[0] + hi[0]) / 2, hi[1] + k / 2, (lo[2] + hi[2]) / 2].map(r5), r: [0, 0, 0], s: [1, 1, 1] } });
+      tf: { p: [(lo[0] + hi[0]) / 2, hi[1] + k * s[1] / 2, (lo[2] + hi[2]) / 2].map(r5), r: [0, 0, 0], s } });
   }
   /** 蛇腹を足す：大きさをパーツに合わせて縮めて、選んだブロックの上に置く */
   function addBellows(name) {
@@ -1360,7 +1412,7 @@ export function initPartEdit(ctx) {
     const k = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 0.02) * 0.5;
     for (const f of ['rOut', 'rIn', 'len', 'capA', 'capB']) if (src[f] != null) src[f] = r5(src[f] * k);
     pushBlock({ ...carry(ref), kind: 'bellows', segments: 12, ringSteps: 3, ...src, color: ROLE_COLOR.sub, name: uniqueName(name), pos: [0, 0, 0],
-      tf: { p: [(lo[0] + hi[0]) / 2, hi[1], (lo[2] + hi[2]) / 2].map(r5), r: [0, 0, 0], s: [1, 1, 1] } });
+      tf: { p: [(lo[0] + hi[0]) / 2, hi[1], (lo[2] + hi[2]) / 2].map(r5), r: [0, 0, 0], s: seenScale() } });   // （伸びを打ち消す：issue 1407）
   }
   function copyBlock(mirror) {
     const pc = block(); if (!pc) return;
@@ -1579,8 +1631,9 @@ export function initPartEdit(ctx) {
       // 回したブロックを左右・上下・前後で違う倍率に拡大すると、置き方（位置・回転・拡大）では表せないゆがみは落ちる
       const h = st.helper; h.updateMatrix();
       const M = h.matrix.clone().multiply(st.H0i), D = 180 / Math.PI;
+      const Mh = seenMove(M, new THREE.Vector3().applyMatrix4(st.H0i.clone().invert()));   // 面で囲った形は、画面で見た回転・拡大に直して角に掛ける（issue 1407）
       for (const b of st.multi) {
-        if (b.pts) { const pl = planesOf(b.pts.map(p => V(p).applyMatrix4(M).toArray())); if (pl) b.pc.planes = pl; continue; }
+        if (b.pts) { const pl = planesOf(b.pts.map(p => V(p).applyMatrix4(Mh).toArray())); if (pl) b.pc.planes = pl; continue; }
         const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
         M.clone().multiply(b.M).decompose(p, q, s);
         const r = new THREE.Euler().setFromQuaternion(q, 'XYZ');
@@ -1607,7 +1660,8 @@ export function initPartEdit(ctx) {
       if (pl) { pc.planes = pl; st.ptsNow = pts; live(); }
     } else if (st.helper && hullEdit(pc)) {
       const h = st.helper; h.updateMatrix();
-      const M = h.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(-st.c0.x, -st.c0.y, -st.c0.z));
+      // 画面で見た回転・拡大に直して角に掛ける：置いた 1 個を縦横で違う倍率に拡大していても、回した形がゆがまない（issue 1407）
+      const M = seenMove(h.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(-st.c0.x, -st.c0.y, -st.c0.z)), st.c0);
       const pl = planesOf(st.pts0.map(p => new THREE.Vector3(...p).applyMatrix4(M).toArray()));
       if (pl) { pc.planes = pl; live(); }
     } else if (st.helper) {
