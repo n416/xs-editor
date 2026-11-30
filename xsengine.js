@@ -15,7 +15,7 @@ import { hull2, pushAngle } from './skirtpush.js';
 import { doubleJoint, ELBOW_AXES, KNEE_AXES, BEND } from './doublejoint.js';
 import { MESHES, ensureMeshes, applyJoints, meshGeometry, IMPORT_BONES } from './meshparts.js';
 import { registerUnit, unitParts } from './unitparts.js';
-import { bodyParts, register, byId } from './bodyparts.js';
+import { bodyParts, register, byId, pivotOffsets } from './bodyparts.js';
 
 const deg = THREE.MathUtils.degToRad;
 
@@ -72,6 +72,8 @@ const FIELDS = Object.keys(DEFAULTS);
 let parts = [];
 let sceneAi = '';     // the AI the model was made with ('' = not recorded); kept with the document
 let sceneRole = '';   // what the XS is for (raid / heavy / ...): decides the moves the joint check plays
+// 骨の原点のずらし（Ver2 の adj.pivot、issue 1388）：ゲームの骨の名前 → [dx, dy, dz]（エディタの座標）。applyUnit が入れ、load が空にする。jointPositions が最後に足す
+let pivotOff = {};
 let nextId = 1;
 
 function makePart(data) {
@@ -634,6 +636,8 @@ function jointPositions(pieces) {
     rigged.proxy.updateMatrixWorld();
     for (const [name, p] of Object.entries(rigged.rig)) at[name] = new THREE.Vector3(...p).applyMatrix4(rigged.proxy.matrixWorld);
   }
+  // 骨の原点（issue 1388）：決まった位置の後に、骨ごとのずらしを足す（2 重関節の節は下の骨と同じだけ。肩アーマーは下で肩と同じ所に）
+  for (const [name, d] of Object.entries(pivotOff)) if (at[name]) at[name] = at[name].clone().add(new THREE.Vector3(d[0], d[1], d[2]));
   // shoulder armour (issue 1376): it turns about the shoulder joint, where the upper arm does
   for (const s of ['l', 'r']) at['shoulder_' + s] = at['arm_' + s].clone();
   return { at, whole };
@@ -1900,6 +1904,7 @@ export const XS = {
   /** load a document { parts, ai, role } (tools/xs-models/*.json; parts: [] = nothing yet) */
   load: doc => {
     unitHand = null;
+    pivotOff = {};
     for (const p of parts) p._geo?.dispose();
     parts = structuredClone(doc.parts ?? []).map(makePart);
     sceneAi = String(doc.ai ?? '').slice(0, 40);
@@ -1918,6 +1923,7 @@ export const XS = {
    *  the hand weapons stay. opt.weaponHand: where the right hand was when those weapons were placed (a weapon set from samples/) */
   applyUnit: async (doc, opt = {}) => {
     registerUnit(doc);
+    pivotOff = pivotOffsets(doc.adj ?? {});   // （骨の原点、issue 1388）
     const u = unitParts(doc);
     const done = applyBody(u.parts, u.anchors, { replaceHead: u.head, ...opt });
     // imported meshes (kind 'mesh'): load them and cut them at their joints before anything is checked or exported

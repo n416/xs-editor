@@ -67,6 +67,8 @@
   .row label { width: 34px; color: var(--dim); flex: none; }
   .pose { display: grid; grid-template-columns: 56px 1fr 44px; gap: 6px; align-items: center; margin: 2px 0; }
   .pose span:last-child { text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .pose.piv { grid-template-columns: 56px 1fr 64px; }
+  .pose.piv input[type=number] { width: 64px; }
   label.chk { display: flex; gap: 6px; align-items: center; margin: 2px 0; cursor: pointer; }
   .hint { color: var(--dim); font-size: 11px; }
   #gameOut .skinsteps { margin: 8px 0; color: var(--text); font-size: 13px; line-height: 1.8; }
@@ -351,6 +353,18 @@
     <div class="bar"><button class="small" id="bBodyNyano">ニャーノの体型にする</button></div>
     <div class="hint">ゲームのニャーノと同じ関節の位置（肩の高さと幅・首の付け根・腕と脚の長さ）に合わせる。置いたパーツの形はそのまま。股の幅と、腕・脚が外へ開く角度は合わせられない</div>
   </details>
+  <details class="asm" id="pivotBox">
+    <summary>骨の原点<span>骨が回る中心を、骨ごとに動かす</span></summary>
+    <div class="pose"><span>骨</span><select id="pivotBone"></select><span></span></div>
+    <label class="chk" title="左右のある骨（肩・ひじ・股・ひざ・足首）で、反対側の同じ骨も鏡に（左右は逆向きに、上下・前後は同じだけ）動かす"><input type="checkbox" id="pivotMirror" checked>反対側の同じ骨も、鏡に動かす</label>
+    <div class="pose piv"><span>左右</span><input type="range" id="pivX" min="-30" max="30" step="0.5" value="0"><input type="number" id="pivXn" step="0.5" value="0"></div>
+    <div class="pose piv"><span>上下</span><input type="range" id="pivY" min="-30" max="30" step="0.5" value="0"><input type="number" id="pivYn" step="0.5" value="0"></div>
+    <div class="pose piv"><span>前後</span><input type="range" id="pivZ" min="-30" max="30" step="0.5" value="0"><input type="number" id="pivZn" step="0.5" value="0"></div>
+    <div class="hint">cm（1 cm = 0.01。機体の全高は 300）。左右は機体の左へ正、上下は上へ正、前後は前へ正。置いたパーツは動かず、その骨が回る中心（橙の印）だけが動く。寸法の調整で決まった位置からのずらしで、「動かして確かめる」の動き・チェック・保存・みんなの機体・ゲーム用の書き出し（骨の位置）に入る。数の欄は ±30 cm より先も打てる</div>
+    <div class="hint" id="pivotNow"></div>
+    <div class="bar"><button class="small" id="bPivotReset">この骨を元に戻す</button><button class="small" id="bPivotAll">全部の骨を元に戻す</button></div>
+    <label class="chk"><input type="checkbox" id="pivotMark" checked>選んだ骨の回る中心に印を出す</label>
+  </details>
   <details class="asm">
     <summary>動かして確かめる<span>ゲームの動き・姿勢</span></summary>
     <div class="row"><select id="moveSel"></select></div>
@@ -411,6 +425,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=b47e064"></script>
+<script type="module" src="./v2.js?v=0d55ba7"></script>
 </body>
 </html>

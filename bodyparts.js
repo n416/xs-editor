@@ -46,6 +46,28 @@ export const ADJ0 = { up: 0, sh: 0, shY: 0, neck: 0, headK: 1, headZ: 0, upperAr
  * 太もも・すねは片側だけにしない（長さが左右で違うと、足の裏を地面に置くと片方の足が浮く）[独自]
  */
 export const SIDE_KEYS = ['upperArm', 'foreArm', 'sh', 'shY', 'hip'];
+/**
+ * 骨の原点（issue 1388、Wijick さん 2026-11-30「付く骨の位置の原点を移動させる機能」）：骨ごとに、回る中心をずらす量 [左右, 上下, 前後]（エディタの座標・単位。1 cm = 0.01）。
+ * adj.pivot = { arm_l: [dx, dy, dz], ... } に持つ（無い骨は 0）。置いたパーツは動かさず、回る中心だけが動く。寸法の調整で決まった位置の後に足す。
+ * key：エディタの関節の名前。game：ゲーム用の書き出しの骨（xsengine.js jointPositions。2 重関節の節 elbow・knee は下の骨と一緒に動く。肩アーマーの骨は肩と同じ所）
+ */
+export const PIVOTS = [
+  { key: 'head', label: '首', game: ['head'] },
+  { key: 'torso', label: '腹', game: ['torso'] },
+  ...['l', 'r'].flatMap(s => [
+    { key: 'arm_' + s, label: '肩', s, game: ['arm_' + s, 'shoulder_' + s] },
+    { key: 'fore_' + s, label: 'ひじ', s, game: ['forearm_' + s, 'elbow_' + s] },
+    { key: 'leg_' + s, label: '股', s, game: ['leg_' + s] },
+    { key: 'shin_' + s, label: 'ひざ', s, game: ['shin_' + s, 'knee_' + s] },
+    { key: 'foot_' + s, label: '足首', s, game: ['foot_' + s] },
+  ]),
+];
+/** 骨の原点のずらし（adj.pivot）を、ゲーム用の書き出しの骨の名前ごとに → { arm_l: [dx, dy, dz], ... }（0 の骨は入れない） */
+export function pivotOffsets(adj = {}) {
+  const out = {}, P = adj.pivot ?? {};
+  for (const b of PIVOTS) { const d = P[b.key]; if (Array.isArray(d) && d.some(v => Math.abs(+v || 0) > 1e-9)) for (const g of b.game) out[g] = d.map(v => +v || 0); }
+  return out;
+}
 /** その側（'l'・'r'）の寸法の調整：片側だけの値を重ねたもの */
 export const adjSide = (adj = {}, s) => (adj.side?.[s] ? { ...adj, ...adj.side[s] } : adj);
 /**

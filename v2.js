@@ -42,7 +42,7 @@ import { autoFix } from './v2-autofix.js';
 import { P, XH, XL, YH, YL, ZH, ZL, box } from './xsasm-lib.js';
 import { JET_R, JET, FX_KINDS, FX_WHEN, FX_N, FX_S, fxOf, STOW_KINDS } from './parts/back/jetshield.js';
 import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, blockLerp, makeJointLinks, jointRowMarks, dropJoint } from './v2-joints.js';
-import { byId, register, boneOf as boneOf0, SIDED, sideOf, hasLink as hasLinkIn, bodyParts, fitItem, jointsOf, kneeAxesOf, SEG, ADJ0, adjSide, SIDE_KEYS } from './bodyparts.js';
+import { byId, register, boneOf as boneOf0, SIDED, sideOf, hasLink as hasLinkIn, bodyParts, fitItem, jointsOf, kneeAxesOf, SEG, ADJ0, adjSide, SIDE_KEYS, PIVOTS } from './bodyparts.js';
 
 const $ = s => document.querySelector(s);
 const D = Math.PI / 180;
@@ -738,6 +738,7 @@ function rebuildMain() {
   placeHead();
   placeFreeJoints();
   placeHeadJoint();
+  placePivots();
   attachGizmo();
   renderList();
   fillFields();
@@ -1486,6 +1487,7 @@ function showAdj() {
     $('#' + id + 'v').textContent = sided && !s && cm(L[k]) !== cm(R[k]) ? `左 ${cm(L[k])}・右 ${cm(R[k])} cm` : `${cm(v)} cm`;
   }
   $('#adjHeadK').value = Math.round(adj.headK * 100); $('#adjHeadKv').textContent = `${Math.round(adj.headK * 100)} %`; $('#adjHeadK').disabled = !!adjSel();
+  showPivot();   // （骨の原点の欄も、読み込み・元に戻す・新しく始めるで adj が替わる）
 }
 /** 寸法 k を v に：s が 'l'・'r' ならその側だけ（両側と同じ値なら片側の値は消す）、無ければ両側（片側だけの値も消す）。adj は新しい物に替える（元に戻すの記録と分ける） */
 function setAdj(k, v, s = null) {
@@ -1503,6 +1505,57 @@ function setAdj(k, v, s = null) {
 for (const [k, id] of SEG_ADJ) $('#' + id).oninput = () => { setAdj(k, +$('#' + id).value / 100, SIDE_KEYS.includes(k) ? adjSel() || null : null); showAdj(); rebuild(); save(); };
 $('#adjHeadK').oninput = () => { adj.headK = +$('#adjHeadK').value / 100; showAdj(); rebuild(); save(); };
 $('#adjSide').onchange = showAdj;
+// ---- 骨の原点（issue 1388、Wijick さん 2026-11-30）：骨ごとに回る中心をずらす（adj.pivot。bodyparts.js PIVOTS）。置いたパーツは動かさない ----
+/** エディタの関節の入れ物：骨の原点の key → 動かす入れ物（2 重関節の節は下の骨と一緒に。肩アーマーの骨は applyPose が肩に付ける） */
+const pivotJoints = key => { const [b, s] = key.split('_');
+  return { head: [headJ], torso: [torsoJ], arm: [armJ[s]], fore: [foreJ[s], elbowJ[s]], leg: [legJ[s]], shin: [shinJ[s], kneeJ[s]], foot: [footJ[s]] }[b] ?? []; };
+const pivotOf = key => { const d = adj.pivot?.[key]; return Array.isArray(d) ? d.map(v => +v || 0) : [0, 0, 0]; };
+/** 寸法の調整で決まった関節の位置（rebuildMain の placeArmJoints … placeHeadJoint）に、骨ごとのずらしを足す。毎回、元の位置から置き直した後に呼ぶ */
+function placePivots() {
+  for (const b of PIVOTS) {
+    const d = pivotOf(b.key);
+    if (d.every(v => Math.abs(v) < 1e-9)) continue;
+    for (const j of pivotJoints(b.key)) { const q = j.outer.quaternion.clone(); moveJoint(j, j.at.map((v, i) => round(v + d[i], 5))); j.outer.quaternion.copy(q); }
+  }
+  showPivotMark();
+}
+/** 骨 key のずらしを d に（反対側の鏡も、選んでいれば）。全部 0 の骨は消す */
+function setPivot(key, d, mirror = $('#pivotMirror').checked) {
+  const P = { ...(adj.pivot ?? {}) }, put = (k, v) => { if (v.every(x => Math.abs(x) < 1e-9)) delete P[k]; else P[k] = v.map(x => round(x, 4)); };
+  put(key, d);
+  const [b, s] = key.split('_');
+  if (mirror && s) put(`${b}_${s === 'l' ? 'r' : 'l'}`, [-d[0], d[1], d[2]]);
+  adj = { ...adj };
+  if (Object.keys(P).length) adj.pivot = P; else delete adj.pivot;
+}
+$('#pivotBone').innerHTML = PIVOTS.map(b => `<option value="${b.key}">${b.s ? (b.s === 'l' ? '左' : '右') : ''}${b.label}</option>`).join('');
+const PIV_AX = ['pivX', 'pivY', 'pivZ'];
+function showPivot() {
+  const key = $('#pivotBone').value, d = pivotOf(key);
+  PIV_AX.forEach((id, i) => { const c = Math.round(d[i] * 1000) / 10; $('#' + id).value = c; $('#' + id + 'n').value = c; });
+  const moved = PIVOTS.filter(b => pivotOf(b.key).some(v => Math.abs(v) > 1e-9)).map(b => (b.s ? (b.s === 'l' ? '左' : '右') : '') + b.label);
+  $('#pivotNow').textContent = moved.length ? `動かしている骨：${moved.join('・')}` : '動かしている骨はありません';
+  showPivotMark();
+}
+const onPivot = src => () => {
+  const d = PIV_AX.map(id => +$('#' + id + (src === 'n' ? 'n' : '')).value / 100);
+  if (d.some(v => !Number.isFinite(v))) return;
+  setPivot($('#pivotBone').value, d); showPivot(); rebuild(); save();
+};
+for (const id of PIV_AX) { $('#' + id).oninput = onPivot(''); $('#' + id + 'n').onchange = onPivot('n'); }
+$('#pivotBone').onchange = showPivot;
+$('#bPivotReset').onclick = () => { setPivot($('#pivotBone').value, [0, 0, 0]); showPivot(); rebuild(); save(); };
+$('#bPivotAll').onclick = () => { adj = { ...adj }; delete adj.pivot; showPivot(); rebuild(); save(); };
+// 選んだ骨の回る中心の印（橙の玉）：その関節の入れ物の回る点に付けるので、動きにも付いていく（エディタの中だけ。書き出さない・押して選べない）
+const pivotMark = new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 10), new THREE.MeshBasicMaterial({ color: 0xff9a3c, depthTest: false, transparent: true, opacity: 0.9 }));
+pivotMark.renderOrder = 999; pivotMark.raycast = () => {};
+function showPivotMark() {
+  const j = pivotJoints($('#pivotBone').value)[0], on = $('#pivotMark').checked && $('#pivotBox').open && !!j;
+  if (!on) { pivotMark.parent?.remove(pivotMark); return; }
+  if (pivotMark.parent !== j.outer) j.outer.add(pivotMark);
+}
+$('#pivotMark').onchange = showPivotMark;
+$('#pivotBox').addEventListener('toggle', showPivotMark);
 $('#bAdjReset').onclick = () => { for (const [k] of SEG_ADJ) setAdj(k, 0); adj.headK = 1; showAdj(); rebuild(); save(); };
 /** 上半身の上下・肩の左右・肩の高さを v にする：前の値との差だけ、置いた部品を動かす。肩の左右・高さは s の側だけ（無ければ両側を v に） */
 function moveAdj(k, v, s = null) {
@@ -1829,7 +1882,7 @@ $('#bApply').onclick = () => {
     persistUser(); renderCatalog();
     // 部位だけの JSON（half 付き）：その部位だけを入れ替える。色・寸法の調整は今のまま
     if (d.half) { replaceHalf(d.half, list.filter(it => halfOf(it.part) === d.half)); note(`${HALF_NAME[d.half] ?? d.half}だけ入れ替えました`); return; }
-    if (d.adj) { adj = { ...adj, std: 0, ...d.adj }; if (!d.adj.side) delete adj.side; }   // （片側だけの寸法は、貼った機体の物だけ）
+    if (d.adj) { adj = { ...adj, std: 0, ...d.adj }; if (!d.adj.side) delete adj.side; if (!d.adj.pivot) delete adj.pivot; }   // （片側だけの寸法は、貼った機体の物だけ）
     if (d.paint?.pal) { paint = loadPaint(d.paint); showPaint(); }
     items = tidy(list); const fixed = d.adj && toNewBody(items, adj); showAdj(); selected = -1; rebuild(); save(); note(fixed ? '読みました。前の頭身の機体なので、新しい頭身（上半身を腰の帯に載せる）に直しました' : '読みました（保存した機体としては、まだ保存していません）');
   } catch (e) { note('読めません：' + e.message, true); }
@@ -3488,7 +3541,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'b47e064';
+const BUILD = '0d55ba7';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -3652,7 +3705,7 @@ save();
 showUnitName();
 requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
-window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, userParts, byId, jointMark, jointLinks, headJ };
+window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => pivotJoints(k).map(j => j.at.slice()) };
 // ?unit=<機体ファイル（この画面からの相対パス）>：開いたときにその機体を読み込む（試作を見せる用。&save=<名前> を付けると「つづきから」の保存を別の場所にする）
 {
   const u = new URLSearchParams(location.search).get('unit');
