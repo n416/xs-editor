@@ -919,7 +919,8 @@ function poseMatrices(at, pose, height) {
       const dj = doubleJoint(new THREE.Quaternion().setFromRotationMatrix(rot), p, [P1.y - p.y, 0, lk[1]], lk[2]);
       M[lk[0] + name.slice(-2)] = M[parent].clone().multiply(new THREE.Matrix4().makeTranslation(P1.x, P1.y, P1.z))
         .multiply(new THREE.Matrix4().makeRotationFromQuaternion(dj.link)).multiply(new THREE.Matrix4().makeTranslation(-P1.x, -P1.y, -P1.z));
-      o = new THREE.Vector3(P1.x, P1.y, P1.z).add(new THREE.Vector3(0, p.y - P1.y, 0).applyQuaternion(dj.link));
+      // (the lower pivot goes round P1 with the link; P1 may be off the lower pivot's upright line when the editor's 骨の原点 moved the link alone, issue 1390)
+      o = new THREE.Vector3(P1.x, P1.y, P1.z).add(new THREE.Vector3(p.x - P1.x, p.y - P1.y, p.z - P1.z).applyQuaternion(dj.link));
     }
     const local = new THREE.Matrix4().makeTranslation(o.x + shove.x, o.y + (r.dy || 0) * height / 18 + shove.y, o.z + shove.z)
       .multiply(rot).multiply(new THREE.Matrix4().makeTranslation(-p.x, -p.y, -p.z));

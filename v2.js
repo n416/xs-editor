@@ -536,7 +536,8 @@ function poseLeg(s, legDeg, shinDeg) {
   legJ[s].outer.rotation.set(-legDeg * D, 0, 0);
   const q = new THREE.Quaternion().setFromAxisAngle(X1, -shinDeg * D), K = new THREE.Vector3(...shinJ[s].at);
   shinJ[s].outer.quaternion.copy(q);
-  if (hasLink('knee', s)) { const dj = doubleJoint(q, K, kneeAxes(), BEND.knee); kneeJ[s].outer.quaternion.copy(dj.link); shinJ[s].outer.position.copy(dj.foreAt); }
+  // （節の回る点は節の入れ物の所：骨の原点で節だけを動かせる、issue 1390。ひじも同じ）
+  if (hasLink('knee', s)) { const dj = doubleJoint(q, K, kneeAxes(), BEND.knee, new THREE.Vector3(...kneeJ[s].at)); kneeJ[s].outer.quaternion.copy(dj.link); shinJ[s].outer.position.copy(dj.foreAt); }
   else { kneeJ[s].outer.quaternion.identity(); shinJ[s].outer.position.copy(K); }
   // 足首：足の裏が地面と平行になる向きへ（ゲームの向きの角度。エディタは前後が逆なので符号を返す）。回る範囲は、その側のすねの部品が決める
   const shinDef = byId[items.find(it => sideOf(it) === s && byId[it.part]?.cat === 'すね')?.part];
@@ -563,7 +564,7 @@ function applyPose() {
   for (const s of ['l', 'r']) {
     setJoint(foreJ[s], mp[`forearm_${s}`] ?? { x: val(s === 'l' ? 'foreL' : 'foreR') * D });
     const E = new THREE.Vector3(...foreJ[s].at);
-    if (hasLink('elbow', s)) { const dj = doubleJoint(foreJ[s].outer.quaternion, E, ELBOW_AXES, BEND.elbow); elbowJ[s].outer.quaternion.copy(dj.link); foreJ[s].outer.position.copy(dj.foreAt); }
+    if (hasLink('elbow', s)) { const dj = doubleJoint(foreJ[s].outer.quaternion, E, ELBOW_AXES, BEND.elbow, new THREE.Vector3(...elbowJ[s].at)); elbowJ[s].outer.quaternion.copy(dj.link); foreJ[s].outer.position.copy(dj.foreAt); }
     else { elbowJ[s].outer.quaternion.identity(); foreJ[s].outer.position.copy(E); }
     poseLeg(s, pose[s][0], pose[s][1]);
   }
@@ -1508,23 +1509,33 @@ $('#adjSide').onchange = showAdj;
 // ---- 骨の原点（issue 1388、Wijick さん 2026-11-30）：骨ごとに回る中心をずらす（adj.pivot。bodyparts.js PIVOTS）。置いたパーツは動かさない ----
 /** エディタの関節の入れ物：骨の原点の key → 動かす入れ物（2 重関節の節は下の骨と一緒に。肩アーマーの骨は applyPose が肩に付ける） */
 const pivotJoints = key => { const [b, s] = key.split('_');
-  return { head: [headJ], torso: [torsoJ], arm: [armJ[s]], fore: [foreJ[s], elbowJ[s]], leg: [legJ[s]], shin: [shinJ[s], kneeJ[s]], foot: [footJ[s]] }[b] ?? []; };
+  return { head: [headJ], torso: [torsoJ], arm: [armJ[s]], fore: [foreJ[s], elbowJ[s]], elbow: [elbowJ[s]], leg: [legJ[s]], shin: [shinJ[s], kneeJ[s]], knee: [kneeJ[s]], foot: [footJ[s]] }[b] ?? []; };
 const pivotOf = key => { const d = adj.pivot?.[key]; return Array.isArray(d) ? d.map(v => +v || 0) : [0, 0, 0]; };
+/** その骨の原点を、今の機体で動かせるか：2 重関節の節（issue 1390）は、その側に節の部品がある時だけ */
+const pivotUsable = b => !b.link || hasLink(b.link, b.s);
+/** 骨の欄の選び肢：節は、節の部品がある側だけ出す（選んでいた節が消えたら、その下の骨（ひじ・ひざ）を選ぶ） */
+function showPivotChoices() {
+  const sel = $('#pivotBone');
+  for (const b of PIVOTS) { const o = sel.querySelector(`option[value="${b.key}"]`); if (o) o.hidden = o.disabled = !pivotUsable(b); }
+  const now = PIVOTS.find(b => b.key === sel.value);
+  if (now && !pivotUsable(now)) { sel.value = (now.link === 'elbow' ? 'fore_' : 'shin_') + now.s; showPivot(); }
+}
 /** 寸法の調整で決まった関節の位置（rebuildMain の placeArmJoints … placeHeadJoint）に、骨ごとのずらしを足す。毎回、元の位置から置き直した後に呼ぶ */
 function placePivots() {
   for (const b of PIVOTS) {
     const d = pivotOf(b.key);
-    if (d.every(v => Math.abs(v) < 1e-9)) continue;
+    if (d.every(v => Math.abs(v) < 1e-9) || !pivotUsable(b)) continue;
     for (const j of pivotJoints(b.key)) { const q = j.outer.quaternion.clone(); moveJoint(j, j.at.map((v, i) => round(v + d[i], 5))); j.outer.quaternion.copy(q); }
   }
+  showPivotChoices();
   showPivotMark();
 }
 /** 骨 key のずらしを d に（反対側の鏡も、選んでいれば）。全部 0 の骨は消す */
 function setPivot(key, d, mirror = $('#pivotMirror').checked) {
   const P = { ...(adj.pivot ?? {}) }, put = (k, v) => { if (v.every(x => Math.abs(x) < 1e-9)) delete P[k]; else P[k] = v.map(x => round(x, 4)); };
   put(key, d);
-  const [b, s] = key.split('_');
-  if (mirror && s) put(`${b}_${s === 'l' ? 'r' : 'l'}`, [-d[0], d[1], d[2]]);
+  const [b, s] = key.split('_'), other = s && PIVOTS.find(x => x.key === `${b}_${s === 'l' ? 'r' : 'l'}`);
+  if (mirror && other && pivotUsable(other)) put(other.key, [-d[0], d[1], d[2]]);   // （節は、反対側にも節の部品がある時だけ）
   adj = { ...adj };
   if (Object.keys(P).length) adj.pivot = P; else delete adj.pivot;
 }
@@ -1533,7 +1544,7 @@ const PIV_AX = ['pivX', 'pivY', 'pivZ'];
 function showPivot() {
   const key = $('#pivotBone').value, d = pivotOf(key);
   PIV_AX.forEach((id, i) => { const c = Math.round(d[i] * 1000) / 10; $('#' + id).value = c; $('#' + id + 'n').value = c; });
-  const moved = PIVOTS.filter(b => pivotOf(b.key).some(v => Math.abs(v) > 1e-9)).map(b => (b.s ? (b.s === 'l' ? '左' : '右') : '') + b.label);
+  const moved = PIVOTS.filter(b => pivotUsable(b) && pivotOf(b.key).some(v => Math.abs(v) > 1e-9)).map(b => (b.s ? (b.s === 'l' ? '左' : '右') : '') + b.label);
   $('#pivotNow').textContent = moved.length ? `動かしている骨：${moved.join('・')}` : '動かしている骨はありません';
   showPivotMark();
 }
@@ -3541,7 +3552,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '0d55ba7';
+const BUILD = '07f73b5';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -3705,7 +3716,7 @@ save();
 showUnitName();
 requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
-window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => pivotJoints(k).map(j => j.at.slice()) };
+window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => pivotJoints(k).map(j => j.at.slice()), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); } };
 // ?unit=<機体ファイル（この画面からの相対パス）>：開いたときにその機体を読み込む（試作を見せる用。&save=<名前> を付けると「つづきから」の保存を別の場所にする）
 {
   const u = new URLSearchParams(location.search).get('unit');

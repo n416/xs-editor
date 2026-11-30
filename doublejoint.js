@@ -31,8 +31,9 @@ const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
  *   link：節の回転（linkAt = P1 のまわり）
  *   body：下の部品の装甲の回転、bodyAt：その入れ物（C のまわりに回す入れ物）の位置
  *   fore：下の部品の先の回転（= q）、foreAt：その入れ物（C のまわりに回す入れ物）の位置
+ * P1at（THREE.Vector3、無くてよい）：節の回る点（上の軸 P1）。無ければ C の up 上。機体エディタの「骨の原点」で節だけを動かした時（issue 1390）に渡す
  */
-export function doubleJoint(q, C, [up, down, first = Infinity], bend) {
+export function doubleJoint(q, C, [up, down, first = Infinity], bend, P1at = null) {
   const v = DOWN.clone().applyQuaternion(q), theta = Math.acos(Math.max(-1, Math.min(1, -v.y)));
   const flat = Math.hypot(v.x, v.z) > 1e-9;
   const rho = flat ? wrap(Math.atan2(v.x, v.z) - Math.atan2(bend.x, bend.z)) * Math.min(1, theta / 0.25) : 0;
@@ -40,7 +41,7 @@ export function doubleJoint(q, C, [up, down, first = Infinity], bend) {
   const roll = new THREE.Quaternion().setFromAxisAngle(Y, rho);
   const link = new THREE.Quaternion().setFromAxisAngle(axis, Math.max(0, theta - first)).multiply(roll);   // 先に下の軸だけが曲がる。曲がり切ってから、上の軸で節が回る
   const body = new THREE.Quaternion().setFromAxisAngle(axis, theta).multiply(roll);
-  const P1 = C.clone().add(new THREE.Vector3(0, up, 0)), P2 = C.clone().add(new THREE.Vector3(0, -down, 0));
+  const P1 = P1at ? P1at.clone() : C.clone().add(new THREE.Vector3(0, up, 0)), P2 = C.clone().add(new THREE.Vector3(0, -down, 0));
   const P2to = P1.clone().add(P2.clone().sub(P1).applyQuaternion(link));
   // 下の部品：x → R(x − P2) + P2to。C のまわりに回す入れ物なら、位置を P2to + R(C − P2) に
   const at = R => P2to.clone().add(C.clone().sub(P2).applyQuaternion(R));

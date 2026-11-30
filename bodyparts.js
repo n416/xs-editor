@@ -57,15 +57,18 @@ export const PIVOTS = [
   ...['l', 'r'].flatMap(s => [
     { key: 'arm_' + s, label: '肩', s, game: ['arm_' + s, 'shoulder_' + s] },
     { key: 'fore_' + s, label: 'ひじ', s, game: ['forearm_' + s, 'elbow_' + s] },
+    // 2 重関節の節だけ（issue 1390、WonD さん 2026-11-30）：節（上の軸 P1）の位置を、ひじ・ひざのずらしの上にさらに足す。節の部品がある側（hasLink）だけ欄に出す
+    { key: 'elbow_' + s, label: 'ひじの節', s, link: 'elbow', game: ['elbow_' + s] },
     { key: 'leg_' + s, label: '股', s, game: ['leg_' + s] },
     { key: 'shin_' + s, label: 'ひざ', s, game: ['shin_' + s, 'knee_' + s] },
+    { key: 'knee_' + s, label: 'ひざの節', s, link: 'knee', game: ['knee_' + s] },
     { key: 'foot_' + s, label: '足首', s, game: ['foot_' + s] },
   ]),
 ];
-/** 骨の原点のずらし（adj.pivot）を、ゲーム用の書き出しの骨の名前ごとに → { arm_l: [dx, dy, dz], ... }（0 の骨は入れない） */
+/** 骨の原点のずらし（adj.pivot）を、ゲーム用の書き出しの骨の名前ごとに → { arm_l: [dx, dy, dz], ... }（0 の骨は入れない。節は、ひじ・ひざの分と節だけの分の和） */
 export function pivotOffsets(adj = {}) {
   const out = {}, P = adj.pivot ?? {};
-  for (const b of PIVOTS) { const d = P[b.key]; if (Array.isArray(d) && d.some(v => Math.abs(+v || 0) > 1e-9)) for (const g of b.game) out[g] = d.map(v => +v || 0); }
+  for (const b of PIVOTS) { const d = P[b.key]; if (Array.isArray(d) && d.some(v => Math.abs(+v || 0) > 1e-9)) for (const g of b.game) { const o = out[g]; out[g] = d.map((v, i) => (o ? o[i] : 0) + (+v || 0)); } }
   return out;
 }
 /** その側（'l'・'r'）の寸法の調整：片側だけの値を重ねたもの */
