@@ -679,6 +679,9 @@ const VIEWS = { front: [0, 0, 1], side: [1, 0, 0], threeq: [0.75, 0.35, 1], top:
 let focus = null;   // パーツエディタを開いている間：{ c: 見る中心, dist: 距離 }（向きのボタンが、機体ではなくパーツを映す）
 function setView(k) { const d = new THREE.Vector3(...VIEWS[k]).normalize(), c = focus?.c ?? AT; camera.position.copy(c).addScaledVector(d, focus?.dist ?? viewDist); orbit.target.copy(c); orbit.update(); }
 document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => setView(b.dataset.view); });
+/** 視点を開いた時の位置へ戻す（issue 1382）：機体は機体全体が入る斜めから（開いた時の setView('threeq')）、パーツエディタはそのパーツが入る斜めから。向き・距離・見る先だけを変え、形・選択・表示は変えない */
+function resetView() { if (PE.active()) PE.home(); else setView('threeq'); }
+$('#bViewHome').onclick = resetView;
 { const el = document.getElementById('views'); new ResizeObserver(() => document.documentElement.style.setProperty('--viewsH', el.offsetHeight + 'px')).observe(el); }   // 視点のボタンが折り返したら、パーツエディタの道具の列をその下へ
 
 /** 頭の殻（部位「頭蓋」）の置いたパーツ。無ければ null */
@@ -822,6 +825,7 @@ canvas.addEventListener('dblclick', e => {   // ダブルクリック：グル�
 });
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+  if (e.key === 'Home' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); resetView(); return; }   // Home：視点を開いた時の位置へ（機体の画面でもパーツエディタでも）
   if (PE.active()) { PE.key(e); return; }   // パーツエディタを開いている間は、キーはパーツエディタのもの（元に戻す・やり直すも）
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); $('#bSaveAs').onclick(); return; }   // Ctrl+Shift+S：名前を付けて保存
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); $('#bSave').onclick(); return; }
@@ -3446,7 +3450,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '92dca3d';
+const BUILD = 'b69ce80';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

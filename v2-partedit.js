@@ -297,6 +297,12 @@ export function initPartEdit(ctx) {
       }
     });
   }
+  /** 開いた時の視点：斜め前から、パーツが画面いっぱいに入るように（視点を初めに戻す「初めの視点」・Home キーもこれ） */
+  function home() {
+    if (!st) return;
+    camera.position.copy(orbit.target).add(new THREE.Vector3(0.75, 0.35, 1).normalize().multiplyScalar(5));
+    frame();
+  }
   /** パーツが画面いっぱいに入るよう、視点を寄せる（向きは今のまま） */
   function frame() {
     const ins = instance(); if (!ins?.group) return;
@@ -1511,9 +1517,7 @@ export function initPartEdit(ctx) {
     ctx.setMode(true);
     gizmo.setMode('translate');
     ctx.rebuild();
-    // パーツに寄る：斜め前から
-    camera.position.copy(orbit.target).add(new THREE.Vector3(0.75, 0.35, 1).normalize().multiplyScalar(5));
-    frame();
+    home();
     ctx.note('パーツエディタ：終わったら、上の「完了して機体へ戻る」');
   }
   function finish(keep) {
@@ -1640,7 +1644,7 @@ export function initPartEdit(ctx) {
     gizmo.setMode(m);
     gizmo.setSpace(st.mode !== 'block' || (m === 'scale' && block() && !hullEdit(block()) && blocksOf().length < 2) ? 'local' : 'world');
   }
-  return { active: () => !!st, editing: () => st?.def.id ?? null, touch: () => { if (st) { commit(); refresh(); } }, start, startDef, startNew, pick, onGizmoChange, onDragEnd, afterRebuild: refresh, key, undo, redo, setGizmoMode, tick,
+  return { active: () => !!st, editing: () => st?.def.id ?? null, touch: () => { if (st) { commit(); refresh(); } }, start, startDef, startNew, pick, onGizmoChange, onDragEnd, afterRebuild: refresh, key, home, undo, redo, setGizmoMode, tick,
     debug: () => st, jointMarks: () => ({ mark: jMark, links: jLinks }),
     state: () => st && { sel: st.sel, mode: st.mode, corner: st.corner, edge: st.edge, face: st.face, hist: st.hist.length, hpos: st.hpos, blocks: st.def.pieces.length, chosen: blocksOf() } };
 }

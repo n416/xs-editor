@@ -230,7 +230,7 @@
 <main>
   <canvas id="view"></canvas>
   <div id="views">
-    <button class="small" data-view="front">正面</button><button class="small" data-view="side" title="機体の左側（X の＋側）から見た真横">左横</button><button class="small" data-view="side2" title="機体の右側（X のマイナス側）から見た真横">右横</button><button class="small" data-view="threeq">斜め</button>
+    <button class="small" id="bViewHome" title="視点（向き・距離・見る先）を開いた時の位置へ戻す。機体は機体全体が、パーツエディタではそのパーツが入る斜めから。形・選択・表示は変わらない（キー：Home）">初めの視点 (Home)</button><button class="small" data-view="front">正面</button><button class="small" data-view="side" title="機体の左側（X の＋側）から見た真横">左横</button><button class="small" data-view="side2" title="機体の右側（X のマイナス側）から見た真横">右横</button><button class="small" data-view="threeq">斜め</button>
     <button class="small" data-view="top">上</button><button class="small" data-view="back" title="斜め上・斜め後ろから">斜め後ろ</button><button class="small" data-view="rear" title="真後ろから水平に">真後ろ</button><button class="small" data-view="low">下から</button>
     <button class="small" id="bEdges" title="形の折れ目に線を引いて見せる（見た目だけ。書き出す形には入らない）">輪郭線</button><button class="small" id="bLight" title="反対側と下からも光を当てて、暗い側（影）を消す（エディタの見た目だけ。ゲームの中の見え方は変わらない）">影を消す</button>
     <button class="small" id="bPurged" title="「パージで外れる」の印を付けた部品を隠して、パージで外れた後の姿を見る（もう一度押すと戻る。見た目だけで、保存・書き出す形は変わらない）">パージ後を見る</button>
@@ -408,6 +408,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=92dca3d"></script>
+<script type="module" src="./v2.js?v=b69ce80"></script>
 </body>
 </html>
