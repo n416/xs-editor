@@ -2861,7 +2861,8 @@ async function exportGame0(id, onStep, opt = {}) {
   // 形態 2 も書き出す時は、形態 1・形態 2（・途中の形）をまとめずに書き出し、後でどの形でも同じ所の頂点だけを 1 つの対応でまとめる（issue 1360 の 2、v2-weld.js）：
   // 形ごとにまとめると、部品が動いた所でまとまる頂点が変わって頂点の数・並びがずれ、ゲームが頂点ごとに動かせなかった（window.__midFormOff = true で前のやり方）
   const joint = opt.form > 1 && !window.__midFormOff;
-  const chk = await X.checkAsync(id, onStep), { frame, ...out } = await X.exportNow(id, true, { height: !!body || opt.form > 1, body, noMerge: joint });
+  // opt.noCheck：つながり・関節のチェックをしない（「チェックせずに書き出す」、issue 1427）。.glb の中身は変わらない。floating・loose・depths は null で返す
+  const chk = opt.noCheck ? { floating: null, loose: null, depths: null } : await X.checkAsync(id, onStep), { frame, ...out } = await X.exportNow(id, true, { height: !!body || opt.form > 1, body, noMerge: joint });
   // パージで外れる部品（item.purge、issue #745）があれば、それを除いた姿（外れた後）も、付けた姿と同じ骨・床・高さで書き出す。
   // ゲームでは増加装甲の 2 機（shared/data.ts PLATE）だけが、付けた姿（PLATE_MODEL）と外れた姿（modelOf）の 2 つの模型を使う
   let purged = null;
@@ -2923,7 +2924,9 @@ $('#bGame').onclick = async () => {
   box.textContent = '書き出しています…';
   try {
     // 形態 2 のある機体は、その姿も同じ骨・床・高さで <id>_form2.glb に書き出す（ゲームの自分のスキンで、AXIS の間・飛行形態の間その姿へ動く。issue 951）
-    const r = await exportGame(id, stepNote(box, '書き出しています…つながりと関節を調べています'), formCount() > 1 ? { form: 2 } : {});
+    // 「チェックせずに書き出す」の印が付いている時は、つながり・関節のチェックを通さない（issue 1427）
+    const noCheck = $('#gameNoCheck').checked;
+    const r = await exportGame(id, stepNote(box, '書き出しています…つながりと関節を調べています'), { ...formCount() > 1 ? { form: 2 } : {}, noCheck });
     const bin = atob(r.glb), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([u8], { type: 'model/gltf-binary' })); a.download = `${id}.glb`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     if (r.purged) {   // パージで外れた姿（印の付いた部品を除いた姿）：もう 1 つのファイル
@@ -2938,14 +2941,15 @@ $('#bGame').onclick = async () => {
     }
     const ok = (v, lim) => (v <= lim ? '✓' : '✗');
     box.innerHTML = `<b>${id}.glb を書き出しました</b>（${(u8.length / 1048576).toFixed(1)} MB）<br>`
-      + `つながり ${r.floating.length ? `✗ 離れている部品 ${r.floating.length} 組` : '✓'} ／ 関節 ${r.loose.length ? `✗ ${r.loose.length} 個の動きで外れる・めり込む` : '✓'}<br>`
+      + (noCheck ? 'つながり・関節：チェックしていません<br>'
+        : `つながり ${r.floating.length ? `✗ 離れている部品 ${r.floating.length} 組` : '✓'} ／ 関節 ${r.loose.length ? `✗ ${r.loose.length} 個の動きで外れる・めり込む` : '✓'}<br>`)
       + `三角形 ${r.report.tris.map((t, i) => `${t.toLocaleString()} ${ok(t, GAME_LIMIT[i])}`).join(' / ')}（近く・中・遠く）、描画 ${r.report.calls[0]} 回 ${ok(r.report.calls[0], 5)}、骨 ${r.report.bones.length} 本<br>`
       + `炎の出る噴射口 ${r.report.jets} 個（${r.report.ownJets ? '置いた噴射口' : '部品の噴射口'}）、盾 ${r.report.shield ? `あり（三角形 ${r.report.shield.tris.toLocaleString()}）` : 'なし（ゲームのいつもの盾）'}<br>`
       + (r.purged ? `パージで外れた姿 ${id}_purged.glb も書き出しました（「パージで外れる」の部品 ${purgeCount().items} 個${purgeCount().blocks ? `・ブロック ${purgeCount().blocks} 個` : ''}を除いた姿。ゲームでパージできる機体で、外れた後の姿に使う）<br>` : '')
       + (r.form ? `形態 2 の姿 ${id}_form2.glb も書き出しました（ゲームの自分のスキンで ${id}.glb と一緒に選ぶと、AXIS の間・飛行形態の間その姿になる）<br>` : '')
       + (r.midInfo ? `ジョイントで回る部品の途中の形 ${r.midInfo.ks.length} つも ${id}_form2.glb に入れました（ゲームの変形でも、軸の点の回りを大回りに回る）<br>` : '')
-      + skinStepsHtml(id, { purged: !!r.purged, form: !!r.form, bad: r.floating.length > 0 || r.loose.length > 0 })
-      + [...r.floating.slice(0, 4).map(f => '離れている：' + esc(f)), ...r.loose.slice(0, 4).map(esc)].map(t => `<span style="color:var(--warn)">${t}</span><br>`).join('')
+      + skinStepsHtml(id, { purged: !!r.purged, form: !!r.form, bad: !noCheck && (r.floating.length > 0 || r.loose.length > 0) })
+      + (noCheck ? [] : [...r.floating.slice(0, 4).map(f => '離れている：' + esc(f)), ...r.loose.slice(0, 4).map(esc)]).map(t => `<span style="color:var(--warn)">${t}</span><br>`).join('')
       + `<span class="hint">（開発者向け）ゲームの標準の形にするには public/models/${id}.glb に置き、出す前のテスト 3 つ（docs/models.md）を通す。手持ちの武器は${id[0] === 'b' ? ' GIO' : '連合'}の強襲のもの</span>`;
   } catch (e) { box.textContent = '書き出せませんでした：' + (e?.message ?? e); }
 };
@@ -3127,6 +3131,9 @@ $('#bGlb').onclick = async () => {
   } catch (e) { $('#gameOut').textContent = '書き出せませんでした：' + (e?.message ?? e); }
 };
 $('#paintTeam').onchange = e => { paint.team = e.target.checked; save(); };
+// 「チェックせずに書き出す」：付けたまま残す（このブラウザだけ。初めは外れている、issue 1427）
+try { $('#gameNoCheck').checked = localStorage.getItem('xsv2.nocheck') === '1'; } catch { /* storage blocked */ }
+$('#gameNoCheck').onchange = e => { try { localStorage.setItem('xsv2.nocheck', e.target.checked ? '1' : '0'); } catch { /* storage blocked */ } };
 
 // ---- 機体の保存と読み込み ----
 // ・保存：名前を付けて、このブラウザに何体でも（IndexedDB。v2-store.js の 'save:<id>' に 1 体ずつ { name, at, thumb, doc }。前は localStorage の xsv2.saves に全部まとめて入れていて、5 MB ほどで入らなくなった。doc は機体の JSON：置いたパーツ・寸法の調整・塗り・使っている自分のパーツ）
@@ -3675,7 +3682,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '383c393';
+const BUILD = '6dede0b';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
