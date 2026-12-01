@@ -733,8 +733,9 @@ function autoNozzles(pieces) {
 }
 
 // 「武器の口」 (a block's mouth) → the node the game reads; the sided ones get _l / _r by the side the block is on
-export const MOUTH_NODE = { muzzle: 'muzzle', arm: 'arm_muzzle', head: 'mouth_head', chest: 'mouth_chest', belly: 'mouth_belly', shoulder: 'mouth_shoulder', back: 'mouth_back', shield: 'mouth_shield' };
-const MOUTH_SIDED = new Set(['arm', 'head', 'shoulder', 'back']);
+export const MOUTH_NODE = { muzzle: 'muzzle', arm: 'arm_muzzle', head: 'mouth_head', chest: 'mouth_chest', belly: 'mouth_belly', shoulder: 'mouth_shoulder', back: 'mouth_back', shield: 'mouth_shield', leg: 'mouth_leg' };
+// （脚 leg：脚の武器の口、左右 1 つずつ。節はほかの口と同じくそのブロックの骨（すね shin_l / shin_r など）の子で、脚の動きと一緒に動く。issue 1435）
+const MOUTH_SIDED = new Set(['arm', 'head', 'shoulder', 'back', 'leg']);
 // attachment points (editor space) found from part names; each rides on the bone of the part it comes from
 /** the right hand's middle as a unit's parts gave it (applyBody's anchors.hand_r; none for a model loaded as parts) */
 let unitHand = null;
@@ -773,7 +774,9 @@ function attachPoints(pieces) {
     // a mirrored block comes as one shape with its copy (Ver2's 「左右ミラー」, its two copies baked into one): a sided mouth
     // whose shape is two lumps apart on either side of the part's middle is a mouth on each side
     let halves = [[pc.geo.boundingBox, null]];
-    if (MOUTH_SIDED.has(k)) {
+    // (脚の口は、ブロックが左右のある骨（shin_l など）に付いていれば、その骨の側だけ：すねのブロックは 1 本の脚の中で左右の組になっている物が多く、
+    // 2 つの塊に分けると片脚の口が左右両方になった。issue 1435)
+    if (MOUTH_SIDED.has(k) && !(k === 'leg' && /_[lr]$/.test(pc.bone))) {
       pc.part.proxy.updateMatrixWorld();
       const mid = new THREE.Vector3().setFromMatrixPosition(pc.part.proxy.matrixWorld).x, pos = pc.geo.attributes.position, L = new THREE.Box3(), R = new THREE.Box3(), v = new THREE.Vector3();
       for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i); (v.x >= mid ? L : R).expandByPoint(v); }
