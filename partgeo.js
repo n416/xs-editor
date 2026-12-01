@@ -23,6 +23,8 @@
 //           書き出しで頂点ごとに、根元から先へ割合を移す（blendOf）。その骨はこの蛇腹の真ん中で回る
 // どの種類にも：
 //   op      'add'（足す）か 'sub'（引く：同じパーツの中で、自分より上に並ぶブロックを削る）
+//   cg      削る相手の組（文字。「1 つに統合」が付ける、issue 1433）。組のある「引く」は、上に並ぶブロックのうち、同じ組か、その下の組
+//           （'2' なら '2'・'2.0'・'2.1.3' など）の物だけを削る。組の無い「引く」は今までどおり、上に並ぶブロックの全部を削る
 //   mirror  パーツの x = 0 で反転した写しも作る
 //   arrayCount・arrayStep  同じ形を間隔 arrayStep で arrayCount 個並べる
 //   tf      { p: 位置, r: 回転（度。x → y → z の順）, s: 拡大 }（押し出し・回転体の置き方。面で囲った形は面に焼き込むので持たない）
@@ -76,8 +78,10 @@ export const kindOf = pc => pc.kind ?? 'hull';
 export const isSub = pc => pc.op === 'sub';
 /** カタログのパーツと同じ、そのままの凸の形（引かれもしない）か */
 export const isPlain = pc => kindOf(pc) === 'hull' && !pc.mirror && !(pc.arrayCount > 1) && !isSub(pc) && !pc.tf;
-/** ブロック pc を削るブロック：同じパーツの中で、pc より下に並ぶ「引く」 */
-export const cuttersOf = (def, pc) => { const i = def.pieces.indexOf(pc); return i < 0 || kindOf(pc) === 'mesh' ? [] : def.pieces.slice(i + 1).filter(p => isSub(p) && !p.blockout); };
+/** ブロック pc を削るブロック：同じパーツの中で、pc より下に並ぶ「引く」（組 cg のある物は、pc がその組の時だけ） */
+/** 「引く」ブロック s が、ブロック pc を削る相手にするか（組 cg：組の無い s は全部、組のある s は同じ組かその下の組だけ。issue 1433） */
+export const cutsOf = (s, pc) => s.cg == null || pc.cg === s.cg || (typeof pc.cg === 'string' && pc.cg.startsWith(s.cg + '.'));
+export const cuttersOf = (def, pc) => { const i = def.pieces.indexOf(pc); return i < 0 || kindOf(pc) === 'mesh' ? [] : def.pieces.slice(i + 1).filter(p => isSub(p) && !p.blockout && cutsOf(p, pc)); };
 /** 形として描く・書き出すブロックか（引くブロック・あたり（下書き）・取り込んだ形（mesh。まだ Ver2 では描けない）は描かない） */
 export const drawn = pc => !isSub(pc) && !pc.blockout && kindOf(pc) !== 'mesh';
 

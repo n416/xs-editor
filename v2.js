@@ -1001,18 +1001,22 @@ function mergePicked() {
   if (new Set(ix.map(i => keyOf(items[i]))).size > 1) return no('形態の条件・形態の遅れ・パージ・ロマン砲変形・付ける骨のどれかが違う物が混ざっている');
   const bones = i => [...bonesOf(i).keys()].sort().join();
   if (new Set(ix.map(bones)).size > 1) return no(`骨が違う物が混ざっている（${[...new Set(ix.map(i => [...bonesOf(i).keys()].map(k => boneLabel(k, false)).join('・')))].join(' と ')}）`);
-  if (ix.filter(i => byId[items[i].part].pieces.some(isSub)).length > 1) return no('「引く」ブロックを持つ物が 2 つ以上ある（引くブロックは同じパーツの全部を削るので、形が変わる）');
   // 基準のパーツの座標へ：骨の入れ物の中の置き方（groups の行列）どうしで移す（腕・脚の寸法の調整も入った行列）
   for (const i of ix) groups[i].updateMatrix();
   const toBase = groups[base].matrix.clone().invert();
   // 並び：引くブロックを持つパーツを先に（引くブロックは自分より上に並ぶブロックだけを削る）
   const order = [...ix].sort((x, y) => (byId[items[y].part].pieces.some(isSub) ? 1 : 0) - (byId[items[x].part].pieces.some(isSub) ? 1 : 0));
+  // 削る相手の組（cg、partgeo.js cutsOf。issue 1433、Wijick さん 2026-12-01「「引くブロックが2つ以上ある」場合でも、そのまま統合できるようにして下さい」）：
+  // 元のパーツごとに組 k を付け（前に統合した組は 'k.その組' に下げる）、引くブロックが元のパーツの中だけを削るようにする。
+  // 引くブロックも組も無い時は付けない（今までの統合と同じ文書）
+  const grouped = order.some(i => byId[items[i].part].pieces.some(pc => isSub(pc) || pc.cg != null));
   const pieces = [];
-  for (const i of order) {
+  for (const [k, i] of order.entries()) {
     const d = byId[items[i].part], H = toBase.clone().multiply(groups[i].matrix);
     for (const pc of d.pieces) {
       const got = movedPieces(pc, H, !!d.free);
       if (typeof got === 'string') return no(`${labelOf(items[i])} に${got}がある`);
+      if (grouped) for (const q of got) q.cg = q.cg == null ? String(k) : `${k}.${q.cg}`;
       pieces.push(...got);
     }
   }
@@ -3682,7 +3686,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '6dede0b';
+const BUILD = 'b0f5c15';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
