@@ -25,7 +25,7 @@ import { XS, VEHICLES, UNIT_M, ROLES, DEFAULTS, shipSeat, gameToEditor } from '.
 import { initAi } from './v2-ai.js';
 import { initShare } from './v2-share.js';
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
-import { initPartEdit } from './v2-partedit.js';
+import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
 import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
@@ -912,6 +912,128 @@ function ungroupPicked() {
   for (const i of picked) delete items[i].grp;
   rebuild(); save(); note('グループを解きました（今は選んだままなので、このまま動かすとまとめて動く）');
 }
+// ---- 1 つに統合（issue 1425、Wijick さん 2026-12-01 #色々なツールへの要望「形はそれぞれの「置いたパーツ」を維持したまま統合」）：
+// 選んだ置いたパーツ（2 つ以上）のブロックを、それぞれの置き方（位置・回転・大きさ）を掛けた形のまま、1 つの自分のパーツにして、置いたパーツ 1 つへ入れ替える。
+// 置き方の基準は、今選んでいるパーツ（selected）。ほかのパーツのブロックは、基準のパーツの座標へ移した置き方を焼き込む：
+//   面で囲った形は角を移して面を作り直す。置き方（tf）を持つ形は tf に掛ける（回したブロックを違う倍率で伸ばすと tf では表せないので、統合しない）。
+//   ミラーは、写しを別のブロックに分ける（移した後は x = 0 で反転しないため）。繰り返しの間隔も同じ置き方で移す。
+// 入れ替えた後、統合した物の形（骨の入れ物と色ごとの面積・重心・箱）を前と比べ、違えば元に戻して理由を出す（形も色も変えない）。元に戻す（Ctrl+Z）1 回で元の並びへ戻る
+/** 置いたパーツ i の形の目印：骨の入れ物と色（材質）ごとの、面積・面積で重みを付けた重心・箱（世界の座標）。三角形の分け方によらない */
+function shapeSign(ix) {
+  scene.updateMatrixWorld(true);
+  const out = new Map(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3();
+  for (const i of ix) for (const t of groups[i] ? [groups[i], ...groups[i].userData.extra.values()] : []) t.traverse(o => {
+    if (!o.isMesh || !o.userData.pc || o.material === flashMat) return;
+    const m = o.material, key = `${t.parent?.uuid}|${m.color?.getHexString()}|${m.emissive?.getHexString() ?? ''}|${m.opacity}|${m.metalness}|${m.roughness}`;
+    const s = out.get(key) ?? out.set(key, { area: 0, cen: new THREE.Vector3(), box: new THREE.Box3() }).get(key);
+    const P = o.geometry.attributes.position, I = o.geometry.index, n = I ? I.count : P.count, at = k => (I ? I.getX(k) : k);
+    for (let k = 0; k + 2 < n; k += 3) {
+      a.fromBufferAttribute(P, at(k)).applyMatrix4(o.matrixWorld); b.fromBufferAttribute(P, at(k + 1)).applyMatrix4(o.matrixWorld); c.fromBufferAttribute(P, at(k + 2)).applyMatrix4(o.matrixWorld);
+      const ar = u.subVectors(b, a).cross(w.subVectors(c, a)).length() / 2;
+      s.area += ar; s.cen.addScaledVector(a.clone().add(b).add(c), ar / 3); s.box.expandByPoint(a).expandByPoint(b).expandByPoint(c);
+    }
+  });
+  return out;
+}
+/** 2 つの目印が同じか（tol：長さの許し） */
+function sameSign(A, B, tol) {
+  if (A.size !== B.size) return false;
+  for (const [k, s] of A) {
+    const t = B.get(k); if (!t) return false;
+    if (Math.abs(s.area - t.area) > Math.max(s.area, 1e-9) * 2e-3 + tol * tol) return false;
+    if (s.area > 1e-12 && s.cen.clone().divideScalar(s.area).distanceTo(t.cen.clone().divideScalar(t.area)) > tol) return false;
+    if (!s.box.isEmpty() && (s.box.min.distanceTo(t.box.min) > tol || s.box.max.distanceTo(t.box.max) > tol)) return false;
+  }
+  return true;
+}
+const MX = new THREE.Matrix4().makeScale(-1, 1, 1);
+/** ブロック pc を、行列 H（パーツの座標 → 統合したパーツの座標）で移したブロックの並び（ミラーは別のブロックに分ける）。表せない時は文字列（理由） */
+function movedPieces(pc, H, free) {
+  const kind = pc.kind ?? 'hull';
+  if (kind === 'mesh') return '取り込んだ形のブロック';
+  if (kind === 'bellows') return '蛇腹のブロック';
+  if (pc.hinge) return '蝶番で動くブロック';
+  if (pc.forms) return '形態 2 からの置き方を持つブロック';
+  // カタログのパーツの pos（置く側が足すずれ）は、移す行列に入れて、ブロックからは外す（自由なパーツは pos を形に入れないので使わない）
+  const P = !free && pc.pos ? new THREE.Matrix4().makeTranslation(...pc.pos) : new THREE.Matrix4();
+  const one = M => {
+    const q = structuredClone(pc); delete q.pos; delete q.mirror;
+    const L = new THREE.Matrix3().setFromMatrix4(M);
+    if ((q.arrayCount ?? 1) > 1) q.arrayStep = new THREE.Vector3(...(pc.arrayStep ?? [0, 0.05, 0])).applyMatrix3(L).toArray();
+    if (kind === 'hull') {
+      const T = M.clone().multiply(tfMatrix(pc.tf)), pl = planesOf(cornersOf(pc.planes).map(p => new THREE.Vector3(...p).applyMatrix4(T).toArray()));
+      if (!pl) return '面で囲った形を作り直せないブロック';
+      q.planes = pl; delete q.tf; return q;
+    }
+    const T = M.clone().multiply(tfMatrix(pc.tf)), p = new THREE.Vector3(), r = new THREE.Quaternion(), s = new THREE.Vector3();
+    T.decompose(p, r, s);
+    const e = new THREE.Euler().setFromQuaternion(r, 'XYZ'), tf = { p: p.toArray(), r: [e.x / D, e.y / D, e.z / D], s: s.toArray() };
+    const back = tfMatrix(tf).elements, want = T.elements;
+    if (want.some((v, k) => Math.abs(v - back[k]) > 1e-5 * Math.max(1, Math.abs(v)))) return 'ゆがむブロック（回したブロックを、左右・上下・前後で違う倍率に伸ばしている）';
+    q.tf = tf; return q;
+  };
+  const list = [one(H.clone().multiply(P))];
+  if (pc.mirror) list.push(one(H.clone().multiply(MX).multiply(P)));
+  return list.find(x => typeof x === 'string') ?? list;
+}
+/** 選んでいるもの（2 つ以上）を 1 つの自分のパーツに統合する。統合できた時は新しいパーツ、できなかった時は null（理由は note に 1 行） */
+function mergePicked() {
+  if (PE.active()) return null;
+  syncPicked();
+  const ix = picked.filter(i => items[i] && !items[i].tmp);
+  const no = why => { note(`統合しませんでした：${why}`, true); return null; };
+  if (ix.length < 2) return no('Ctrl か Shift を押しながら、置いたパーツを 2 つ以上選びます');
+  const base = ix.includes(selected) ? selected : ix[0], defs = ix.map(i => byId[items[i].part]);
+  if (defs.some(d => !d)) return no('パーツが見つからない物がある');
+  // 役目のある部品（噴射口・盾・武器の点・ラック・効果）は 1 つずつのまま
+  for (const i of ix) {
+    const it = items[i], d = byId[it.part];
+    if (isJet(it)) return no(`${labelOf(it)} は噴射口（役目のある部品は統合できません）`);
+    if (it.bone === 'shield') return no(`${labelOf(it)} は盾（役目のある部品は統合できません）`);
+    if (isFx(it) || isStow(it) || d.deco) return no(`${labelOf(it)} は役目のある部品（統合できません）`);
+    if (d.wpts?.length || d.tab === 'weapon' || (d.free && d.pieces.some(pc => !pc.blockout && isHeldPart(pc)))) return no(`${labelOf(it)} は武器の点を持つ部品（統合できません）`);
+    if (it.forms || d.pieces.some(pc => pc.forms)) return no(`${labelOf(it)} は形態 2 からの置き方を持っている（形態ごとの置き方が違う物は統合できません）`);
+    if (it.joint || it.jt) return no(`${labelOf(it)} はジョイントにつながっている`);
+  }
+  if (new Set(defs.map(d => !!d.free)).size > 1) return no('自由なパーツ（機体エディタの形式）とカタログのパーツが混ざっている');
+  // 形態の条件・パージ・ロマン砲変形は、みな同じ物だけ（統合したパーツに 1 つで持つ）
+  const keyOf = it => JSON.stringify([!!it.purge, it.roman ?? null, ownWhenOf(it) ?? null, formDelayOf(it) || 0, it.bone ?? null]);
+  if (new Set(ix.map(i => keyOf(items[i]))).size > 1) return no('形態の条件・形態の遅れ・パージ・ロマン砲変形・付ける骨のどれかが違う物が混ざっている');
+  const bones = i => [...bonesOf(i).keys()].sort().join();
+  if (new Set(ix.map(bones)).size > 1) return no(`骨が違う物が混ざっている（${[...new Set(ix.map(i => [...bonesOf(i).keys()].map(k => boneLabel(k, false)).join('・')))].join(' と ')}）`);
+  if (ix.filter(i => byId[items[i].part].pieces.some(isSub)).length > 1) return no('「引く」ブロックを持つ物が 2 つ以上ある（引くブロックは同じパーツの全部を削るので、形が変わる）');
+  // 基準のパーツの座標へ：骨の入れ物の中の置き方（groups の行列）どうしで移す（腕・脚の寸法の調整も入った行列）
+  for (const i of ix) groups[i].updateMatrix();
+  const toBase = groups[base].matrix.clone().invert();
+  // 並び：引くブロックを持つパーツを先に（引くブロックは自分より上に並ぶブロックだけを削る）
+  const order = [...ix].sort((x, y) => (byId[items[y].part].pieces.some(isSub) ? 1 : 0) - (byId[items[x].part].pieces.some(isSub) ? 1 : 0));
+  const pieces = [];
+  for (const i of order) {
+    const d = byId[items[i].part], H = toBase.clone().multiply(groups[i].matrix);
+    for (const pc of d.pieces) {
+      const got = movedPieces(pc, H, !!d.free);
+      if (typeof got === 'string') return no(`${labelOf(items[i])} に${got}がある`);
+      pieces.push(...got);
+    }
+  }
+  const before = shapeSign(ix), keep = structuredClone(items), tol = Math.max(1e-4, new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3()).length() * 2e-4);
+  const src = byId[items[base].part], nd = makeUserCopy(src);
+  nd.name = `${src.name.replace(/（改）$/, '')}（統合）`;
+  nd.pieces.length = 0; nd.pieces.push(...pieces);   // （並びは入れ替えずに中身を替える：頭のパーツは、頭の組み立ての目次の写しも同じ並びを指している）
+  const b = items[base], { part, ...rest } = b, it = { ...rest, part: nd.id };
+  if (it.grp && !items.some((x, j) => !ix.includes(j) && x.grp === it.grp)) delete it.grp;   // （グループの全部をまとめたら、グループは無くなる）
+  const at = Math.min(...ix);
+  items = [...items.slice(0, at).filter((_, j) => !ix.includes(j)), it, ...items.slice(at).filter((_, j) => !ix.includes(j + at))];
+  selected = at; picked = [at];
+  rebuild();
+  if (!sameSign(before, shapeSign([at]), tol)) {
+    items = keep; selected = base; picked = ix; unregisterUser(nd.id); rebuild(); attachGizmo(); renderList(); fillFields();
+    return no('まとめると形か色が変わってしまう（骨・塗りの部位の違う物が混ざっているかもしれません）');
+  }
+  keepUser(nd); attachGizmo(); renderList(); fillFields(); save();
+  note(`${ix.length} 個を 1 つの自分のパーツ「${nd.name}」（ブロック ${pieces.length} 個）に統合しました（元に戻すで元の並びへ）`);
+  return nd;
+}
 // ---- 骨ごとに選ぶ（issue #1008、テスター アズキトギさん 2026-11-20「特定の骨に紐付けされたパーツ全てをまとめて移動」）：
 // 選んでいるパーツの骨に付いたパーツを全部選ぶ。選んだ後は、今のまとめて動かすつまみがそのまま効く。
 // パーツの骨は、その形が入っている骨の入れ物（カタログの部品は「付ける骨」の欄と同じ。自由な部品（機体エディタの形式）は、形ごとに骨の入れ物へ分かれるので、
@@ -1025,7 +1147,7 @@ function renderList() {
   for (const r of document.querySelectorAll('#sel .one')) r.hidden = many;
   $('#multiInfo').hidden = !many;
   if (many) $('#multiInfo').textContent = `${picked.length} 個を選んでいます${oneGroup ? `（${items[picked[0]].grp.replace(/^g/, 'グループ ')}）` : ''}。つまみ（移動・回転・拡大）でまとめて動く`;
-  $('#bGroup').hidden = !many || oneGroup; $('#bUngroup').hidden = !grouped;
+  $('#bGroup').hidden = !many || oneGroup; $('#bUngroup').hidden = !grouped; $('#bMerge').hidden = !many;
   fillMulti();   // まとめて数値で動かす（issue 1190）
   showBoneBar();   // 骨ごとに選ぶ（issue #1008）
   renderJetShield();
@@ -1138,6 +1260,7 @@ function moveMulti(Dl) {
 }
 $('#bGroup').onclick = groupPicked;
 $('#bUngroup').onclick = ungroupPicked;
+$('#bMerge').onclick = () => mergePicked();
 $('#bPickBone').onclick = pickBone;
 $('#fBoneBoth').onchange = showBoneBar;
 $('#fPickBone').onchange = showBoneBar;
@@ -3552,7 +3675,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '4d99e7d';
+const BUILD = '383c393';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -3716,7 +3839,7 @@ save();
 showUnitName();
 requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
-window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => pivotJoints(k).map(j => j.at.slice()), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); } };
+window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => pivotJoints(k).map(j => j.at.slice()), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); } };
 // ?unit=<機体ファイル（この画面からの相対パス）>：開いたときにその機体を読み込む（試作を見せる用。&save=<名前> を付けると「つづきから」の保存を別の場所にする）
 {
   const u = new URLSearchParams(location.search).get('unit');
