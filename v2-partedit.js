@@ -248,6 +248,10 @@ export function initPartEdit(ctx) {
   const E = { head: $('#peHead'), left: $('#peLeft'), right: $('#peRight'), tools: $('#peTools') };
   let st = null;   // 開いている間の状態
   let prof = null; // 断面を描く画面
+  // ブロックごと動かす時のつまみの軸（issue 1465）：'world' 世界の軸（左右・上下・前後、今までどおり）／'part' そのブロックの向きの軸。
+  // パーツエディタを閉じて開き直しても、ページを開いている間は覚えておく
+  let axis = 'world';
+  const hullMemo = new WeakMap();   // 面で囲った形 → 「パーツ」の軸のつまみで最後に動かした時の向き（hullQ が使う）
   const handleGeo = new THREE.SphereGeometry(1, 12, 8);
   const handleMat = new THREE.MeshBasicMaterial({ color: 0xffd257, depthTest: false }), handleSel = new THREE.MeshBasicMaterial({ color: 0xff5a4a, depthTest: false }), handleSym = new THREE.MeshBasicMaterial({ color: 0xff9a6a, depthTest: false });
   const outlineMat = new THREE.LineBasicMaterial({ color: 0x6fb3ff, depthTest: false });
@@ -402,10 +406,11 @@ export function initPartEdit(ctx) {
       // つかんだ時からの動き（移動・回転・拡大）を、どのブロックにもそのまま掛ける：面で囲った形は角に、置き方（tf）を持つ形は置き方に
       const pcs = blocksOf().map(i => st.def.pieces[i]), b = new THREE.Box3();
       for (const p of pcs) b.union(boxOf(p));
-      const h = new THREE.Object3D(); h.position.copy(b.getCenter(new THREE.Vector3())); holder.add(h); h.updateMatrix();
+      // 軸が「パーツ」の時（issue 1465）：つまみの向きは、最後に選んだブロック（block()）の向き
+      const h = new THREE.Object3D(); h.position.copy(b.getCenter(new THREE.Vector3())); if (axis === 'part') h.quaternion.copy(blockQ(pc)); holder.add(h); h.updateMatrix();
       st.helper = h; st.H0i = h.matrix.clone().invert();
       st.multi = pcs.map(p => (hullEdit(p) ? { pc: p, pts: cornersOf(p.planes) } : { pc: p, M: tfMatrix(p.tf) }));
-      gizmo.setSpace('world'); gizmo.attach(h);
+      gizmo.setSpace(axis === 'part' ? 'local' : 'world'); gizmo.attach(h);
     } else if (st.mode === 'corner' && selOf().length < 2) {
       const twin = symOn() && st.corner >= 0 ? mirrorIndex(st.pts, st.corner) : -1;
       st.handles = st.pts.map((p, i) => { const m = new THREE.Mesh(handleGeo, i === st.corner ? handleSel : i === twin ? handleSym : handleMat); m.position.set(...p); m.renderOrder = 10; m.userData.corner = i; holder.add(m); return m; });
@@ -441,17 +446,55 @@ export function initPartEdit(ctx) {
       }
     } else if (hull) {
       const pts = cornersOf(pc.planes), c = pts.reduce((a, p) => a.add(new THREE.Vector3(...p)), new THREE.Vector3()).multiplyScalar(1 / Math.max(1, pts.length));
-      const h = new THREE.Object3D(); h.position.copy(c); holder.add(h);
-      st.helper = h; st.pts0 = pts; st.c0 = c.clone();
+      // 軸が「パーツ」の時（issue 1465）：つまみをそのブロックの面の向き（hullQ）に回しておく。動きは、つかんだ時の置き方からの差（h.matrix·H0⁻¹）
+      const h = new THREE.Object3D(); h.position.copy(c); if (axis === 'part') h.quaternion.copy(hullQ(pc)); holder.add(h); h.updateMatrix();
+      st.helper = h; st.pts0 = pts; st.c0 = c.clone(); st.H0i = h.matrix.clone().invert();
+      if (axis === 'part') gizmo.setSpace('local');
       gizmo.attach(h);
     } else {
       // 押し出し・回転体：置き方（位置・回転・拡大）をそのままつまみで動かす
       const tf = pc.tf ?? { p: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1] }, D = Math.PI / 180;
       const h = new THREE.Object3D(); h.position.set(...tf.p); h.rotation.set(tf.r[0] * D, tf.r[1] * D, tf.r[2] * D, 'XYZ'); h.scale.set(...tf.s); holder.add(h);
       st.helper = h;
-      if (gizmo.mode === 'scale') gizmo.setSpace('local');
+      if (gizmo.mode === 'scale' || axis === 'part') gizmo.setSpace('local');
       gizmo.attach(h);
     }
+  }
+  /** 面で囲った形の向き（issue 1465）：角に焼き込んであるので、面の向きから作る。y = いちばん上を向いた面の向き、
+   *  x = それに直角な面のうち、いちばん右（+x）を向いた物（無ければ左右の向きを y に直角に直した物）、z = x × y。
+   *  回した箱なら、箱の辺に沿った向きになる。向きの分からない形（面が無い等）は世界の向き */
+  function hullQ(pc) {
+    const ns = (pc.planes ?? []).map((_, k) => faceInfo(pc, k)?.n).filter(Boolean);
+    if (!ns.length) return new THREE.Quaternion();
+    const Y = ns.reduce((a, n) => (n.y > a.y ? n : a)).clone();
+    const side = ns.filter(n => Math.abs(n.dot(Y)) < 1e-3);
+    let X = side.length ? side.reduce((a, n) => (n.x > a.x ? n : a)).clone() : new THREE.Vector3(1, 0, 0).addScaledVector(Y, -Y.x);
+    if (X.lengthSq() < 1e-8) X = new THREE.Vector3(0, 0, 1).addScaledVector(Y, -Y.z);
+    X.normalize();
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, X.clone().cross(Y)));
+    // つまみで回した向きを覚えていて、面の向きから作った軸と同じ組（並びや向きだけが違う）なら、覚えた方を使う：
+    // 箱を 45 度より多く回すと、上の決め方では x と z が入れ替わり、つまみの軸が回すたびに跳ぶため
+    const m = hullMemo.get(pc);
+    if (m) {
+      const ax = r => [0, 1, 2].map(i => new THREE.Vector3().setFromMatrixColumn(new THREE.Matrix4().makeRotationFromQuaternion(r), i));
+      const A = ax(q), B = ax(m);
+      if (A.every(a => B.some(b => Math.abs(a.dot(b)) > 0.9999))) return m.clone();
+    }
+    return q;
+  }
+  /** ブロックの向き（issue 1465）：面で囲った形は hullQ、置き方（tf）を持つ形はその回転 */
+  function blockQ(pc) {
+    if (!pc) return new THREE.Quaternion();
+    if (hullEdit(pc)) return hullQ(pc);
+    const r = pc.tf?.r ?? [0, 0, 0], D = Math.PI / 180;
+    return new THREE.Quaternion().setFromEuler(new THREE.Euler(r[0] * D, r[1] * D, r[2] * D, 'XYZ'));
+  }
+  /** つまみの軸を切り替える（issue 1465。ボタンと X キー） */
+  function setAxis(a) {
+    if (!st) return;
+    axis = a ?? (axis === 'world' ? 'part' : 'world');
+    ctx.note(axis === 'part' ? 'つまみの軸：パーツ（ブロックの向きに沿って動かす・回す・拡大する）' : 'つまみの軸：世界（左右・上下・前後）');
+    refresh(false);
   }
   /** 面 k の情報：{ n: 法線, c: 面の真ん中, all: 角ぜんぶ, on: 面の上の角の番号 }。形に出ていなければ null */
   function faceInfo(pc, k) {
@@ -694,6 +737,7 @@ export function initPartEdit(ctx) {
     E.tools.innerHTML = `
       <div class="g"><button id="peFrame" title="パーツが画面いっぱいに入るよう視点を寄せる（F）">パーツに寄る</button></div>
       <div class="g"><span>ほかのパーツ</span>${[['faint', '薄く'], ['hide', '隠す'], ['show', 'そのまま']].map(([k, t]) => `<button data-others="${k}" class="${st.others === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      ${st.mode === 'block' ? `<div class="g"><span>軸</span>${[['world', '世界', '左右・上下・前後の軸で動かす・回す・拡大する'], ['part', 'パーツ', '選んだブロックの向きの軸で動かす・回す・拡大する']].map(([k, t, tip]) => `<button data-axis="${k}" class="${axis === k ? 'on' : ''}" title="つまみの軸：${tip}（X で切り替え）">${t}</button>`).join('')}</div>` : ''}
       <div class="g"><button id="peSubs" class="${st.showSubs ? 'on' : ''}" title="引くブロックを、赤く薄い形で見せる">引くブロックを見せる</button></div>
       ${nBlk ? `<div class="g"><button id="peBlk" class="${st.showBlock ? 'on' : ''}" title="あたり（下書きのブロック。書き出す形には入らない）を見せる">あたりを見せる</button><button id="peBlkDel" title="あたり（下書き）のブロックを、ぜんぶ消す（装甲を付け終わったら）">あたりを消す（${nBlk} 個）</button></div>` : ''}
       ${hull ? `<div class="g"><span>直し方</span>
@@ -704,6 +748,7 @@ export function initPartEdit(ctx) {
         <button id="peSym" class="${st.sym ? 'on' : ''}" title="角・辺・面を動かすとき、パーツの真ん中（x = 0）をはさんだ反対側も同じだけ動かす">左右対称に</button></div>` : ''}`;
     $('#peFrame').onclick = frame;
     for (const el of E.tools.querySelectorAll('[data-others]')) el.onclick = () => { st.others = el.dataset.others; refresh(); };
+    for (const el of E.tools.querySelectorAll('[data-axis]')) el.onclick = () => setAxis(el.dataset.axis);
     $('#peSubs').onclick = () => { st.showSubs = !st.showSubs; refresh(); };
     if ($('#peBlk')) {
       $('#peBlk').onclick = () => { st.showBlock = !st.showBlock; refresh(); };
@@ -1661,7 +1706,8 @@ export function initPartEdit(ctx) {
     } else if (st.helper && hullEdit(pc)) {
       const h = st.helper; h.updateMatrix();
       // 画面で見た回転・拡大に直して角に掛ける：置いた 1 個を縦横で違う倍率に拡大していても、回した形がゆがまない（issue 1407）
-      const M = seenMove(h.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(-st.c0.x, -st.c0.y, -st.c0.z)), st.c0);
+      // （H0⁻¹：つかんだ時のつまみの置き方の逆。軸が世界なら c0 へ動かすだけ、パーツならその向きの回転も入る。issue 1465）
+      const M = seenMove(h.matrix.clone().multiply(st.H0i), st.c0);
       const pl = planesOf(st.pts0.map(p => new THREE.Vector3(...p).applyMatrix4(M).toArray()));
       if (pl) { pc.planes = pl; live(); }
     } else if (st.helper) {
@@ -1676,6 +1722,7 @@ export function initPartEdit(ctx) {
     if (st.mode === 'corner' && st.corner >= 0 && !st.helper && st.ptsNow) { const at = st.ptsNow[st.corner]; st.ptsNow = null; reselectCorner(at); }
     // 動かした角・辺・面を選んだままにする（角・面・辺の並びは作り直されるので、動いた角の位置で探し直す）
     if (st.mode !== 'block' && st.helper && st.selAt && st.ptsNow) { const ats = st.selAt.map(g => g.map(i => st.ptsNow[i])); st.ptsNow = null; reselectParts(ats); }
+    if (axis === 'part' && st.mode === 'block' && st.helper && hullEdit(block())) hullMemo.set(block(), st.helper.quaternion.clone());   // （issue 1465）
     if (st.def.free) ctx.rebuild(); else refresh();
     commit();
   }
@@ -1690,15 +1737,16 @@ export function initPartEdit(ctx) {
     if (k === 'f') { frame(); return true; }
     if (['1', '2', '3', '4'].includes(k)) { setEditMode(['block', 'corner', 'edge', 'face'][+k - 1]); return true; }
     if (['w', 'e', 'r'].includes(k)) { setGizmoMode({ w: 'translate', e: 'rotate', r: 'scale' }[k]); return true; }
+    if (k === 'x') { setAxis(); return true; }   // つまみの軸：世界 ⇄ パーツ（issue 1465）
     return false;
   }
   /** つまみの種類（移動・回転・拡大）。角を動かしている間は移動だけ。辺・面はその辺・面の向きのつまみ */
   function setGizmoMode(m) {
     if (!st || (st.mode === 'corner' && selOf().length < 2)) return;
     gizmo.setMode(m);
-    gizmo.setSpace(st.mode !== 'block' || (m === 'scale' && block() && !hullEdit(block()) && blocksOf().length < 2) ? 'local' : 'world');
+    gizmo.setSpace(st.mode !== 'block' || axis === 'part' || (m === 'scale' && block() && !hullEdit(block()) && blocksOf().length < 2) ? 'local' : 'world');
   }
-  return { active: () => !!st, editing: () => st?.def.id ?? null, touch: () => { if (st) { commit(); refresh(); } }, start, startDef, startNew, pick, onGizmoChange, onDragEnd, afterRebuild: refresh, key, home, undo, redo, setGizmoMode, tick,
+  return { active: () => !!st, editing: () => st?.def.id ?? null, touch: () => { if (st) { commit(); refresh(); } }, start, startDef, startNew, pick, onGizmoChange, onDragEnd, afterRebuild: refresh, key, home, undo, redo, setGizmoMode, setAxis, axis: () => axis, tick,
     debug: () => st, jointMarks: () => ({ mark: jMark, links: jLinks }),
     state: () => st && { sel: st.sel, mode: st.mode, corner: st.corner, edge: st.edge, face: st.face, hist: st.hist.length, hpos: st.hpos, blocks: st.def.pieces.length, chosen: blocksOf() } };
 }
