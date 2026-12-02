@@ -30,6 +30,11 @@ const CSS = `
 #shareBox .card .nm { font-weight: 600; overflow-wrap: anywhere; }
 #shareBox .card .meta { color: var(--dim); font-size: 11px; overflow-wrap: anywhere; }
 #shareBox .card .meta.warn { color: var(--warn); }
+#shareBox .card .meta .au { all: unset; color: var(--acc); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+#shareBox .card .meta .au:hover { color: var(--text); }
+#shareBox .find input { width: 260px; }
+#shareBox .bar2[hidden] { display: none; }
+#shareBox #shWho b { font-size: 13px; }
 #shareBox .card .btns { display: flex; flex-wrap: wrap; gap: 4px; margin-top: auto; }
 #shareBox .card button.liked { color: #ff7a9a; border-color: #ff7a9a; }
 #shareBox .sep { grid-column: 1 / -1; color: var(--dim); border-top: 1px solid var(--line); padding-top: 6px; }
@@ -46,6 +51,8 @@ const HTML = `<div class="box">
   <div class="bar2"><input type="text" id="shTitle" placeholder="機体名（40 文字まで）" maxlength="40"><input type="text" id="shAi" placeholder="使った AI（なければ空欄）" maxlength="40"><button id="shUpload" class="acc" title="今の機体を、だれでも見られる所に出す（つながりと関節を調べて、問題があれば知らせる。問題があっても投稿はできる）">今の機体を投稿</button></div>
   <div class="hint" id="shCheck" hidden></div>
   <div class="bar2 tabs2"><button data-tab="rank" class="on">月間ランキング</button><select id="shMonth"></select><button data-tab="new">新着</button><button data-tab="likes">イイネ順</button><button data-tab="weapon" title="武器だけの作品（「武器を作る」で作った手持ちの武器だけを投稿した物）。新しい順">武器</button><button data-tab="mine">自分の機体</button></div>
+  <div class="bar2 find"><input type="search" id="shQ" placeholder="機体名・作者名で探す" maxlength="40"><button id="shFind">探す</button><button id="shFindClear" hidden>探すのをやめる</button></div>
+  <div class="bar2" id="shWho" hidden><b id="shWhoName"></b><button id="shWhoBack">← 一覧に戻る</button></div>
   <div class="grid" id="shGrid"></div>
   <div class="foot"><span class="hint" id="shNote"></span><button id="shMore" hidden>もっと見る</button></div>
   <p class="hint">投稿・イイネには XS オンラインのアカウントに Google か Discord でログインする。月間ランキングは、その月に集まったイイネの数で並べる（日本時間）。原作の固有名詞を使った機体名や、ふさわしくない機体は通報してください。ゲームでは、設定の「自分のスキン」→「みんなの機体から選ぶ」で、ここの機体をそのまま自分の XS のスキンにできる（ファイルの書き出しは要らない）。<br>手持ちの武器だけを置いた作品（「武器を作る」）は、投稿すると「武器」のタブに並ぶ（機体の一覧とゲームの XS のスキンの一覧には出ない）。開いて「持っている武器だけを書き出す」で .glb にすると、ゲームの設定の「自分の武器のスキン」に入れられる。</p>
@@ -55,7 +62,8 @@ export function initShare(ctx) {
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
   const box = document.createElement('div'); box.id = 'shareBox'; box.hidden = true; box.innerHTML = HTML; document.body.appendChild(box);
   const $ = s => box.querySelector(s);
-  const share = { tab: 'rank', page: 0, me: null, ranked: new Set(), restShown: false, seq: 0 };
+  // q：探す言葉（機体名・作者名の部分一致）、author：作者名を押して開いた「○○さんの機体」の { id, name }（issue 1464）
+  const share = { tab: 'rank', page: 0, me: null, ranked: new Set(), restShown: false, seq: 0, q: '', author: null };
   const getTok = () => { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } };
   const setTok = t => { try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch { /* storage unavailable */ } };
   async function central(path, method = 'GET', body) {
@@ -78,7 +86,9 @@ export function initShare(ctx) {
     }
   }
   // そのタブに出す物か（?kind を知らない前のサーバーは全部を返すので、ここでも分ける）：「武器」は武器だけ、機体のタブは機体だけ、自分の機体は両方
-  const fits = m => share.tab === 'mine' || (share.tab === 'weapon') === (m.role === 'weapon');
+  // （作者の一覧は機体も武器も両方。?q・?author を知らない前のサーバーは絞らずに返すので、ここでも絞る）
+  const found = m => !share.q || [m.title, m.author].some(t => String(t ?? '').toLowerCase().includes(share.q.toLowerCase()));
+  const fits = m => (share.author ? m.user_id === share.author.id : share.tab === 'mine' || (share.tab === 'weapon') === (m.role === 'weapon')) && found(m);
   const sNote = (t, warn) => { const n = $('#shNote'); n.textContent = t; n.style.color = warn ? 'var(--warn)' : ''; };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const close = () => { box.hidden = true; };
@@ -157,7 +167,7 @@ export function initShare(ctx) {
     sel.onchange = () => setTab('rank');
   }
   function setTab(tab) {
-    share.tab = tab;
+    share.tab = tab; share.author = null;
     box.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
     return loadShare();
   }
@@ -167,11 +177,27 @@ export function initShare(ctx) {
     const grid = $('#shGrid');
     if (!append) { share.page = 0; grid.innerHTML = ''; }
     $('#shMore').hidden = true;
-    if (share.tab === 'mine' && !share.me) { sNote('自分の機体を見るにはログインしてください。'); return; }
+    // 「○○さんの機体」の間はタブを消し、見出しと戻るを出す
+    $('#shWho').hidden = !share.author;
+    box.querySelector('.tabs2').hidden = !!share.author;
+    if (share.author) $('#shWhoName').textContent = `${share.author.name} さんの機体（新しい順）`;
+    $('#shFindClear').hidden = !share.q;
+    if (share.tab === 'mine' && !share.me && !share.author) { sNote('自分の機体を見るにはログインしてください。'); return; }
     sNote('読み込み中…');
     // （読み込みの途中でタブを替えたら、前の読み込みの結果は捨てる：同じ機体が 2 回並ばない）
     const seq = ++share.seq, late = () => seq !== share.seq;
     try {
+      const qs = share.q ? `&q=${encodeURIComponent(share.q)}` : '';
+      if (share.author || (share.q && share.tab === 'rank')) {
+        // 作者の一覧（公開している物だけ。機体も武器も）／月間ランキングのタブで探した時は、機体を新しい順で
+        const r = await central(`/api/models?sort=new&page=${share.page}${share.author ? `&author=${share.author.id}` : '&kind=xs'}${qs}`);
+        if (late()) return;
+        const shown = r.models.filter(fits);
+        for (const m of shown) grid.appendChild(card(m));
+        $('#shMore').hidden = !r.more;
+        sNote(shown.length || append ? '' : share.q ? `「${share.q}」に合う機体はありません。` : 'まだ機体がありません。');
+        return;
+      }
       if (share.tab === 'rank') {
         // ランキングに出るのは、その月にイイネの付いた機体だけ。今月は、その後ろにほかの機体を新しい順で続ける（イイネの無い機体も見つけられる）
         const thisMonth = $('#shMonth').selectedIndex === 0;
@@ -193,15 +219,22 @@ export function initShare(ctx) {
       }
       // （機体のタブは機体だけ、「武器」のタブは武器だけの作品だけ、「自分の機体」は両方：issue 1102。?kind を知らない前のサーバーは全部を返す）
       const kind = share.tab === 'weapon' ? '&kind=weapon' : share.tab === 'mine' ? '' : '&kind=xs';
-      const r = await central(`/api/models?sort=${share.tab === 'likes' ? 'likes' : 'new'}&page=${share.page}${share.tab === 'mine' ? '&mine=1' : ''}${kind}`);
+      const r = await central(`/api/models?sort=${share.tab === 'likes' ? 'likes' : 'new'}&page=${share.page}${share.tab === 'mine' ? '&mine=1' : ''}${kind}${qs}`);
       if (late()) return;
       const shown = r.models.filter(fits);
       for (const m of shown) grid.appendChild(card(m));
       $('#shMore').hidden = !r.more;
-      sNote(shown.length || append ? '' : share.tab === 'weapon' ? 'まだ武器がありません。' : 'まだ機体がありません。');
+      sNote(shown.length || append ? '' : share.q ? `「${share.q}」に合う物はありません。` : share.tab === 'weapon' ? 'まだ武器がありません。' : 'まだ機体がありません。');
     } catch (e) { if (late()) return; sNote(e.message === '見つかりません。' ? 'みんなの機体は準備中です（サーバーがまだ対応していません）。' : e.message, true); }
   }
   $('#shMore').onclick = () => { share.page++; loadShare(true); };
+  const find = () => { share.q = $('#shQ').value.trim().slice(0, 40); return loadShare(); };
+  $('#shFind').onclick = find;
+  $('#shQ').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); find(); } });
+  $('#shFindClear').onclick = () => { $('#shQ').value = ''; find(); };
+  $('#shWhoBack').onclick = () => { share.author = null; loadShare(); };
+  // 作者名を押す：その人の公開している機体の一覧（issue 1464）
+  const showAuthor = m => { share.author = { id: m.user_id, name: m.author }; box.querySelector('.box').scrollTop = 0; loadShare(); };
 
   /** 今の機体を投稿できるか調べる：できなければ理由を出して null、できれば送る中身 */
   async function ready(what) {
@@ -226,7 +259,12 @@ export function initShare(ctx) {
     th.appendChild(img);
     if (m.rank) th.appendChild(el('span', 'rank', String(m.rank)));
     c.append(th, el('div', 'nm', m.title));
-    c.appendChild(el('div', 'meta', `${m.author} ・ ${new Date(m.created_at).toLocaleDateString('ja-JP')} ・ ${m.part_count} 部品` + (ctx.kinds[m.role] ? ` ・ ${ctx.kinds[m.role]}` : '') + (m.month_likes ? ` ・ この月 ${m.month_likes} イイネ` : '')));
+    // （作者名は押せる：その人の機体の一覧。user_id を返さない前のサーバーでは押せない文字のまま）
+    const meta = el('div', 'meta');
+    if (typeof m.user_id === 'number') { const au = el('button', 'au', m.author); au.title = `${m.author} さんの機体の一覧`; au.onclick = () => showAuthor(m); meta.appendChild(au); }
+    else meta.append(m.author ?? '');
+    meta.append(` ・ ${new Date(m.created_at).toLocaleDateString('ja-JP')} ・ ${m.part_count} 部品` + (ctx.kinds[m.role] ? ` ・ ${ctx.kinds[m.role]}` : '') + (m.month_likes ? ` ・ この月 ${m.month_likes} イイネ` : ''));
+    c.appendChild(meta);
     // the accounts wearing it as their own skin in the game (issue #259 の 3; a central before it sends none, and nothing is shown)
     // （武器だけの作品は XS のスキンにならないので出さない、issue 1102）
     if (typeof m.use_count === 'number' && m.role !== 'weapon') c.appendChild(el('div', 'meta uses', `スキンに使っている人：${m.use_count}人`));
