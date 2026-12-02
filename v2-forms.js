@@ -276,7 +276,7 @@ export function purgedDoc(doc) {
 }
 
 // ゲームで形態 2 になる時（テスター ポッチャさん 2026-11-20 #色々なツールへの要望「形態変形状態をチャージ時、特殊システム発動、迫撃砲使用時などの条件が欲しい」）：
-//   adj.formWhen = ['sys', 'charge', 'mortar', 'fwdBoost', 'backBoost', 'jump', 'lock'] のうちの選んだ物（書いていなければ ['sys']：今までどおり AXIS の間・飛行形態の間だけ）。
+//   adj.formWhen = ['sys', 'charge', 'mortar', 'fwdBoost', 'backBoost', 'jump', 'lock', 'sideBoost', 'anyBoost'] のうちの選んだ物（書いていなければ ['sys']：今までどおり AXIS の間・飛行形態の間だけ）。
 //   機体の文書の adj に持つ（みんなの機体の中央は adj の中の短い文字の並びをそのまま通す：server/central/models.ts cleanUnit）。
 //   ゲーム用に書き出す形態 2 の模型（<id>_form2.glb）の xs 節の extras に formWhen として書き、ゲームが自分のスキンで読む
 //   （client/src/models.ts createXsFromGltf → inst.formWhen、client/src/world.ts）。どれか 1 つでも当てはまる間、形態 2 になる
@@ -293,6 +293,11 @@ export const FORM_WHEN = {
   //   赤・白のどちらでも、自分がロックしている間。ゲームはサーバーの印 UF.LOCK で決めるので、ほかの人・BOT の画面でも同じ。
   //   並びの最後に足した：印 formWhenCode のビットの順（client/src/world.ts FORM_WHEN_KEYS）を変えない）
   lock: 'ロックオンしている時（赤・白のどちらでも、自分がロックしている間）',
+  // （左右ブースト中・ブースト中（どの向きでも）：ポッチャさん 2026-12-02 #色々なツールへの要望「左右ブースト中と何でもいいからブースト中を追加」、issue 1471。
+  //   左右は前・後ろのどちらでもない向き（照準の向きから 60° より横で 120° より前）。当てはまらなくなっても 0.3 秒は形態 2 のまま（前・後ろと同じ）。
+  //   ゲームはサーバーの印 UF.DASH で決めるので、ほかの人・BOT の画面でも同じ。並びの最後に足した：印 formWhenCode のビットの順を変えない）
+  sideBoost: '左右ブースト中（照準の横へダッシュしている間。地上も空中も）',
+  anyBoost: 'ブースト中（どの向きでも。ダッシュしている間。地上も空中も）',
 };
 /** 機体の adj から、形態 2 になる時の並び（知らない物は除く。書いていなければ ['sys']） */
 export const formWhenOf = adj => (Array.isArray(adj?.formWhen) ? adj.formWhen.filter(k => k in FORM_WHEN) : ['sys']);
