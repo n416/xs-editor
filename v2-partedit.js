@@ -1178,6 +1178,17 @@ export function initPartEdit(ctx) {
       bind('purge', () => !!pc.purge, v => { if (v) pc.purge = true; else delete pc.purge; });
       html.push('<h2>ゲーム用</h2>', check('当たり判定なし（関節チェックでめり込みを見ない。動力パイプ・光）', 'noHit'), purgeRow(check), mouthRow(pc), `<div class="hint">付く骨：${pc.bone ?? '（部位の既定）'}${pc.hinge ? '・蝶番あり' : ''}。光らせるには、色の役を「発光」に</div>`);
     }
+    // 関節で曲げる（issue 1384、オランゲさん 2026-12-02 #色々なツールへの要望「関節部のウェイトを微調整できればより自然に曲げられる」）：
+    // 蛇腹のほかのブロックも、付く骨とその隣の骨（上腕と前腕、太ももとすね、すねと足）に頂点の重みを分ける。分け方は関節からの距離で、
+    // 幅の間をなめらかに移す（書き出し：xsengine.js bendOfPiece。ゲームはその重みのまま骨で曲げる）
+    if (!sub && kind !== 'bellows') {
+      const BJ = { '': 'なし（付く骨 1 本の硬い部品）', arm: '上腕（ひじ）', fore: '前腕（ひじ）', leg: '太もも（ひざ）', shin: 'すね（ひざ・足首）', foot: '足（足首）' };
+      bind('bendW', () => pc.bendJoint?.w ?? 0.12, v => { if (pc.bendJoint && Number.isFinite(v) && v > 0) pc.bendJoint = { ...pc.bendJoint, w: v }; });
+      html.push('<h2>関節で曲げる</h2>',
+        `<div class="row"><label>隣の骨</label><select id="peBendTo">${Object.entries(BJ).map(([k, v]) => `<option value="${k}" ${(pc.bendJoint?.to ?? '') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>`,
+        ...(pc.bendJoint ? [slider('幅（重みを移す長さ）', 'bendW', 0.01, 0.6, 0.005)] : []),
+        '<div class="hint">関節をまたぐブロック（切れ目の無い腕・脚など）を、付く骨と隣の骨の間の関節で曲げる。関節を中心に、幅の間で頂点の重みを付く骨から隣の骨へなめらかに移す（真ん中で半分ずつ）。幅は機体の長さ（全高はおよそ 3）。隣の骨は、付く骨の隣（上腕と前腕、太ももとすね、すねと足）の時だけ効く。書き出しとゲームで曲がる（この画面の「動かして確かめる」は曲げない）</div>');
+    }
     // 形態（変形の見た目、v2-forms.js）：形態 2 からの、このブロックの見た目
     if (!sub) html.push(jointHtml(pc), formsHtml(pc, 1));
     E.right.innerHTML = html.join('');
@@ -1193,6 +1204,7 @@ export function initPartEdit(ctx) {
     if ($('#peBake')) $('#peBake').onclick = bakeTf;
     if (!sub) { wireForms([pc], pc); wireJoint(pc); }
     if ($('#peBlend')) $('#peBlend').onchange = e => { if (e.target.value) pc.blendTo = e.target.value; else delete pc.blendTo; commit(); };
+    if ($('#peBendTo')) $('#peBendTo').onchange = e => { if (e.target.value) pc.bendJoint = { w: pc.bendJoint?.w ?? 0.12, to: e.target.value }; else delete pc.bendJoint; commit(); renderRight(); };
     // （役の決め方は applyRole：武器の飾りの役・issue #949 の扱いもそこ）
     if ($('#peRole')) $('#peRole').onchange = e => {
       applyRole(pc, e.target.value, d);

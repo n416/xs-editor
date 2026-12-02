@@ -51,6 +51,9 @@ export const DEFAULTS = {
   fromBones: null,         // ... imported with bones of its own: their weights are what is not given by hand (not the spheres)
   blend: null,             // a part that bends over a joint (機体エディタ Ver2's bellows, partgeo.js blendOf): { to: bone group, a, b, pivot }
                            //     in the part's frame: at a it is all its own bone's, at b all `to`'s, shared on the way; `to` turns at pivot
+  bendJoint: null,         // 関節で曲げる（機体エディタ Ver2 のブロックの欄、issue 1384）：{ to: 隣の骨の組（'arm' 上腕・'fore' 前腕・'leg' 太もも・'shin' すね・'foot' 足）, w: 幅 }。
+                           //     付く骨とその隣の骨の間の関節（書き出しの関節の位置）を中心に、幅 w の間で頂点の重みを付く骨から隣の骨へなめらかに移す（blendOfPiece）。
+                           //     隣どうしでない骨の組なら何もしない（硬い部品のまま）
   mid: null,               // ... and the x of its centre line (left and right spheres mirror about it; none = 0)
   precut: false,           // kind 'tri' from Ver2, already cut by the cutters of its own part (partgeo.js): not cut again here
   jet: null,               // Ver2's nozzle part or flame point (parts/back/jetshield.js): { r: the mouth's radius, point: a flame point with no
@@ -540,9 +543,32 @@ function lodPieces(level) {
 
 // A part that bends over a joint (blend): where its root (a) and tip (b) are and where the tip's bone turns (pivot), in
 // editor space, and that bone's name on the part's side. A mirrored copy has them mirrored (they are written for one side).
-function blendOfPiece(pc) {
+// 関節で曲げる（bendJoint、issue 1384）：骨の親子（子 → 親）。この 3 つの関節（ひじ・ひざ・足首）だけ。子の骨が回る点が関節
+const BEND_PARENT = { forearm: 'arm', shin: 'leg', foot: 'shin' };
+const BEND_W = 0.12;   // 幅の既定（エディタの長さ。機体の全高はおよそ 3）[独自]
+// 関節で曲げるブロック：付く骨とその隣の骨の間の関節 J（at、書き出しの関節の位置）を中心に、親の関節 → J の向きに幅 w の間で重みを移す。
+// at が無い時（関節の位置を決める途中）は { to } だけ（骨を書き出すかどうかの判断に使う）。隣どうしでない骨なら null
+function bendOfPiece(pc, at) {
+  const j = pc.part.bendJoint;
+  if (!j?.to || typeof j.to !== 'string') return null;
+  if (!pc.geo.boundingBox) pc.geo.computeBoundingBox();
+  const c = pc.geo.boundingBox.getCenter(new THREE.Vector3()), to = sided(j.to, c.x, c.z), own = pc.bone, base = n => n.replace(/_[lr]$/, '');
+  const toIsChild = BEND_PARENT[base(to)] === base(own) && to.slice(-2) === own.slice(-2), ownIsChild = BEND_PARENT[base(own)] === base(to) && to.slice(-2) === own.slice(-2);
+  if (!toIsChild && !ownIsChild) return null;
+  if (!at) return { to };
+  const child = toIsChild ? to : own, parent = toIsChild ? own : to, J = at[child], Q = at[parent];
+  if (!J || !Q) return { to };
+  const d = J.clone().sub(Q);
+  if (d.lengthSq() < 1e-12) return { to };
+  d.normalize();
+  const w = Math.max(1e-3, Number.isFinite(j.w) ? j.w : BEND_W), h = d.multiplyScalar(w / 2);
+  // 重み 0（付く骨だけ）の端 A と重み 1（隣の骨だけ）の端 B：隣の骨が子なら親の側が A
+  const A = toIsChild ? J.clone().sub(h) : J.clone().add(h), B = toIsChild ? J.clone().add(h) : J.clone().sub(h);
+  return { to, A, B, smooth: true };
+}
+function blendOfPiece(pc, at) {
   const b = pc.part.blend;
-  if (!b?.to || !Array.isArray(b.a) || !Array.isArray(b.b)) return null;
+  if (!b?.to || !Array.isArray(b.a) || !Array.isArray(b.b)) return bendOfPiece(pc, at);
   pc.part.proxy.updateMatrixWorld();
   const M = pc.part.proxy.matrixWorld, A = new THREE.Vector3(...b.a).applyMatrix4(M), B = new THREE.Vector3(...b.b).applyMatrix4(M), P = new THREE.Vector3(...(b.pivot ?? b.b)).applyMatrix4(M);
   if (!pc.geo.boundingBox) pc.geo.computeBoundingBox();
@@ -554,13 +580,18 @@ function blendOfPiece(pc) {
 function blendWeights(pc, bl) {
   const pos = pc.geo.attributes.position, d = bl.B.clone().sub(bl.A), dd = Math.max(1e-9, d.lengthSq()), v = new THREE.Vector3(), w = new Float32Array(pos.count);
   for (let i = 0; i < pos.count; i++) w[i] = Math.max(0, Math.min(1, v.fromBufferAttribute(pos, i).sub(bl.A).dot(d) / dd));
+  if (bl.smooth) for (let i = 0; i < w.length; i++) w[i] = w[i] * w[i] * (3 - 2 * w[i]);   // 関節で曲げる（issue 1384）：両端で折れ目が出ないよう、なめらかに（smoothstep）
   return w;
 }
 
 // joint positions (editor space) from the bounding boxes of what each bone carries
 function jointPositions(pieces) {
   const boxes = {};
-  for (const pc of pieces) (boxes[pc.bone] ||= new THREE.Box3()).union(pc.geo.boundingBox);
+  // (関節で曲げるブロック（bendJoint、issue 1384）は隣の骨の所まで伸びるので、その骨にほかの部品があれば関節の位置の見積もりに数えない：
+  // 肩から手首までの 1 本の袖を上腕に付けると、上腕の箱が手首まで伸びて肩が下がった)
+  for (const pc of pieces) if (!pc.part.bendJoint?.to) (boxes[pc.bone] ||= new THREE.Box3()).union(pc.geo.boundingBox);
+  const plain = new Set(Object.keys(boxes));
+  for (const pc of pieces) if (pc.part.bendJoint?.to && !plain.has(pc.bone)) (boxes[pc.bone] ||= new THREE.Box3()).union(pc.geo.boundingBox);
   const B = n => boxes[n] || null;
   const whole = new THREE.Box3(); Object.values(boxes).forEach(b => whole.union(b));
   // parts marked 全高に数えない (the body generator's wings and back gear) may rise above the head without making the body
@@ -617,7 +648,7 @@ function jointPositions(pieces) {
   for (const [name, list] of Object.entries(found)) at[name] = list.reduce((a, b) => a.add(b), new THREE.Vector3()).multiplyScalar(1 / list.length);
   if (found.leg_l && found.leg_r) at.hips = new THREE.Vector3(0, (at.leg_l.y + at.leg_r.y) / 2, (at.leg_l.z + at.leg_r.z) / 2);
   // a part bending over a joint (a bellows): the tip's bone turns in its middle, unless a joint part says where
-  for (const pc of pieces) { const bl = blendOfPiece(pc); if (bl && !found[bl.to]) at[bl.to] = bl.P; }
+  for (const pc of pieces) { const bl = blendOfPiece(pc); if (bl?.P && !found[bl.to]) at[bl.to] = bl.P; }   // (関節で曲げるブロックは関節の位置を決めない：P が無い)
   // imported meshes carry the pivot they were cut at (moved with the part), so the bones bend where the cuts are
   const cut = {};
   for (const pc of pieces) {
@@ -1115,7 +1146,7 @@ function* jointSteps(id, only = null) {
   for (const pc of pieces) Object.defineProperty(pc, 'bvh', { get() { return this._bvh ??= new MeshBVH(this.geo); }, configurable: true });
   const want = only ? (a, b) => only.has(pieces[a].part.src) || only.has(pieces[b].part.src) : () => true;
   // parts bending over a joint: moved vertex by vertex in every pose, by their two bones' share (as the game's skin does)
-  for (const pc of pieces) { const bl = blendOfPiece(pc); if (bl) pc.blend = { ...bl, w: blendWeights(pc, bl) }; }
+  for (const pc of pieces) { const bl = blendOfPiece(pc, at); if (bl?.A) pc.blend = { ...bl, w: blendWeights(pc, bl) }; }
   const posed = (pc, M) => {
     const g = pc.geo.clone(), pos = g.attributes.position, A = M[pc.bone], B = M[pc.blend.to] ?? A, p = new THREE.Vector3(), q = new THREE.Vector3();
     for (let i = 0; i < pos.count; i++) { p.fromBufferAttribute(pos, i); q.copy(p).applyMatrix4(B); p.applyMatrix4(A).lerp(q, pc.blend.w[i]); pos.setXYZ(i, p.x, p.y, p.z); }
@@ -1424,7 +1455,7 @@ function buildGameModel(opt = {}) {
   if (typeof opt.formKind === 'string') root.userData.formKind = opt.formKind;   // (形態 2's kind: 'fly' | 'flyUp' | 'run' — Ver2's adj.formKind, v2-forms.js FORM_KIND, issue 1036; the game reads it: 'flyUp' flies untilted, client/src/models.ts XsInstance.formKind, issue 1201)
   if (Array.isArray(opt.formWhen)) root.userData.formWhen = opt.formWhen.slice();   // (形態 2's model: when the game wears it — Ver2's adj.formWhen, v2-forms.js FORM_WHEN; client/src/models.ts reads it)   // (opt.body: the soles are y = 0 though parts hang lower; the game stands the model there, client/src/models.ts fromGltf)
   // skeleton: a tracked XS has no leg bones; the cannon mount only when barrels ride on it
-  const gameBones = GAME_BONES.filter(([n]) => !(tracked && /^(leg|shin|foot)_/.test(n)) && (!OPTIONAL_BONES.has(n) || lods[0].some(pc => pc.bone === n || pc.part.rig?.[n] || (pc.part.blend && blendOfPiece(pc)?.to === n))));
+  const gameBones = GAME_BONES.filter(([n]) => !(tracked && /^(leg|shin|foot)_/.test(n)) && (!OPTIONAL_BONES.has(n) || lods[0].some(pc => pc.bone === n || pc.part.rig?.[n] || ((pc.part.blend || pc.part.bendJoint) && blendOfPiece(pc)?.to === n))));
   const bones = {};
   for (const [name, parent] of gameBones) {
     const b = new THREE.Bone(); b.name = name;
@@ -1575,7 +1606,7 @@ function buildGameModel(opt = {}) {
         const col = cls === 'skin' ? new THREE.Color(0xffffff) : new THREE.Color(pc.part.color), bi = boneIndex[pc.orb] ?? boneIndex[pc.bone];
         const uv = cls === 'skin' ? pc.geo.attributes.uv : null;
         const si = pc.part.rig ? pc.geo.attributes.skinIndex : null, sw = si ? pc.geo.attributes.skinWeight : null;
-        const bl = !si && pc.orb == null ? blendOfPiece(pc) : null, bt = bl ? boneIndex[bl.to] : undefined, bw = bt !== undefined ? blendWeights(pc, bl) : null;   // a part bending over a joint
+        const bl = !si && pc.orb == null ? blendOfPiece(pc, at) : null, bt = bl?.A ? boneIndex[bl.to] : undefined, bw = bt !== undefined ? blendWeights(pc, bl) : null;   // a part bending over a joint
         const map = si ? IMPORT_BONES.map(n => boneIndex[n] ?? (n.startsWith('foot_') ? boneIndex['shin_' + n.slice(-1)] : undefined) ?? boneIndex.torso) : null;   // (an ankle not exported: the shin)
         const tq = (cls === 'body' || cls === 'team' || cls === 'metal') && !si ? texFrame(pc.geo) ?? [0, 0, 0, 1] : [0, 0, 0, 1];
         const rc = pc.part.roman | 0, fw = pc.part.formw | 0;
