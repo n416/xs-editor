@@ -233,6 +233,9 @@ export function bakeForm(doc, n, boxOf, opt = {}) {
   // 置いたパーツのずらす・回す・出さない（ジョイントで決まる分も、item.forms に入る）が入らなかった）。
   // 画面と同じ置き方（v2.js applyToGroup）：位置に p を足し、向き（Ry·Rx·Rz）の後ろに r（XYZ）を掛け、出さない時は除く（shrinkHidden の時は縮める）
   if (Array.isArray(out.items)) {
+    // 噴射口・炎の点の印（issue 1463）：除く前の items の何番目か（_key）と、この形態で炎を出さないか（noFlame）。書き出しが骨 jet_<n> の extras に
+    // key・off として書き、ゲームは形態 1 と形態 2 の同じ key の骨の間で炎を動かす（client/src/models.ts jetMorphOf）。出さない（除いた）噴射口は形態 2 に無い
+    out.items.forEach((it, i) => { it._key = i; if (formOf(it, n)?.noFlame) it.noFlame = true; });
     if (!opt.shrinkHidden) out.items = out.items.filter(it => !formOf(it, n)?.hide);
     for (const it of out.items) {
       const f = formOf(it, n);

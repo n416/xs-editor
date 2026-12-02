@@ -656,7 +656,7 @@ function nozzlesOf(pieces) {
     p.proxy.updateMatrixWorld();
     const M = p.proxy.matrixWorld, pos = new THREE.Vector3().applyMatrix4(M), dir = new THREE.Vector3(0, 0, -1).transformDirection(M);
     const sc = new THREE.Vector3().setFromMatrixScale(M), r = (p.jet.r ?? 0.06) * (Math.abs(sc.x) + Math.abs(sc.y)) / 2;
-    return { pos, dir, r, bone: sided(boneGroupOf(p), pos.x, pos.z), name: p.name, own: true };
+    return { pos, dir, r, bone: sided(boneGroupOf(p), pos.x, pos.z), name: p.name, own: true, key: 'i' + (p.jet.key ?? p.src ?? ''), off: !!p.jet.off, w: p.formw || 0 };
   }), ...(own.some(p => p.jet.point) ? [] : autoNozzles(pieces))].sort((a, b) => b.r - a.r);
 }
 // Ver2's smoke / spark points (issue 1024): each with its place, the way it gives off (its -z) and what (p.fx). At most FX_MAX go
@@ -1440,12 +1440,20 @@ function buildGameModel(opt = {}) {
   }
   // nozzles: a bone at each one's mouth, its -Y the way it blows, its radius in its extras (client/src/models.ts puts a
   // flame on each)
-  const jetList = nozzlesOf(lods[0]).filter(z => bones[z.bone]);
+  // (extras key：形態 1 と形態 2 の模型（v2.js exportGame0 の opt.form）で同じ噴射口と分かる印。置いた噴射口は items の番号、部品の名前で見つけた物は
+  // 名前とその名前の何番目か。off：その形態では炎を出さない。w：頂点の印 formw と同じ「ゲームで形態 2 になる時」の決まり（0 は機体の決まり）。
+  // ゲームは形態 2 の間、形態 2 の模型の同じ key の骨の所・向きへ炎を動かす：client/src/models.ts jetMorphOf、issue 1463)
+  const jetList = nozzlesOf(lods[0]).filter(z => bones[z.bone]), seen = new Map();
   jetList.forEach((z, i) => {
     const n = new THREE.Bone(); n.name = 'jet_' + i;
     n.position.copy(toGame(z.pos, floor).sub(toGame(at[z.bone], floor)));
     n.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), new THREE.Vector3(-z.dir.x, z.dir.y, -z.dir.z));
     n.userData.r = Math.round(z.r * 1e4) / 1e4;
+    let key = z.key;
+    if (!key) { const b = 'n' + (z.name ?? ''), c = seen.get(b) ?? 0; seen.set(b, c + 1); key = b + '#' + c; }
+    n.userData.key = key;
+    if (z.off) n.userData.off = 1;
+    if (z.w) n.userData.w = z.w;
     bones[z.bone].add(n);
   });
   // smoke / spark points (Ver2's 煙・火花の点, issue 1024): a bone at each, its -Y the way the smoke or sparks go out (as a nozzle's),
