@@ -918,13 +918,14 @@ function ungroupPicked() {
 //   面で囲った形は角を移して面を作り直す。置き方（tf）を持つ形は tf に掛ける（回したブロックを違う倍率で伸ばすと tf では表せないので、統合しない）。
 //   ミラーは、写しを別のブロックに分ける（移した後は x = 0 で反転しないため）。繰り返しの間隔も同じ置き方で移す。
 // 入れ替えた後、統合した物の形（骨の入れ物と色ごとの面積・重心・箱）を前と比べ、違えば元に戻して理由を出す（形も色も変えない）。元に戻す（Ctrl+Z）1 回で元の並びへ戻る
-/** 置いたパーツ i の形の目印：骨の入れ物と色（材質）ごとの、面積・面積で重みを付けた重心・箱（世界の座標）。三角形の分け方によらない */
-function shapeSign(ix) {
+/** 置いたパーツ i の形の目印：骨の入れ物と色（材質）ごとの、面積・面積で重みを付けた重心・箱（世界の座標）。三角形の分け方によらない。
+ *  flat：骨の入れ物と色を分けずに 1 つにまとめる（1 番目に合わせる統合は、骨・塗りが 1 番目の物に変わるので、今の姿での形だけを比べる） */
+function shapeSign(ix, flat = false) {
   scene.updateMatrixWorld(true);
   const out = new Map(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3();
   for (const i of ix) for (const t of groups[i] ? [groups[i], ...groups[i].userData.extra.values()] : []) t.traverse(o => {
     if (!o.isMesh || !o.userData.pc || o.material === flashMat) return;
-    const m = o.material, key = `${t.parent?.uuid}|${m.color?.getHexString()}|${m.emissive?.getHexString() ?? ''}|${m.opacity}|${m.metalness}|${m.roughness}`;
+    const m = o.material, key = flat ? '' : `${t.parent?.uuid}|${m.color?.getHexString()}|${m.emissive?.getHexString() ?? ''}|${m.opacity}|${m.metalness}|${m.roughness}`;
     const s = out.get(key) ?? out.set(key, { area: 0, cen: new THREE.Vector3(), box: new THREE.Box3() }).get(key);
     const P = o.geometry.attributes.position, I = o.geometry.index, n = I ? I.count : P.count, at = k => (I ? I.getX(k) : k);
     for (let k = 0; k + 2 < n; k += 3) {
@@ -947,8 +948,9 @@ function sameSign(A, B, tol) {
   return true;
 }
 const MX = new THREE.Matrix4().makeScale(-1, 1, 1);
-/** ブロック pc を、行列 H（パーツの座標 → 統合したパーツの座標）で移したブロックの並び（ミラーは別のブロックに分ける）。表せない時は文字列（理由） */
-function movedPieces(pc, H, free) {
+/** ブロック pc を、行列 H（パーツの座標 → 統合したパーツの座標）で移したブロックの並び（ミラーは別のブロックに分ける）。表せない時は文字列（理由）。
+ *  Hm：ミラーの写しを移す行列（写しが元と違う骨の入れ物にある時。既定は H） */
+function movedPieces(pc, H, free, Hm = H) {
   const kind = pc.kind ?? 'hull';
   if (kind === 'mesh') return '取り込んだ形のブロック';
   if (kind === 'bellows') return '蛇腹のブロック';
@@ -973,17 +975,66 @@ function movedPieces(pc, H, free) {
     q.tf = tf; return q;
   };
   const list = [one(H.clone().multiply(P))];
-  if (pc.mirror) list.push(one(H.clone().multiply(MX).multiply(P)));
+  if (pc.mirror) list.push(one(Hm.clone().multiply(MX).multiply(P)));
   return list.find(x => typeof x === 'string') ?? list;
 }
-/** 選んでいるもの（2 つ以上）を 1 つの自分のパーツに統合する。統合できた時は新しいパーツ、できなかった時は null（理由は note に 1 行） */
-function mergePicked() {
+// ---- 1 番目に合わせて統合（issue 1488、Wijick さん 2026-12-03 #色々なツールへの要望「統合の際にエラーが出る場合には、１番目に選択したパーツを親とし、
+// それ以降に選択されたパーツは１番目（親）の設定に従って強制的に統合できるようにして下さい」）：
+// 設定の違い（形態の条件・形態の遅れ・パージ・ロマン砲変形・付ける骨、骨の違い、塗りの部位の違いで形か色が変わる）で統合できない時、
+// 「1 つに統合」のボタンは、1 番目に選んだパーツに合わせて何が変わるかを出して聞き、OK なら 1 番目を親にして統合する：
+//   置いたパーツの設定は 1 番目の物。2 番目からのブロックは、今の姿で見えている場所のまま、1 番目のパーツの骨（同じ骨の入れ物にあれば、その骨。無ければ 1 番目の形の一番多い骨）へ移す。
+//   カタログのパーツの塗りは 1 番目の部位の塗りになる（自由なパーツはブロックが自分の色を持つので変わらない）。
+// 役目のある部品・自由なパーツとカタログのパーツの混ざり・表せないブロック（ゆがむ・取り込んだ形・蝶番など）は、合わせても統合できないので今までどおり止める。
+/** 1 番目に合わせる統合の、ブロックの行き先（骨の入れ物の親 P とブロックの骨 bone、そこに入る形の数 n）。base：1 番目の置いたパーツ */
+function mergeFrames(base) {
+  const it = items[base], d = byId[it.part], g = groups[base], out = [];
+  const count = t => { let n = 0; t.traverse(o => { if (o.isMesh && o.userData.pc) n++; }); return n; };
+  // （ブロックの骨の名前：自由なパーツは freeparts.js holderKey が読める形、カタログのパーツは groupOf の付ける骨）
+  const freeBone = k => (k === 'headw' ? 'head' : /^fore_[lr]$/.test(k) ? `forearm_${k.slice(-1)}` : k);
+  if (d.free) {
+    out.push({ P: g.parent, bone: 'hips', n: count(g) });
+    for (const [k, e] of g.userData.extra) out.push({ P: e.parent, bone: freeBone(k), n: count(e) });
+  } else {
+    out.push({ P: g.parent, bone: boneOf(d), n: count(g) });
+    for (const [k, e] of g.userData.extra) out.push({ P: e.parent, bone: k, n: count(e) });
+  }
+  return out.filter(f => f.P);
+}
+/** 置いたパーツ i の、ブロック pc の形が入っている骨の入れ物の親（元と、ミラーの写しが違う入れ物にあればそれも）。形の無いブロックは null */
+function holdersOf(i, pc) {
+  const g = groups[i], found = [];
+  for (const t of [g, ...g.userData.extra.values()]) t.traverse(o => { if (o.isMesh && o.userData.pc === pc && t.parent) found.push({ P: t.parent, inst: o.userData.inst ?? 0 }); });
+  if (!found.length) return null;
+  const P0 = (found.find(x => x.inst === 0) ?? found[0]).P;
+  return { P: P0, Pm: found.find(x => x.P !== P0)?.P ?? P0 };
+}
+/** 1 番目に合わせると変わる物の行（聞く前に出す） */
+function forceChanges(ix, base) {
+  const b = items[base], bd = byId[b.part], lines = [];
+  const bl = i => [...bonesOf(i).keys()].map(k => boneLabel(k, false)).join('・') || '—';
+  const WORDS = [['パージ', it => !!it.purge], ['ロマン砲変形', it => JSON.stringify(it.roman ?? null)], ['形態の条件', it => JSON.stringify(ownWhenOf(it) ?? null)], ['形態の遅れ', it => formDelayOf(it) || 0], ['付ける骨', it => it.bone ?? null]];
+  for (const i of ix) {
+    if (i === base) continue;
+    const it = items[i], d = byId[it.part], what = [];
+    if (bl(i) !== bl(base)) what.push(`骨：${bl(i)} → ${bl(base)}（今の場所のまま、「${labelOf(b)}」の骨に付く）`);
+    const diff = WORDS.filter(([, f]) => f(it) !== f(b)).map(([w]) => w);
+    if (diff.length) what.push(`${diff.join('・')}：「${labelOf(b)}」と同じになる`);
+    if (!d.free && d.cat !== bd.cat) what.push(`塗り：「${bd.cat}」の部位の塗りになる（色が変わる事があります）`);
+    if (what.length) lines.push(`・${labelOf(it)}\n    ${what.join('\n    ')}`);
+  }
+  return lines;
+}
+/** 選んでいるもの（2 つ以上）を 1 つの自分のパーツに統合する。統合できた時は新しいパーツ、できなかった時は null（理由は note に 1 行）。
+ *  force：1 番目に選んだパーツに合わせて統合する（issue 1488）。できなかった時、1 番目に合わせれば統合できる理由なら mergePicked.forceable が true */
+function mergePicked({ force = false } = {}) {
+  mergePicked.forceable = false; mergePicked.why = '';
   if (PE.active()) return null;
   syncPicked();
   const ix = picked.filter(i => items[i] && !items[i].tmp);
-  const no = why => { note(`統合しませんでした：${why}`, true); return null; };
+  const no = (why, forceable = false) => { mergePicked.forceable = forceable && !force; mergePicked.why = why; note(`統合しませんでした：${why}`, true); return null; };
   if (ix.length < 2) return no('Ctrl か Shift を押しながら、置いたパーツを 2 つ以上選びます');
-  const base = ix.includes(selected) ? selected : ix[0], defs = ix.map(i => byId[items[i].part]);
+  // 基準：ふだんは今選んでいるパーツ。1 番目に合わせる時は、1 番目に選んだパーツ（picked は選んだ順）
+  const base = force ? ix[0] : ix.includes(selected) ? selected : ix[0], defs = ix.map(i => byId[items[i].part]);
   if (defs.some(d => !d)) return no('パーツが見つからない物がある');
   // 役目のある部品（噴射口・盾・武器の点・ラック・効果）は 1 つずつのまま
   for (const i of ix) {
@@ -996,14 +1047,19 @@ function mergePicked() {
     if (it.joint || it.jt) return no(`${labelOf(it)} はジョイントにつながっている`);
   }
   if (new Set(defs.map(d => !!d.free)).size > 1) return no('自由なパーツ（機体エディタの形式）とカタログのパーツが混ざっている');
-  // 形態の条件・パージ・ロマン砲変形は、みな同じ物だけ（統合したパーツに 1 つで持つ）
+  // 形態の条件・パージ・ロマン砲変形は、みな同じ物だけ（統合したパーツに 1 つで持つ）。1 番目に合わせる時は 1 番目の物
   const keyOf = it => JSON.stringify([!!it.purge, it.roman ?? null, ownWhenOf(it) ?? null, formDelayOf(it) || 0, it.bone ?? null]);
-  if (new Set(ix.map(i => keyOf(items[i]))).size > 1) return no('形態の条件・形態の遅れ・パージ・ロマン砲変形・付ける骨のどれかが違う物が混ざっている');
+  if (!force && new Set(ix.map(i => keyOf(items[i]))).size > 1) return no('形態の条件・形態の遅れ・パージ・ロマン砲変形・付ける骨のどれかが違う物が混ざっている', true);
   const bones = i => [...bonesOf(i).keys()].sort().join();
-  if (new Set(ix.map(bones)).size > 1) return no(`骨が違う物が混ざっている（${[...new Set(ix.map(i => [...bonesOf(i).keys()].map(k => boneLabel(k, false)).join('・')))].join(' と ')}）`);
+  if (!force && new Set(ix.map(bones)).size > 1) return no(`骨が違う物が混ざっている（${[...new Set(ix.map(i => [...bonesOf(i).keys()].map(k => boneLabel(k, false)).join('・')))].join(' と ')}）`, true);
   // 基準のパーツの座標へ：骨の入れ物の中の置き方（groups の行列）どうしで移す（腕・脚の寸法の調整も入った行列）
   for (const i of ix) groups[i].updateMatrix();
   const toBase = groups[base].matrix.clone().invert();
+  // 1 番目に合わせる時：2 番目からのブロックは、今の姿の世界の置き方のまま、行き先の骨の入れ物の中の 1 番目の置き方へ移す
+  //   H = (行き先の入れ物の世界の行列 × 1 番目の置き方)⁻¹ × (今の入れ物の世界の行列 × そのパーツの置き方)。同じ入れ物の中なら、ふだんの H と同じ
+  const frames = force ? mergeFrames(base) : [], main = frames.reduce((a, f) => (f.n > (a?.n ?? -1) ? f : a), null);
+  if (force) scene.updateMatrixWorld(true);
+  const into = (P, i) => { const f = frames.find(x => x.P === P) ?? main; return { f, H: f.P.matrixWorld.clone().multiply(groups[base].matrix).invert().multiply(P.matrixWorld.clone().multiply(groups[i].matrix)) }; };
   // 並び：引くブロックを持つパーツを先に（引くブロックは自分より上に並ぶブロックだけを削る）
   const order = [...ix].sort((x, y) => (byId[items[y].part].pieces.some(isSub) ? 1 : 0) - (byId[items[x].part].pieces.some(isSub) ? 1 : 0));
   // 削る相手の組（cg、partgeo.js cutsOf。issue 1433、Wijick さん 2026-12-01「「引くブロックが2つ以上ある」場合でも、そのまま統合できるようにして下さい」）：
@@ -1013,30 +1069,50 @@ function mergePicked() {
   const pieces = [];
   for (const [k, i] of order.entries()) {
     const d = byId[items[i].part], H = toBase.clone().multiply(groups[i].matrix);
+    let last = null;   // （形の無いブロック（引くブロックなど）は、その前のブロックと同じ入れ物の物として移す：削る相手と同じ座標に置くため）
     for (const pc of d.pieces) {
-      const got = movedPieces(pc, H, !!d.free);
+      let got;
+      if (force && i !== base) {
+        const h = holdersOf(i, pc) ?? last ?? { P: groups[i].parent, Pm: groups[i].parent };
+        last = { P: h.P, Pm: h.P };
+        const a = into(h.P, i), m = h.Pm === h.P ? a : into(h.Pm, i);
+        got = movedPieces(pc, a.H, !!d.free, m.H);
+        if (typeof got !== 'string') got.forEach((q, n) => { q.bone = (n ? m : a).f.bone; });
+      } else got = movedPieces(pc, H, !!d.free);
       if (typeof got === 'string') return no(`${labelOf(items[i])} に${got}がある`);
       if (grouped) for (const q of got) q.cg = q.cg == null ? String(k) : `${k}.${q.cg}`;
       pieces.push(...got);
     }
   }
-  const before = shapeSign(ix), keep = structuredClone(items), tol = Math.max(1e-4, new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3()).length() * 2e-4);
+  const before = shapeSign(ix, force), keep = structuredClone(items), tol = Math.max(1e-4, new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3()).length() * 2e-4);
   const src = byId[items[base].part], nd = makeUserCopy(src);
   nd.name = `${src.name.replace(/（改）$/, '')}（統合）`;
   nd.pieces.length = 0; nd.pieces.push(...pieces);   // （並びは入れ替えずに中身を替える：頭のパーツは、頭の組み立ての目次の写しも同じ並びを指している）
-  const b = items[base], { part, ...rest } = b, it = { ...rest, part: nd.id };
+  const b = items[base], { part, ...rest } = b, it = { ...rest, part: nd.id }, baseName = labelOf(b);
   if (it.grp && !items.some((x, j) => !ix.includes(j) && x.grp === it.grp)) delete it.grp;   // （グループの全部をまとめたら、グループは無くなる）
   const at = Math.min(...ix);
   items = [...items.slice(0, at).filter((_, j) => !ix.includes(j)), it, ...items.slice(at).filter((_, j) => !ix.includes(j + at))];
   selected = at; picked = [at];
   rebuild();
-  if (!sameSign(before, shapeSign([at]), tol)) {
+  if (!sameSign(before, shapeSign([at], force), tol)) {
     items = keep; selected = base; picked = ix; unregisterUser(nd.id); rebuild(); attachGizmo(); renderList(); fillFields();
-    return no('まとめると形か色が変わってしまう（骨・塗りの部位の違う物が混ざっているかもしれません）');
+    return force ? no('1 番目に合わせても、まとめると今の場所から形がずれてしまう（左右に分かれるブロックなど）')
+      : no('まとめると形か色が変わってしまう（骨・塗りの部位の違う物が混ざっているかもしれません）', true);
   }
   keepUser(nd); attachGizmo(); renderList(); fillFields(); save();
-  note(`${ix.length} 個を 1 つの自分のパーツ「${nd.name}」（ブロック ${pieces.length} 個）に統合しました（元に戻すで元の並びへ）`);
+  note(`${ix.length} 個を 1 つの自分のパーツ「${nd.name}」（ブロック ${pieces.length} 個）に統合しました${force ? `（1 番目の「${baseName}」に合わせた）` : ''}（元に戻すで元の並びへ）`);
   return nd;
+}
+/** 「1 つに統合」のボタン：統合できず、1 番目に合わせれば統合できる時は、変わる物を出して聞き、OK なら 1 番目に合わせて統合する（issue 1488） */
+function mergeOrForce() {
+  const nd = mergePicked();
+  if (nd || !mergePicked.forceable) return nd;
+  syncPicked();
+  const ix = picked.filter(i => items[i] && !items[i].tmp), base = ix[0], lines = forceChanges(ix, base);
+  const msg = `統合できません：${mergePicked.why}\n\n1 番目に選んだ「${labelOf(items[base])}」を親にして、ほかのパーツをその設定に合わせて統合しますか？\n`
+    + `（ブロックは今の場所のまま。置いたパーツの設定は「${labelOf(items[base])}」の物になります）\n\n変わる物：\n${lines.length ? lines.join('\n') : '・塗り・骨の入れ物（形と場所はそのまま）'}\n\n元に戻す（Ctrl+Z）1 回で元の並びへ戻ります。`;
+  if (!confirm(msg)) return null;
+  return mergePicked({ force: true });
 }
 // ---- 骨ごとに選ぶ（issue #1008、テスター アズキトギさん 2026-11-20「特定の骨に紐付けされたパーツ全てをまとめて移動」）：
 // 選んでいるパーツの骨に付いたパーツを全部選ぶ。選んだ後は、今のまとめて動かすつまみがそのまま効く。
@@ -1264,7 +1340,7 @@ function moveMulti(Dl) {
 }
 $('#bGroup').onclick = groupPicked;
 $('#bUngroup').onclick = ungroupPicked;
-$('#bMerge').onclick = () => mergePicked();
+$('#bMerge').onclick = () => mergeOrForce();
 $('#bPickBone').onclick = pickBone;
 $('#fBoneBoth').onchange = showBoneBar;
 $('#fPickBone').onchange = showBoneBar;
@@ -3686,7 +3762,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'eff07c2';
+const BUILD = 'df1e14f';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -3850,7 +3926,7 @@ save();
 showUnitName();
 requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
-window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => pivotJoints(k).map(j => j.at.slice()), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); } };
+window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => pivotJoints(k).map(j => j.at.slice()), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); } };
 // ?unit=<機体ファイル（この画面からの相対パス）>：開いたときにその機体を読み込む（試作を見せる用。&save=<名前> を付けると「つづきから」の保存を別の場所にする）
 {
   const u = new URLSearchParams(location.search).get('unit');
