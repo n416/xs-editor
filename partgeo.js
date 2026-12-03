@@ -322,6 +322,103 @@ function baseGeo(pc, lod = 0, { raw = false, dx = 0 } = {}) {
   if (pc.tf && !raw) { const m = tfMatrix(pc.tf); g.applyMatrix4(m); if (m.determinant() < 0) flipWinding(g); }
   return g;
 }
+/**
+ * 円状に曲げる前に、三角形を決まった縦の線 x = x0 + k dx（k は整数）で切り分ける。曲げは頂点だけを動かすので、横に長い三角形は
+ * 弧にならず弦のまま残る：正面の面（押し出しの蓋）・面取り・上や横の断面で削った面が、曲がった縁から離れたり、はみ出したりしていた（issue 1489）。
+ * 線は全部の三角形で同じで、辺と線の交わりは辺の 2 点を決まった順に並べてから求めるので、隣の三角形と同じ点で分かれ、すき間（T 字の継ぎ目）はできない。
+ * 蓋の三角形分割は細長い三角形が多く、そのまま切ると数が膨らむので、同じ平面の切れ端を縦の帯ごとにまとめて、輪郭から三角形に分け直す
+ * （帯の中の、上下とも同じ縦の線の上にある点は、隣の帯の同じ面でも同じく省かれるので、すき間はできない）
+ */
+function splitWideX(g, dx, x0) {
+  const a = g.attributes.position.array, out = [];
+  const cut = (p, q, c) => { if (p[0] > q[0] || (p[0] === q[0] && (p[1] > q[1] || (p[1] === q[1] && p[2] > q[2])))) [p, q] = [q, p]; const t = (c - p[0]) / (q[0] - p[0]); return [c, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t]; };
+  const fan = (poly, to) => { for (let k = 1; k + 1 < poly.length; k++) to.push(...poly[0], ...poly[k], ...poly[k + 1]); };
+  const groups = new Map();   // 帯の番号と平面 → { n: 法線, tris: [] }
+  for (let i = 0; i < a.length; i += 9) {
+    let poly = [[a[i], a[i + 1], a[i + 2]], [a[i + 3], a[i + 4], a[i + 5]], [a[i + 6], a[i + 7], a[i + 8]]];
+    const [p0, p1, p2] = poly, u = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], v = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+    const n0 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], nl = Math.hypot(...n0), n = n0.map(c => c / nl);
+    const xs = poly.map(p => p[0]), lo = Math.min(...xs), hi = Math.max(...xs);
+    let k = Math.floor((lo - x0) / dx + 1e-9);
+    const put = piece => {
+      if (piece.length < 3) return;
+      if (!(nl > 1e-14)) { fan(piece, out); return; }
+      const key = `${k}|${n.map(c => Math.round(c * 1e4)).join(',')}|${Math.round((n[0] * p0[0] + n[1] * p0[1] + n[2] * p0[2]) * 1e6)}`;
+      let gr = groups.get(key); if (!gr) groups.set(key, gr = { n, k, tris: [] });
+      fan(piece, gr.tris);
+    };
+    for (let c = x0 + (k + 1) * dx; c < hi - 1e-9; c = x0 + (k + 1) * dx) {
+      if (c <= lo + 1e-9) { k++; continue; }
+      const left = [], right = [];
+      for (let j = 0; j < poly.length; j++) {
+        const p = poly[j], q = poly[(j + 1) % poly.length];
+        if (p[0] <= c) left.push(p); if (p[0] >= c) right.push(p);
+        if ((p[0] < c && q[0] > c) || (p[0] > c && q[0] < c)) { const m = cut(p, q, c); left.push(m); right.push(m); }
+      }
+      put(left); k++;
+      poly = right;
+      if (poly.length < 3) break;
+    }
+    put(poly);
+  }
+  for (const gr of groups.values()) if (!retri(gr, dx, x0, out)) out.push(...gr.tris);
+  const s = new THREE.BufferGeometry();
+  s.setAttribute('position', new THREE.BufferAttribute(new Float32Array(out), 3));
+  g.dispose();
+  return s;
+}
+/** 同じ平面・同じ帯の三角形を、外の輪郭から分け直す（splitWideX）。できない形（輪郭が閉じない、枝分かれする）は false：切れ端のまま使う */
+function retri(gr, dx, x0, out) {
+  const t = gr.tris;
+  if (t.length <= 9) return false;
+  const keyOf = (i) => `${Math.round(t[i] * 1e7)},${Math.round(t[i + 1] * 1e7)},${Math.round(t[i + 2] * 1e7)}`;
+  const pts = new Map(), edges = new Map();
+  for (let i = 0; i < t.length; i += 9) for (let e = 0; e < 3; e++) {
+    const ia = i + e * 3, ib = i + ((e + 1) % 3) * 3, ka = keyOf(ia), kb = keyOf(ib);
+    if (ka === kb) continue;
+    pts.set(ka, [t[ia], t[ia + 1], t[ia + 2]]); pts.set(kb, [t[ib], t[ib + 1], t[ib + 2]]);
+    const back = `${kb}>${ka}`;
+    if (edges.has(back)) edges.delete(back); else edges.set(`${ka}>${kb}`, [ka, kb]);
+  }
+  // 残った辺（向きのある外の輪郭）をつないで輪にする
+  const next = new Map();
+  for (const [ka, kb] of edges.values()) { if (next.has(ka)) return false; next.set(ka, kb); }
+  const loops = [], seen = new Set();
+  for (const start of next.keys()) {
+    if (seen.has(start)) continue;
+    const loop = []; let k = start;
+    while (!seen.has(k)) { seen.add(k); loop.push(pts.get(k)); k = next.get(k); if (k === undefined) return false; }
+    if (k !== start || loop.length < 3) return false;
+    loops.push(loop);
+  }
+  // 平面の 2D（法線のいちばん大きい軸を落とす。向きは法線に合わせる）
+  const n = gr.n, ax = [0, 1, 2].reduce((m, i) => (Math.abs(n[i]) > Math.abs(n[m]) ? i : m), 0), [ia, ib] = ax === 0 ? [1, 2] : ax === 1 ? [2, 0] : [0, 1], sg = Math.sign(n[ax]) || 1;
+  const to2 = p => new THREE.Vector2(p[ia], p[ib] * sg);
+  const area = l => { let s = 0; for (let i = 0; i < l.length; i++) { const p = to2(l[i]), q = to2(l[(i + 1) % l.length]); s += p.x * q.y - q.x * p.y; } return s / 2; };
+  // 帯の両側の縦の線の上で、前後とも同じ線の上にある点を省く（隣の帯の同じ面でも同じ点が省かれる）
+  const lines = [x0 + gr.k * dx, x0 + (gr.k + 1) * dx], onLine = p => lines.find(c => Math.abs(p[0] - c) < 1e-9);
+  const slim = loops.map(l => l.filter((p, i) => { const c = onLine(p); if (c === undefined) return true; const q = l[(i - 1 + l.length) % l.length], r = l[(i + 1) % l.length]; return !(onLine(q) === c && onLine(r) === c); }));
+  if (slim.some(l => l.length < 3)) return false;
+  // 外の輪郭（左回り）ごとに、その中にある穴（右回り）を添えて分ける
+  const outer = slim.filter(l => area(l) > 0), holes = slim.filter(l => area(l) < 0);
+  if (!outer.length) return false;
+  const inside = (p, l) => { const P = to2(p); let c = false; for (let i = 0, j = l.length - 1; i < l.length; j = i++) { const A = to2(l[i]), B = to2(l[j]); if ((A.y > P.y) !== (B.y > P.y) && P.x < (B.x - A.x) * (P.y - A.y) / (B.y - A.y) + A.x) c = !c; } return c; };
+  const own = outer.map(() => []);
+  for (const h of holes) { const i = outer.length === 1 ? 0 : outer.findIndex(o => inside(h[0], o)); if (i < 0) return false; own[i].push(h); }
+  const tris = [];
+  for (let o = 0; o < outer.length; o++) {
+    const all = [outer[o], ...own[o]].flat(), faces = THREE.ShapeUtils.triangulateShape(outer[o].map(to2), own[o].map(h => h.map(to2)));
+    if (!faces.length) return false;
+    for (const f of faces) {
+      let [p, q, r] = f.map(i => all[i]);
+      const u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], v = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
+      if ((u[1] * v[2] - u[2] * v[1]) * n[0] + (u[2] * v[0] - u[0] * v[2]) * n[1] + (u[0] * v[1] - u[1] * v[0]) * n[2] < 0) [q, r] = [r, q];
+      tris.push(...p, ...q, ...r);
+    }
+  }
+  out.push(...tris);
+  return true;
+}
 /** 円状に曲げる押し出しか（arc。上の説明） */
 const bent = pc => kindOf(pc) === 'extrude' && val(pc, 'arc') > 1e-4;
 /**
@@ -333,7 +430,11 @@ function bentCopies(pc, lod, n, step) {
   const arc = Math.min(1, val(pc, 'arc')), xs = pc.pts.map(q => q[0]);
   const span = (Math.max(...xs) - Math.min(...xs)) * Math.max(1, val(pc, 'taper')) + Math.abs(s.x) * (n - 1);
   const segs = lod ? Math.max(6, Math.ceil(arc * 24)) : Math.max(12, Math.ceil(arc * 64));   // 全体の横の長さを分ける数（弧の滑らかさ。円で 64：1 つの角が 5.6 度）
-  const base = baseGeo(pc, lod, { raw: true, dx: Math.max(1e-4, span / segs) });
+  const dx = Math.max(1e-4, span / segs);
+  let base = baseGeo(pc, lod, { raw: true, dx });
+  if (base.index) base = base.toNonIndexed();
+  base.computeBoundingBox();
+  base = splitWideX(base, dx, base.boundingBox.min.x);
   const copies = Array.from({ length: n }, (_, k) => (k ? base.clone().translate(s.x * k, s.y * k, s.z * k) : base));
   const box = new THREE.Box3();
   for (const g of copies) { g.computeBoundingBox(); box.union(g.boundingBox); }
