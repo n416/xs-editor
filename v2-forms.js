@@ -224,7 +224,8 @@ export function bakeForm(doc, n, boxOf, opt = {}) {
         const tp = new THREE.Vector3(), tq = new THREE.Quaternion(), ts = new THREE.Vector3();
         M.clone().multiply(m0).decompose(tp, tq, ts);
         const e = new THREE.Euler().setFromQuaternion(tq, 'XYZ');
-        pc.tf = { p: tp.toArray(), r: [e.x / D, e.y / D, e.z / D], s: ts.toArray() };
+        // （M は回転と等倍の拡大だけなので、拡大の前の回転 pre（issue 1493）はそのまま右に残る）
+        pc.tf = { p: tp.toArray(), r: [e.x / D, e.y / D, e.z / D], s: ts.toArray(), ...(Array.isArray(tf.pre) ? { pre: tf.pre.slice() } : {}) };
       }
     }
   }

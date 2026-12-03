@@ -30,7 +30,7 @@ import { makeWeaponBench } from './v2-weapon.js';
 import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes } from './v2-weld.js';
-import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix } from './partgeo.js';
+import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix } from './partgeo.js';
 import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
 import { DEFAULT_PAINT, ROLE_LABEL, GLOW_ROLES, colorOf, opacityOf, opacityAt, roleAlphaAt, setFormAlpha, paintFormsUsed, loadPaint, randomPalette, randomVivid, hexToHsl } from './paint.js';
@@ -967,9 +967,8 @@ function movedPieces(pc, H, free, Hm = H) {
       if (!pl) return '面で囲った形を作り直せないブロック';
       q.planes = pl; delete q.tf; return q;
     }
-    const T = M.clone().multiply(tfMatrix(pc.tf)), p = new THREE.Vector3(), r = new THREE.Quaternion(), s = new THREE.Vector3();
-    T.decompose(p, r, s);
-    const e = new THREE.Euler().setFromQuaternion(r, 'XYZ'), tf = { p: p.toArray(), r: [e.x / D, e.y / D, e.z / D], s: s.toArray() };
+    // （置き方に拡大の前の回転 pre（issue 1493）を持つブロックは、pre も使って表す。持たないブロックは前のまま位置・回転・拡大だけで、表せなければ断る）
+    const T = M.clone().multiply(tfMatrix(pc.tf)), tf = tfFromMatrix(T, pc.tf, { pre: kind !== 'mesh' && Array.isArray(pc.tf?.pre) });
     const back = tfMatrix(tf).elements, want = T.elements;
     if (want.some((v, k) => Math.abs(v - back[k]) > 1e-5 * Math.max(1, Math.abs(v)))) return 'ゆがむブロック（回したブロックを、左右・上下・前後で違う倍率に伸ばしている）';
     q.tf = tf; return q;
@@ -3762,7 +3761,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '49322dd';
+const BUILD = 'e03ee1c';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

@@ -28,6 +28,8 @@
 //   mirror  パーツの x = 0 で反転した写しも作る
 //   arrayCount・arrayStep  同じ形を間隔 arrayStep で arrayCount 個並べる
 //   tf      { p: 位置, r: 回転（度。x → y → z の順）, s: 拡大 }（押し出し・回転体の置き方。面で囲った形は面に焼き込むので持たない）
+//           pre：拡大の前に掛ける回転（度。x → y → z の順。省くと無し）。行列は 位置·回転·拡大·pre。縦横で違う倍率で置いたパーツの中のブロックを
+//           回した時、画面で見た形のまま回すと、位置・回転・拡大だけでは表せない（斜めにつぶれる）ので、その分をここに持つ（issue 1493。tfFromMatrix）
 //   pos     ブロックの置き場所のずれ（カタログのパーツ。形には入れず、置く側が足す）
 // カタログのパーツの hull だけ・引くなしのブロックの形は、前と同じもの（buildHull の三角形そのまま）。
 import * as THREE from 'three';
@@ -263,11 +265,72 @@ function flipWinding(g) {
     for (let i = 0; i < a.length; i += 9) for (let k = 0; k < 3; k++) { const t = a[i + 3 + k]; a[i + 3 + k] = a[i + 6 + k]; a[i + 6 + k] = t; }
   }
 }
-/** 置き方 tf の行列 */
+/** 置き方 tf の行列（位置·回転·拡大·pre） */
 export function tfMatrix(tf) {
   if (!tf) return new THREE.Matrix4();
   const r = tf.r ?? [0, 0, 0];
-  return new THREE.Matrix4().compose(new THREE.Vector3(...(tf.p ?? [0, 0, 0])), new THREE.Quaternion().setFromEuler(new THREE.Euler(r[0] * D, r[1] * D, r[2] * D, 'XYZ')), new THREE.Vector3(...(tf.s ?? [1, 1, 1])));
+  const m = new THREE.Matrix4().compose(new THREE.Vector3(...(tf.p ?? [0, 0, 0])), new THREE.Quaternion().setFromEuler(new THREE.Euler(r[0] * D, r[1] * D, r[2] * D, 'XYZ')), new THREE.Vector3(...(tf.s ?? [1, 1, 1])));
+  if (Array.isArray(tf.pre)) m.multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(tf.pre[0] * D, tf.pre[1] * D, tf.pre[2] * D, 'XYZ')));
+  return m;
+}
+/** 3×3 の対称行列 A（行の並び）の固有値と固有ベクトル（ヤコビ法）：{ val: [λ0, λ1, λ2], vec: [v0, v1, v2]（列ベクトル） } */
+function eigenSym3(A) {
+  const a = A.map(r => r.slice()), V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 50; sweep++) {
+    const off = Math.abs(a[0][1]) + Math.abs(a[0][2]) + Math.abs(a[1][2]);
+    if (off < 1e-15) break;
+    for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+      if (Math.abs(a[p][q]) < 1e-18) continue;
+      const th = (a[q][q] - a[p][p]) / (2 * a[p][q]), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < 3; k++) { const akp = a[k][p], akq = a[k][q]; a[k][p] = c * akp - s * akq; a[k][q] = s * akp + c * akq; }
+      for (let k = 0; k < 3; k++) { const apk = a[p][k], aqk = a[q][k]; a[p][k] = c * apk - s * aqk; a[q][k] = s * apk + c * aqk; }
+      for (let k = 0; k < 3; k++) { const vkp = V[k][p], vkq = V[k][q]; V[k][p] = c * vkp - s * vkq; V[k][q] = s * vkp + c * vkq; }
+    }
+  }
+  return { val: [a[0][0], a[1][1], a[2][2]], vec: [0, 1, 2].map(j => [V[0][j], V[1][j], V[2][j]]) };
+}
+const det3 = m => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+/**
+ * 行列 M（位置・回転・拡大と、斜めのつぶれ）を置き方 tf にする（issue 1493）。位置·回転·拡大で表せる時はそれだけ（pre を持たない）。
+ * 表せない時は、線形の部分を 回転 U · 拡大 Σ · 回転 Vᵀ に分けて（特異値分解：極分解 L = R·P、P = V·Σ·Vᵀ）、r = U、s = Σ、pre = Vᵀ にする。
+ * old：前の置き方。pre の軸の並び・向きは、前の pre（無ければ回さない向き）にいちばん近くなるように選ぶ（数値が跳ばない）。
+ * opt.pre = false：pre を使わない（表せなければ、位置・回転・拡大に分けた近い物。取り込んだ形 mesh は pre を知らない）
+ */
+export function tfFromMatrix(M, old = null, opt = {}) {
+  const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+  M.decompose(p, q, s);
+  const e = new THREE.Euler().setFromQuaternion(q, 'XYZ'), plain = { p: p.toArray(), r: [e.x / D, e.y / D, e.z / D], s: s.toArray() };
+  const same = (A, B) => A.elements.every((v, k) => Math.abs(v - B.elements[k]) <= 1e-7 * Math.max(1, Math.abs(v)));
+  if (opt.pre === false || same(tfMatrix(plain), M)) return plain;
+  const el = M.elements, L = [[el[0], el[4], el[8]], [el[1], el[5], el[9]], [el[2], el[6], el[10]]];
+  if (Math.abs(det3(L)) < 1e-12) return plain;
+  // 極分解：R ← (R + R⁻ᵀ) / 2 をくり返すと直交の R に寄る（鏡に映した置き方なら行列式 −1 の R）。P = Rᵀ·L（対称）
+  const inv3 = m => { const v = new THREE.Matrix3().set(...m.flat()).invert().elements; return [[v[0], v[3], v[6]], [v[1], v[4], v[7]], [v[2], v[5], v[8]]]; };
+  let R = L.map(r => r.slice());
+  for (let it = 0; it < 100; it++) {
+    const Ri = inv3(R), N = R.map((r, i) => r.map((v, j) => (v + Ri[j][i]) / 2));
+    const d = Math.max(...N.flat().map((v, k) => Math.abs(v - R.flat()[k]))); R = N;
+    if (d < 1e-14) break;
+  }
+  const P0 = [0, 1, 2].map(i => [0, 1, 2].map(j => R[0][i] * L[0][j] + R[1][i] * L[1][j] + R[2][i] * L[2][j]));
+  const { val, vec } = eigenSym3(P0.map((r, i) => r.map((v, j) => (v + P0[j][i]) / 2)));
+  // V の列の並び・向き：前の pre の軸（Vᵀ の行 = V の列）にいちばん近い物から
+  const pm = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...(old?.pre ?? [0, 0, 0]).map(v => v * D), 'XYZ')).elements;
+  const want = [0, 1, 2].map(i => [pm[i], pm[4 + i], pm[8 + i]]);   // 前の Vᵀ の行 i
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const free = [0, 1, 2], cols = [], lam = [];
+  for (const w of want) {
+    const j = free.reduce((b, k) => (Math.abs(dot(vec[k], w)) > Math.abs(dot(vec[b], w)) ? k : b));
+    free.splice(free.indexOf(j), 1);
+    const sg = dot(vec[j], w) < 0 ? -1 : 1; cols.push(vec[j].map(v => v * sg)); lam.push(val[j]);
+  }
+  const Vm = [0, 1, 2].map(i => [0, 1, 2].map(j => cols[j][i]));
+  if (det3(Vm) < 0) { for (const r of Vm) r[2] = -r[2]; }   // 回転にする（固有ベクトルの向きは自由）
+  const U = R.map(r => [0, 1, 2].map(j => r[0] * Vm[0][j] + r[1] * Vm[1][j] + r[2] * Vm[2][j]));
+  if (det3(U) < 0) { for (const r of U) r[0] = -r[0]; lam[0] = -lam[0]; }   // 鏡に映した置き方：x の拡大を負に（今までの置き方と同じ持ち方）
+  const m4 = m => new THREE.Matrix4().set(m[0][0], m[0][1], m[0][2], 0, m[1][0], m[1][1], m[1][2], 0, m[2][0], m[2][1], m[2][2], 0, 0, 0, 0, 1);
+  const eu = new THREE.Euler().setFromRotationMatrix(m4(U), 'XYZ'), ep = new THREE.Euler().setFromRotationMatrix(m4(Vm).transpose(), 'XYZ');
+  return { p: p.toArray(), r: [eu.x / D, eu.y / D, eu.z / D], s: lam, pre: [ep.x / D, ep.y / D, ep.z / D] };
 }
 /** 断面の辺を、横（x）の幅 dx ごとに点を足して分ける（円状に曲げる時、長い辺も弧に沿って曲がるように） */
 function splitX(pts, dx) {

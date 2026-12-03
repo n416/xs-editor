@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { buildHull, hullReach, movePlanes } from './hull.js';
 import { planesFromPoints } from './xsasm-lib.js';
 import { ROLE_LABEL, ROLE_COLOR, GLOW_ROLES, roleOf } from './paint.js';
-import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, pointsOf, roundCorners, latheLoop, tfMatrix, loftSecs } from './partgeo.js';
+import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs } from './partgeo.js';
 import { BONE_CHOICES, PIVOT_CHOICES, groupOfPart, pivotOfPart, isGlowPart, isTrackedSet, markTurret } from './freeparts.js';
 import { profileEditor, symOk, symTwin, symInsert, symRemove, mirrorRight } from './v2-profile.js';
 import { FORM_DELAY_MAX, FORM_MAX, formDelayOf, formOf, setForm, ownWhenHtml, wireOwnWhen, setOwnWhen, FORM_WHEN } from './v2-forms.js';
@@ -284,6 +284,13 @@ export function initPartEdit(ctx) {
     holder.updateMatrixWorld(true);
     return true;
   }
+  /** 置いた 1 個が等倍か（伸び S が k·単位行列）：等倍なら、置き方を持つ形の回し方は前のまま（issue 1493） */
+  function seatEven() {
+    const { S } = seatStretch(), e = S.elements, k = (Math.abs(e[0]) + Math.abs(e[5]) + Math.abs(e[10])) / 3 || 1;
+    return [0, 1, 2, 4, 5, 6, 8, 9, 10].every(i => Math.abs(e[i] - ([0, 5, 10].includes(i) ? Math.sign(e[i]) * k : 0)) < 1e-6 * k);
+  }
+  /** 置き方の数値を丸める（位置 1e-5・回転 0.1 度・拡大 1e-4。pre も回転と同じ） */
+  const roundTf = tf => ({ p: tf.p.map(r5), r: tf.r.map(r1), s: tf.s.map(r4), ...(tf.pre ? { pre: tf.pre.map(r1) } : {}) });
   const worldScale = () => { const s = holder.getWorldScale(new THREE.Vector3()); return (Math.abs(s.x) + Math.abs(s.y) + Math.abs(s.z)) / 3 || 1; };
   /** 置いた 1 個の伸び（issue 1407）：holder の世界の行列の線形の部分 L を極分解した L = R·S の S（対称、パーツの座標）。
    *  機体の画面でパーツを左右・上下・前後で違う倍率に拡大していると、パーツの座標で丸い形は画面でつぶれ、パーツの座標で回すと画面ではゆがむ。
@@ -409,7 +416,7 @@ export function initPartEdit(ctx) {
       // 軸が「パーツ」の時（issue 1465）：つまみの向きは、最後に選んだブロック（block()）の向き
       const h = new THREE.Object3D(); h.position.copy(b.getCenter(new THREE.Vector3())); if (axis === 'part') h.quaternion.copy(blockQ(pc)); holder.add(h); h.updateMatrix();
       st.helper = h; st.H0i = h.matrix.clone().invert();
-      st.multi = pcs.map(p => (hullEdit(p) ? { pc: p, pts: cornersOf(p.planes) } : { pc: p, M: tfMatrix(p.tf) }));
+      st.multi = pcs.map(p => (hullEdit(p) ? { pc: p, pts: cornersOf(p.planes) } : { pc: p, M: tfMatrix(p.tf), tf0: structuredClone(p.tf ?? null) }));
       gizmo.setSpace(axis === 'part' ? 'local' : 'world'); gizmo.attach(h);
     } else if (st.mode === 'corner' && selOf().length < 2) {
       const twin = symOn() && st.corner >= 0 ? mirrorIndex(st.pts, st.corner) : -1;
@@ -454,8 +461,9 @@ export function initPartEdit(ctx) {
     } else {
       // 押し出し・回転体：置き方（位置・回転・拡大）をそのままつまみで動かす
       const tf = pc.tf ?? { p: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1] }, D = Math.PI / 180;
-      const h = new THREE.Object3D(); h.position.set(...tf.p); h.rotation.set(tf.r[0] * D, tf.r[1] * D, tf.r[2] * D, 'XYZ'); h.scale.set(...tf.s); holder.add(h);
-      st.helper = h;
+      const h = new THREE.Object3D(); h.position.set(...tf.p); h.rotation.set(tf.r[0] * D, tf.r[1] * D, tf.r[2] * D, 'XYZ'); h.scale.set(...tf.s); holder.add(h); h.updateMatrix();
+      // 回す時（issue 1493）：つかんだ時の置き方（pre まで）と、つまみの置き方の逆・回す中心
+      st.helper = h; st.H0i = h.matrix.clone().invert(); st.c0 = h.position.clone(); st.T0 = tfMatrix(pc.tf); st.tf0 = structuredClone(pc.tf ?? null);
       if (gizmo.mode === 'scale' || axis === 'part') gizmo.setSpace('local');
       gizmo.attach(h);
     }
@@ -1501,7 +1509,7 @@ export function initPartEdit(ctx) {
     delete c.joint; delete c.jt;   // （写しはジョイントを外し、形態のずれだけ残す：issue 1293。機体の「反対側にも」と同じ）
     c.name = uniqueName(pc.name + (mirror ? '（反転）' : '（写し）'));
     if (hullEdit(pc)) c.planes = mirror ? pc.planes.map(p => [-p[0], p[1], p[2], p[3]]) : movePlanes(pc.planes, off).map(p => p.map(r5));
-    else if (mirror) c.tf = { p: [-pc.tf.p[0], pc.tf.p[1], pc.tf.p[2]], r: [pc.tf.r[0], -pc.tf.r[1], -pc.tf.r[2]], s: [-pc.tf.s[0], pc.tf.s[1], pc.tf.s[2]] };
+    else if (mirror) c.tf = { p: [-pc.tf.p[0], pc.tf.p[1], pc.tf.p[2]], r: [pc.tf.r[0], -pc.tf.r[1], -pc.tf.r[2]], s: [-pc.tf.s[0], pc.tf.s[1], pc.tf.s[2]], ...(pc.tf.pre ? { pre: pc.tf.pre.slice() } : {}) };   // （左右の反転は左から掛かるので、pre はそのまま）
     else c.tf.p = c.tf.p.map((v, i) => r5(v + off[i]));
     st.def.pieces.splice(st.sel + 1, 0, c); st.sel += 1; clearSel();
     changed(true); flashBlock();
@@ -1709,16 +1717,16 @@ export function initPartEdit(ctx) {
     const pc = block(); if (!pc) return;
     if (st.multi && st.helper) {
       // いくつも選んだブロック（issue #313）：つまみの動きを、面で囲った形は角に掛けて作り直し、置き方を持つ形は置き方に掛ける。
-      // 回したブロックを左右・上下・前後で違う倍率に拡大すると、置き方（位置・回転・拡大）では表せないゆがみは落ちる
+      // 回したブロックを左右・上下・前後で違う倍率に拡大した時の、位置・回転・拡大では表せないゆがみは、拡大の前の回転 pre に持つ（issue 1493。前は落ちていた）
       const h = st.helper; h.updateMatrix();
       const M = h.matrix.clone().multiply(st.H0i), D = 180 / Math.PI;
       const Mh = seenMove(M, new THREE.Vector3().applyMatrix4(st.H0i.clone().invert()));   // 面で囲った形は、画面で見た回転・拡大に直して角に掛ける（issue 1407）
+      // 置き方を持つ形も、縦横で違う倍率のパーツの中で回す時は画面で見た動き（Mh）を掛け、表せないつぶれは pre に持つ（issue 1493。取り込んだ形 mesh は前のまま）
+      const seen = gizmo.mode === 'rotate' && !seatEven();
       for (const b of st.multi) {
         if (b.pts) { const pl = planesOf(b.pts.map(p => V(p).applyMatrix4(Mh).toArray())); if (pl) b.pc.planes = pl; continue; }
-        const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
-        M.clone().multiply(b.M).decompose(p, q, s);
-        const r = new THREE.Euler().setFromQuaternion(q, 'XYZ');
-        b.pc.tf = { p: p.toArray().map(r5), r: [r.x * D, r.y * D, r.z * D].map(r1), s: s.toArray().map(r4) };
+        const mesh = kindOf(b.pc) === 'mesh';
+        b.pc.tf = roundTf(tfFromMatrix((seen && !mesh ? Mh : M).clone().multiply(b.M), b.tf0, { pre: !mesh }));
       }
       live();
     } else if (st.mode === 'corner' && st.corner >= 0 && !st.helper) {
@@ -1748,7 +1756,15 @@ export function initPartEdit(ctx) {
       if (pl) { pc.planes = pl; live(); }
     } else if (st.helper) {
       const h = st.helper, D = 180 / Math.PI;
-      pc.tf = { p: h.position.toArray().map(r5), r: [h.rotation.x * D, h.rotation.y * D, h.rotation.z * D].map(r1), s: h.scale.toArray().map(r4) };
+      if (gizmo.mode === 'rotate' && st.T0 && kindOf(pc) !== 'mesh' && !seatEven()) {
+        // 縦横で違う倍率に置いたパーツの中で回す（issue 1493、しゃりんさん「パーツを回転させた時、縦横の拡大率が変わってパーツが歪んでしまいます」）：
+        // つまみの回転を、画面で見た回転に直して（seenMove）、つかんだ時の置き方に掛ける。位置・回転・拡大で表せないつぶれは pre に持つ
+        h.updateMatrix();
+        pc.tf = roundTf(tfFromMatrix(seenMove(h.matrix.clone().multiply(st.H0i), st.c0).multiply(st.T0), st.tf0));
+      } else {
+        const pre = pc.tf?.pre;   // （拡大の前の回転は、動かす・拡大する時はそのまま）
+        pc.tf = { p: h.position.toArray().map(r5), r: [h.rotation.x * D, h.rotation.y * D, h.rotation.z * D].map(r1), s: h.scale.toArray().map(r4), ...(pre ? { pre: pre.slice() } : {}) };
+      }
       live();
     }
   }
