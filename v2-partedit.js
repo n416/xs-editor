@@ -1176,7 +1176,16 @@ export function initPartEdit(ctx) {
     } else if (!sub) {
       bind('noHit', () => !!pc.noHit, v => { if (v) pc.noHit = true; else delete pc.noHit; });
       bind('purge', () => !!pc.purge, v => { if (v) pc.purge = true; else delete pc.purge; });
-      html.push('<h2>ゲーム用</h2>', check('当たり判定なし（関節チェックでめり込みを見ない。動力パイプ・光）', 'noHit'), purgeRow(check), mouthRow(pc), `<div class="hint">付く骨：${pc.bone ?? '（部位の既定）'}${pc.hinge ? '・蝶番あり' : ''}。光らせるには、色の役を「発光」に</div>`);
+      // スカートのパーツ：このブロックを板と一緒に（蝶番で）動かすか。前に足して腰に残ったブロックを直せるように（issue 1487）。
+      // 軸（スカートの回転の中心）は腰に固定なので出さない
+      const hr = pivotOfPart(pc) === 'skirt' ? null : hingeOf(d, pc) ?? (pc.hinge ? pc : null);
+      if (hr) bind('skirtHinge', () => !!pc.hinge, v => {
+        if (v) { pc.hinge = structuredClone(hr.hinge); if (hr.bone !== undefined) pc.bone = structuredClone(hr.bone); }
+        else { delete pc.hinge; if (pc.bone === 'skirt') delete pc.bone; }
+      });
+      html.push('<h2>ゲーム用</h2>', check('当たり判定なし（関節チェックでめり込みを見ない。動力パイプ・光）', 'noHit'), purgeRow(check), mouthRow(pc),
+        ...(hr ? [check('スカートの板と一緒に動く（蝶番）', 'skirtHinge', '外すと腰に固定（受けなど）')] : []),
+        `<div class="hint">付く骨：${pc.bone ?? '（部位の既定）'}${pc.hinge ? '・蝶番あり' : ''}。光らせるには、色の役を「発光」に</div>`);
     }
     // 関節で曲げる（issue 1384、オランゲさん 2026-12-02 #色々なツールへの要望「関節部のウェイトを微調整できればより自然に曲げられる」）：
     // 蛇腹のほかのブロックも、付く骨とその隣の骨（上腕と前腕、太ももとすね、すねと足）に頂点の重みを分ける。分け方は関節からの距離で、
@@ -1215,7 +1224,7 @@ export function initPartEdit(ctx) {
       el.oninput = () => { const v = parseFloat(el.value); if (!Number.isFinite(v)) return; binds[el.dataset.f].set(v); for (const o of E.right.querySelectorAll(`[data-f="${el.dataset.f}"]`)) if (o !== el) o.value = el.type === 'range' ? fmt(v) : v; live(); prof?.draw(); };
       el.onchange = () => { if (st.keepCorner) { reselectCorner(st.keepCorner); st.keepCorner = null; } commit(); refresh(false); };
     }
-    for (const el of E.right.querySelectorAll('[data-c]')) el.onchange = () => { binds[el.dataset.c].set(el.checked); if (['glow', 'blockout'].includes(el.dataset.c)) ctx.rebuild(); else { ctx.regeo(st.def); refresh(false); } commit(); };
+    for (const el of E.right.querySelectorAll('[data-c]')) el.onchange = () => { binds[el.dataset.c].set(el.checked); if (['glow', 'blockout', 'skirtHinge'].includes(el.dataset.c)) ctx.rebuild(); else { ctx.regeo(st.def); refresh(false); } commit(); };
     for (const el of E.right.querySelectorAll('[data-mode]')) el.onclick = () => setEditMode(el.dataset.mode);
     if ($('#peCornerDel')) $('#peCornerDel').onclick = removeCorner;
     if ($('#peEdgeJoin')) $('#peEdgeJoin').onclick = joinEdge;
@@ -1393,10 +1402,25 @@ export function initPartEdit(ctx) {
   }
 
   // ---- ブロックを足す・複製・消す・並べ替え ----
-  /** 足すブロックが引き継ぐもの：付く骨・蝶番・回転の中心（選んでいるブロックか、最初のブロックから） */
-  function carry(ref) {
+  /** スカートのパーツの、蝶番で動くブロック（板）のうち最初の物（but：除くブロック）。無ければ null（issue 1487） */
+  function hingeOf(def, but = null) {
+    return def?.pieces?.find(p => p !== but && p.hinge && !isSub(p)) ?? null;
+  }
+  /** 足すブロックが引き継ぐもの：付く骨・蝶番・回転の中心（選んでいるブロックか、最初のブロックから）。
+   *  スカートの、腰に固定の受け・軸（蝶番の無いブロック、軸はスカートの回転の中心）を選んで足した時は、足したブロックが板と一緒に
+   *  動くように、板の付く骨・蝶番を引き継ぎ、回転の中心は引き継がない（軸を 2 つにしない）。issue 1487（Wijick さん「前スカートの
+   *  パーツにブロックを追加した際、追加したブロックに前スカートの判定がなく」、WonD さん「軸の部品を選んだ状態でブロックを足すと、
+   *  足したブロックは軸の部品の扱いになる」）。機体エディタの形式（蝶番が無く、付く骨「スカート」で動く）は、軸を選んでいれば付く骨をスカートに */
+  function carry(ref, def = st?.def) {
     const out = {};
     for (const k of ['bone', 'pivot', 'hinge', 'metal', 'rough']) if (ref?.[k] !== undefined) out[k] = structuredClone(ref[k]);
+    const skirtAxis = !!ref && pivotOfPart(ref) === 'skirt';
+    const h = ref && !ref.hinge ? hingeOf(def) : null;
+    if (h) {
+      out.hinge = structuredClone(h.hinge);
+      if (h.bone !== undefined) out.bone = structuredClone(h.bone); else delete out.bone;
+      if (skirtAxis) delete out.pivot;
+    } else if (skirtAxis && def?.free) { out.bone = 'skirt'; delete out.pivot; }
     return out;
   }
   /** 足す場所の目安：選んでいるブロック（無ければパーツぜんたい）の範囲 */
@@ -1609,7 +1633,7 @@ export function initPartEdit(ctx) {
     for (const pc of template.pieces) for (const p of cornersOf(movePlanes(pc.planes, pc.pos ?? [0, 0, 0]))) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
     const c = lo.map((v, k) => (v + hi[k]) / 2), s = lo.map((v, k) => Math.max(0.04, (hi[k] - v) * 0.6));
     def.pieces.length = 0;
-    def.pieces.push({ ...carry(template.pieces[0]), kind: 'hull', bevel: 0, bevelSegs: 1, color: ROLE_COLOR.main, name: '箱', planes: planesOf(PRIMS.箱(c, s)), pos: [0, 0, 0] });
+    def.pieces.push({ ...carry(template.pieces[0], template), kind: 'hull', bevel: 0, bevelSegs: 1, color: ROLE_COLOR.main, name: '箱', planes: planesOf(PRIMS.箱(c, s)), pos: [0, 0, 0] });
     ctx.placeDef(def);
     begin(def, null, true);
   }
