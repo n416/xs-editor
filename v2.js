@@ -27,7 +27,7 @@ import { initShare } from './v2-share.js';
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
-import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
+import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes } from './v2-weld.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix } from './partgeo.js';
@@ -41,7 +41,7 @@ import { fitTiltBoth, tilted, TILT_GRID } from './kneetilt.js';
 import { autoFix } from './v2-autofix.js';
 import { P, XH, XL, YH, YL, ZH, ZL, box } from './xsasm-lib.js';
 import { JET_R, JET, FX_KINDS, FX_WHEN, FX_N, FX_S, fxOf, STOW_KINDS } from './parts/back/jetshield.js';
-import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, blockLerp, makeJointLinks, jointRowMarks, dropJoint } from './v2-joints.js';
+import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, blockLerp, syncBlockJoints, makeJointLinks, jointRowMarks, dropJoint } from './v2-joints.js';
 import { byId, register, boneOf as boneOf0, SIDED, sideOf, hasLink as hasLinkIn, bodyParts, fitItem, jointsOf, kneeAxesOf, SEG, ADJ0, adjSide, SIDE_KEYS, PIVOTS } from './bodyparts.js';
 
 const $ = s => document.querySelector(s);
@@ -2293,6 +2293,49 @@ function removeForm(n = formNow) {
   note(`形態 ${n} を消しました（形態は ${formCount()} つ）`);
   return true;
 }
+// 形態を形態 1 に写す（issue 1532、もちゅなさん 2026-12-04 #色々なツールへの要望「機体エディタにて、形態２の状態を形態１に移せるようにしてほしいです。」）：
+// 今見ている形態 n（2 から）の見た目を形態 1 にする。形態 n とほかの形態の見た目はそのまま（形態 n は形態 1 と同じになる。形態の数は変えない）。
+// 写す物：置いたパーツの置き方と形態（item.forms）・ジョイントの値（joint.v）・塗りの形態ごとの透明度（paint.formAlpha）、
+// この機体で使っている自分のパーツのブロックの形と形態（pc.forms）・武器の点（def.wpts）。v2-forms.js liftItemForm・liftPieces など。
+// 自分のパーツは写し（「（改）」）を作ってこの機体のパーツをそれに替える：ほかの機体の同じパーツは変わらず、↶ 戻すで全部が元に戻る
+// （武器の飾りの元の武器だけは、元の物を書き換える：形態を消すと同じ）。形態 1 には「出さない」が無いので、形態 n で出さない物は除く
+function liftForm(n = formNow) {
+  const N = formCount();
+  if (n < 2 || n > N) return false;
+  if (PE.active()) { note('パーツエディタを閉じてから、形態を写してください', true); return false; }
+  const list = kept(), needs = d => !!d && userParts[d.id] === d && (d.pieces?.some(pc => formOf(pc, n)) || (n === 2 && !!d.wpts?.[2]));
+  const own = new Set(), src = new Set();
+  for (const it of list) { const d = byId[it.part]; if (needs(d)) own.add(d); const s0 = d && byId[d.src]; if (needs(s0)) src.add(s0); }
+  const bad = [...own, ...src].find(d => !canLiftPieces(d, n, jointsOn));
+  if (bad) { note(`自分のパーツ「${bad.name}」で、ジョイントの付け根のブロックが形態 ${n} で動くか消えるので、写せません（付け根を形態 ${n} で動かさない形にしてから）`, true); return false; }
+  const goneItems = list.filter(it => formOf(it, n)?.hide).length, goneBlocks = [...own, ...src].reduce((a, d) => a + d.pieces.filter(pc => formOf(pc, n)?.hide).length, 0);
+  if (!confirm(`形態 ${n} の見た目を形態 1 に写します。形態 1 の今の形は上書きされます（ほかの形態の見た目はそのまま）。`
+    + (goneItems || goneBlocks ? `\n形態 ${n} で出さない${goneItems ? `置いたパーツ ${goneItems} 個` : ''}${goneItems && goneBlocks ? '・' : ''}${goneBlocks ? `ブロック ${goneBlocks} 個` : ''}は、形態 1 に「出さない」が無いので除きます（ほかの形態でも出なくなります）。` : '')
+    + (own.size ? `\n自分のパーツ ${[...own].map(d => `「${d.name}」`).join('')} は写し（（改））を作って、この機体ではそれに替えます。` : '')
+    + (src.size ? `\n武器の元のパーツ ${[...src].map(d => `「${d.name}」`).join('')} は、元の物を書き換えます（↶ 戻すでは戻りません）。` : '')
+    + '\n（↶ 戻すで取り戻せます）')) return false;
+  // （ブロックの形態 1 の画面の色：塗りの役の色。形態の色を焼くブロックの、ほかの形態の色にする）
+  const shownColor = d => pc => (pc.blockout && d.free ? null : '#' + material(pc, d).color.getHexString());
+  const top = Math.max(N, formAdded), sync = ps => syncBlockJoints(ps, top, p => blockBox(p).getCenter(new THREE.Vector3()), formDelayOf, FORM_DELAY_MAX);
+  // 自分のパーツ：写しを作って焼き込み、この機体の置いたパーツをそれに替える（伸びは元のパーツを置いた物で）
+  for (const d of own) {
+    const S = partStretch(d.id), c = makeUserCopy(d);
+    liftPieces(c, n, N, blockBox, () => S, jointsOn, sync, shownColor(d));
+    userParts[c.id] = c;
+    for (const it of list) if (it.part === d.id) it.part = c.id;
+  }
+  for (const d of src) { const S = partStretch(d.id); liftPieces(d, n, N, blockBox, () => S, jointsOn, sync, shownColor(d)); }
+  // 置いたパーツ・ジョイント・塗り
+  const drop = new Set(list.filter(it => !liftItemForm(it, n, N)));
+  for (const it of list) for (const j of jointsOn(it)) liftJoint(j, n, N);
+  if (drop.size) items = items.filter(it => !drop.has(it));
+  if (paint) liftPaintAlpha(paint, n, N);
+  if (own.size || src.size) { refreshDecos(); persistUser(); renderCatalog(); }
+  formAdded = N; formNow = 1; formAnim = null; formScrub = null; tiltMid = 0; selected = -1;
+  rebuild(); save(); renderForms(); showPaint(); showFormNow();
+  note(`形態 ${n} を形態 1 に写しました`);
+  return true;
+}
 function resetForms() { formNow = 1; formAdded = 1; formAnim = null; formScrub = null; tiltMid = 0; renderForms(); showPaint(); }
 function renderForms() {
   const bar = $('#formBar'); if (!bar) return;
@@ -2300,10 +2343,12 @@ function renderForms() {
   if (formNow > n) { formNow = n; formAnim = null; }   // （その形態を使うブロックが無くなった）
   bar.innerHTML = Array.from({ length: n }, (_, i) => `<button class="small ${i + 1 === formNow ? 'acc' : ''}" data-form="${i + 1}">形態 ${i + 1}</button>`).join('')
     + (n < FORM_MAX ? '<button class="small" id="bFormAdd" title="形態を 1 つ足す（パーツエディタでブロックを選び、右の「形態」で、この形態での見た目を決める）">＋ 形態を足す</button>' : '')
+    + (formNow > 1 ? `<button class="small" id="bFormLift" title="今見ている形態 ${formNow} の見た目を形態 1 に写す（形態 1 の今の形は上書きされる。↶ 戻すで取り戻せる）">形態 ${formNow} を形態 1 に写す</button>` : '')
     + (formNow > 1 ? `<button class="small" id="bFormDel" title="今見ている形態 ${formNow} を消す（後ろの形態は 1 つずつ前へ詰まる。形態 1 は消せない）">− 形態 ${formNow} を消す</button>` : '');
   for (const b of bar.querySelectorAll('[data-form]')) b.onclick = () => switchForm(+b.dataset.form);
   if ($('#bFormAdd')) $('#bFormAdd').onclick = addForm;
   if ($('#bFormDel')) $('#bFormDel').onclick = () => removeForm(formNow);
+  if ($('#bFormLift')) $('#bFormLift').onclick = () => liftForm(formNow);
   fillFormWhen(n);
   fillFormKind(n);
   fillItemForm();
@@ -3770,7 +3815,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '13ab4dc';
+const BUILD = 'a560818';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

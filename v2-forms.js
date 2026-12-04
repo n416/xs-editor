@@ -306,6 +306,119 @@ export function bakeForm(doc, n, boxOf, opt = {}) {
   return out;
 }
 
+// ---- 形態 n を形態 1 に写す（issue 1532、もちゅなさん 2026-12-04 #色々なツールへの要望「形態２の状態を形態１に移せるようにしてほしい」）----
+// 形態 1 を形態 n の見た目にする。形態 n（と、そのほかの形態）の見た目は変えない：形態のずれは形態 1 からの差なので、形態 1 が動いた分を
+// ほかの形態のずれから引き直す（形態 n は形態 1 と同じになり、ずれは消える）。形態 1 には「出さない」が無いので、形態 n で出さない物は
+// 置いたパーツ・ブロックごと除く（形態 3 などで出していても）。下の関数は渡した物を書き換える（v2.js liftForm が写しに使う）
+const r4 = v => Math.round(v * 1e4) / 1e4 || 0, r2 = v => Math.round(v * 100) / 100 || 0;
+const eulerQ = r => new THREE.Quaternion().setFromEuler(new THREE.Euler((r?.[0] ?? 0) * D, (r?.[1] ?? 0) * D, (r?.[2] ?? 0) * D, 'XYZ'));
+const degOf = (q, order = 'XYZ') => { const e = new THREE.Euler().setFromQuaternion(q, order); return [e.x, e.y, e.z].map(v => r2(v / D)); };
+const moves = f => !!f && (!!f.hide || (f.p ?? []).some(v => v) || (f.r ?? []).some(v => v));
+/** 形態 m のずれ f を整える（0 のずれ・空の形態は書かない：setForm と同じ） */
+function putForm(o, m, f) {
+  for (const k of ['p', 'r']) if (f[k] && f[k].every(v => !v)) delete f[k];
+  const all = { ...(o.forms ?? {}) };
+  if (Object.keys(f).length) all[m] = f; else delete all[m];
+  if (Object.keys(all).length) o.forms = all; else delete o.forms;
+}
+/**
+ * 置いたパーツ it の形態 n を形態 1 にする（N：形態の数）。形態 n で出さないパーツは false（除く）。
+ * 置き方は bakeForm と同じ：位置に p を足し、向き（YXZ）の後ろに r（XYZ）を掛ける。形態 m のずれは p_m − p_n・R_n⁻¹·R_m
+ */
+export function liftItemForm(it, n, N) {
+  const f = formOf(it, n);
+  if (!f) return true;
+  if (f.hide) return false;
+  const p = f.p ?? [0, 0, 0], qn = eulerQ(f.r), qi = qn.clone().invert();
+  if (p.some(v => v)) it.mov = (it.mov ?? [0, 0, 0]).map((v, i) => r4(v + p[i]));
+  if ((f.r ?? []).some(v => v)) it.rot = degOf(new THREE.Quaternion().setFromEuler(new THREE.Euler(...(it.rot ?? [0, 0, 0]).map(v => v * D), 'YXZ')).multiply(qn), 'YXZ');
+  const old = it.forms ?? {};
+  delete it.forms;
+  for (let m = 2; m <= N; m++) {
+    if (m === n) continue;
+    const g = { ...(old[m] ?? {}) }, pm = g.p ?? [0, 0, 0];
+    g.p = pm.map((v, i) => r4(v - p[i]));
+    g.r = degOf(qi.clone().multiply(eulerQ(g.r)));
+    putForm(it, m, g);
+  }
+  return true;
+}
+/** ジョイント j の値を、形態 n が 0（形態 1）になるように引き直す。収まる範囲（下限・上限）は新しい値が入るように広げる */
+export function liftJoint(j, n, N) {
+  const v0 = n > 1 ? clampJointV(j, +(j.v?.[n] ?? 0)) : 0;
+  if (!v0) return;
+  const v = {};
+  for (let m = 2; m <= N; m++) if (m !== n) { const x = r2(clampJointV(j, +(j.v?.[m] ?? 0)) - v0); if (x) v[m] = x; }
+  const lo = Math.min(j.min, j.max, ...Object.values(v), 0), hi = Math.max(j.min, j.max, ...Object.values(v), 0);
+  j.min = lo; j.max = hi; j.v = v;
+}
+const clampJointV = (j, v) => Math.max(Math.min(j.min, j.max), Math.min(Math.max(j.min, j.max), Number.isFinite(v) ? v : 0));
+/** パーツ def のブロックを形態 n に写せるか：ジョイントの付け根のブロックが形態 n で動く・消える物は写せない（付け根の軸が一緒に回らないので） */
+export const canLiftPieces = (def, n, jointsOf) => !(def?.pieces ?? []).some(pc => jointsOf(pc).length && moves(formOf(pc, n)));
+/**
+ * パーツ def のブロックの形態 n を形態 1 に焼き込む（def を書き換える）。boxOf：partgeo.js のブロックの範囲、stretch：置いた時の伸び（bakeForm の opt.stretch(id)）。
+ * 形態 m のずれは、形態 1 の形が M_n で動いた分を引く：M_m·M_n⁻¹ を新しい真ん中 c' の回りの p'・r' に（p' = c + p_m − c' − W'(c + p_n − c')、W' = W_m·W_n⁻¹）。
+ * 画面で見た回転の印（seen）は、形態 m か n のどちらかにあれば付ける（片方だけの時はずれが少し違う）。
+ * ジョイントでつながったブロックは焼いた後に値を引き直し、ずれを計算し直す（sync：v2-joints.js syncBlockJoints）。
+ * shown(pc)：ブロックの形態 1 の画面の色（'#rrggbb'。塗りの役の色を含む）。形態の色は画面では塗りの上に出る（showForms）ので、色を焼くブロックは
+ * 塗らない役（role 'keep'）にして形態 n の色のまま見せ、色を持たなかったほかの形態には前の形態 1 の画面の色を書く
+ */
+export function liftPieces(def, n, N, boxOf, stretch, jointsOf, sync, shown = pc => pc.color ?? null) {
+  const ps = def.pieces ?? [], S = stretch?.(def.id) ?? null, cen = pc => boxOf(pc).getCenter(new THREE.Vector3());
+  const keep = ps.filter(pc => !formOf(pc, n)?.hide);
+  const plan = keep.map(pc => ({ pc, f: formOf(pc, n), c: cen(pc), color: shown(pc), old: pc.forms ?? {} }));
+  const baked = bakeForm({ userParts: { [def.id]: { ...def, pieces: ps } } }, n, boxOf, { stretch }).userParts[def.id].pieces;
+  plan.forEach((x, i) => {
+    const pc = baked[i];
+    if (!x.f) { if (Object.keys(x.old).length) pc.forms = structuredClone(x.old); delete pc.forms?.[n]; if (pc.forms && !Object.keys(pc.forms).length) delete pc.forms; return; }
+    if (x.f.color) pc.role = 'keep';
+    const c2 = cen(pc), pn = new THREE.Vector3(...(x.f.p ?? [0, 0, 0])), qn = eulerQ(x.f.r);
+    for (let m = 2; m <= N; m++) {
+      if (m === n) continue;
+      const g = { ...(x.old[m] ?? {}) }, pm = new THREE.Vector3(...(g.p ?? [0, 0, 0]));
+      const q = eulerQ(g.r).multiply(qn.clone().invert()), seen = !!(g.seen || x.f.seen) && !!S && !x.pc.jt;
+      const W = new THREE.Matrix4().makeRotationFromQuaternion(q); if (seen) seenTurn(W, S);
+      const t = x.c.clone().add(pn).sub(c2).applyMatrix4(W);
+      g.p = x.c.clone().add(pm).sub(c2).sub(t).toArray().map(r4);
+      g.r = degOf(q);
+      if (seen && g.r.some(v => v)) g.seen = true; else delete g.seen;
+      // 色：形態 n の色が形態 1 になる。色を持たなかった形態は、前の形態 1 の色を持つ
+      if (x.f.color && !g.color && x.color) g.color = x.color;
+      if (g.color && g.color === pc.color) delete g.color;
+      putForm(pc, m, g);
+    }
+  });
+  // （並びは入れ替えずに中身を替える：頭のパーツは目次の写し（unitparts.js headRawById）が同じ並びを指す）
+  ps.splice(0, ps.length, ...baked);
+  for (const pc of baked) for (const j of jointsOf(pc)) liftJoint(j, n, N);
+  sync?.(baked);
+  // 武器の点（v2-weapon.js、形態 1・2 だけ）：形態 2 の点を形態 1 に（手で持つ所は def.hand）
+  if (n === 2 && def.wpts?.[2]) {
+    const { hand, ...pts } = def.wpts[2];
+    if (Object.keys(pts).length) def.wpts[1] = { ...(def.wpts[1] ?? {}), ...pts };
+    if (hand) def.hand = hand.slice();
+    delete def.wpts[2];
+    if (!Object.keys(def.wpts).length) delete def.wpts;
+  }
+  return def;
+}
+/** 塗りの形態ごとの透明度（paint.formAlpha、issue #863）の形態 n を形態 1（paint.alpha）に。ほかの形態は、書いていない役に前の形態 1 の値を書く */
+export function liftPaintAlpha(paint, n, N) {
+  const fa = paint?.formAlpha?.[n];
+  if (!fa) return;
+  const old = { ...(paint.alpha ?? {}) }, now = { ...old, ...fa }, op = a => (a != null && a < 1 ? a : 1);
+  paint.alpha = now;
+  const all = {};
+  for (let m = 2; m <= N; m++) {
+    if (m === n) continue;
+    const f = { ...(paint.formAlpha[m] ?? {}) };
+    for (const role of Object.keys(fa)) if (!(role in f)) f[role] = op(old[role]);
+    for (const role of Object.keys(f)) if (op(f[role]) === op(now[role])) delete f[role];
+    if (Object.keys(f).length) all[m] = f;
+  }
+  if (Object.keys(all).length) paint.formAlpha = all; else delete paint.formAlpha;
+}
+
 // パージで外れるブロック（テスター ポッチャさん 2026-11-20 #色々なツールへの要望「パーツエディタの方でも、パージする設定ほしい」）：
 //   pc.purge = true。パーツエディタでブロックに付ける。置いたパーツの「パージで外れる」（item.purge、issue #745）と同じく、
 //   ゲーム用に書き出す時のパージで外れた姿（<id>_purged.glb）からは除かれ、「パージ後を見る」で隠れる
