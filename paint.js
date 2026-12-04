@@ -31,6 +31,11 @@ export const ROLE_LABEL = { main: '主装甲', sub: '副装甲', frame: 'フレ�
 export const ROLE_COLOR = { main: '#c3c9d2', sub: '#6b727d', frame: '#23262c', accent: '#b8483e', ex1: '#93a0ae', ex2: '#3e5d87', ex3: '#474b52', glow: '#ffd257', glow2: '#71e9fd', glow3: '#fd6bd3' };
 /** 光る役 */
 export const GLOW_ROLES = new Set(['glow', 'glow2', 'glow3']);
+/** AXIS の発動中に光る部品（発光の役）が変わる色の既定：ゲームの client/src/axisfx.ts RED と同じ赤（issue 1533）。
+ *  塗り paint.axisGlow に作り手の選んだ色（'#rrggbb'）を持つ。無い時は既定の赤。書き出しで模型の xs 節の extras.axisGlow になる */
+export const AXIS_GLOW = '#ff2a1a';
+/** 塗りの AXIS 発動中の発光の色（選んでいなければ null） */
+export const axisGlowOf = paint => (typeof paint?.axisGlow === 'string' && /^#[0-9a-f]{6}$/i.test(paint.axisGlow) ? paint.axisGlow.toLowerCase() : null);
 const KNOWN = Object.fromEntries(Object.entries(ROLE_COLOR).map(([k, v]) => [v, k]));
 const roleCache = new Map();
 /** ブロックの役。塗らないブロック（光・透けるもの）は null */
@@ -138,7 +143,7 @@ export function randomPalette(rnd = Math.random, prev = null) {
     const gl = [...glows].sort(() => rnd() - 0.5), glow = gl[0] ?? GLOWS[0], rest = GLOWS.filter(g => g !== glow).sort(() => rnd() - 0.5);
     const pal = { main: hslToHex(...main), sub: hslToHex(...sub), frame: hslToHex(...frame), accent: hslToHex(...accent), ex1: hslToHex(...ex1), ex2: hslToHex(...ex2), ex3: hslToHex(...ex3), glow, glow2: rest[0], glow3: rest[1] };
     for (const role of Object.keys(pal)) if (lock[role] && prev?.pal?.[role]) pal[role] = prev.pal[role];
-    return { type: type[0], pal, lock: { ...lock }, alpha: { ...(prev?.alpha ?? {}) }, ...(prev?.formAlpha ? { formAlpha: structuredClone(prev.formAlpha) } : {}), vivid: prev?.vivid ?? { colors: [], on: {} } };
+    return { type: type[0], pal, lock: { ...lock }, alpha: { ...(prev?.alpha ?? {}) }, ...(prev?.formAlpha ? { formAlpha: structuredClone(prev.formAlpha) } : {}), ...(axisGlowOf(prev) ? { axisGlow: axisGlowOf(prev) } : {}), vivid: prev?.vivid ?? { colors: [], on: {} } };
   }
   return prev ?? DEFAULT_PAINT();
 }

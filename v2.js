@@ -33,7 +33,7 @@ import { weldShapes } from './v2-weld.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix } from './partgeo.js';
 import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
-import { DEFAULT_PAINT, ROLE_LABEL, GLOW_ROLES, colorOf, opacityOf, opacityAt, roleAlphaAt, setFormAlpha, paintFormsUsed, loadPaint, randomPalette, randomVivid, hexToHsl } from './paint.js';
+import { AXIS_GLOW, axisGlowOf, DEFAULT_PAINT, ROLE_LABEL, GLOW_ROLES, colorOf, opacityOf, opacityAt, roleAlphaAt, setFormAlpha, paintFormsUsed, loadPaint, randomPalette, randomVivid, hexToHsl } from './paint.js';
 import { buildHull, hullReach } from './hull.js';
 import { makeSheet } from './xsbody.js';
 import { hull2, pushAngle, bandedOutlines } from './skirtpush.js';
@@ -2619,6 +2619,7 @@ const ROLE_KEYS = Object.keys(ROLE_LABEL);
 const tpOf = r => Math.round((1 - roleAlphaAt(r, paint, formNow)) * 100);
 function showPaint() {
   $('#paintTeam').checked = !!paint.team;
+  $('#paintAxis').value = axisGlowOf(paint) ?? AXIS_GLOW;   // （AXIS 発動中の発光の色、issue 1533）
   const el = $('#paintBox'), row = r => `<div class="pal"><input type="color" data-role="${r}" value="${paint.pal[r]}"><span>${ROLE_LABEL[r]}</span><label title="「いい感じに塗る」でこの色を変えない"><input type="checkbox" data-lock="${r}" ${paint.lock?.[r] ? 'checked' : ''}>固定</label>`
     // 透明度（issue #746）：0% は不透明、100% は見えない。その役のブロックがみな同じだけ透ける（盾・武器も、ブロックの色の役で選んだ枠の透明度になる）
     + `<div class="palA"><span title="${formNow > 1 ? `形態 ${formNow} での透明度（形態 1 と同じにすると、形態 1 の値に従う）` : '形態 1 の透明度（ほかの形態も、変えていなければこの値）'}">${formNow > 1 ? `透明度（形態 ${formNow}）` : '透明度'}</span><input type="range" min="0" max="100" step="5" data-alpha="${r}" value="${tpOf(r)}"><b>${tpOf(r)}%</b></div></div>`;
@@ -2995,14 +2996,14 @@ async function exportGame0(id, onStep, opt = {}) {
   // 形ごとにまとめると、部品が動いた所でまとまる頂点が変わって頂点の数・並びがずれ、ゲームが頂点ごとに動かせなかった（window.__midFormOff = true で前のやり方）
   const joint = opt.form > 1 && !window.__midFormOff;
   // opt.noCheck：つながり・関節のチェックをしない（「チェックせずに書き出す」、issue 1427）。.glb の中身は変わらない。floating・loose・depths は null で返す
-  const chk = opt.noCheck ? { floating: null, loose: null, depths: null } : await X.checkAsync(id, onStep), { frame, ...out } = await X.exportNow(id, true, { height: !!body || opt.form > 1, body, noMerge: joint });
+  const chk = opt.noCheck ? { floating: null, loose: null, depths: null } : await X.checkAsync(id, onStep), { frame, ...out } = await X.exportNow(id, true, { height: !!body || opt.form > 1, body, noMerge: joint, axisGlow: axisGlowOf(paint) });   // （AXIS 発動中の発光の色：模型の xs 節の extras、issue 1533）
   // パージで外れる部品（item.purge、issue #745）があれば、それを除いた姿（外れた後）も、付けた姿と同じ骨・床・高さで書き出す。
   // ゲームでは増加装甲の 2 機（shared/data.ts PLATE）だけが、付けた姿（PLATE_MODEL）と外れた姿（modelOf）の 2 つの模型を使う
   let purged = null;
   if (purges) {
     X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
     await X.applyUnit(purgedDoc(unitDoc()), { weaponHand: w.hand_r });
-    purged = (await X.exportNow(id, true, { frame })).glb;
+    purged = (await X.exportNow(id, true, { frame, axisGlow: axisGlowOf(paint) })).glb;
   }
   let form = null, midInfo = null;
   if (opt.form > 1) {
@@ -3011,7 +3012,7 @@ async function exportGame0(id, onStep, opt = {}) {
     // 除くと、その材質の形がまるごと半ばで差し替わり、決まりの違う部分まで形態 2 になる：issue 1377）
     const shrinkHidden = opt.form === 2 && hasOwnWhen(unitDoc());
     await X.applyUnit(bakeForm(unitDoc(), opt.form, blockBox, { shape: true, shrinkHidden, stretch: partStretch }), { weaponHand: w.hand_r });
-    form = (await X.exportNow(id, true, { frame, noMerge: joint, formWhen: formWhenOf(adj), formKind: formKindOf(adj, 2) })).glb;   // （変形の種類：issue 1036。ゲームは 'flyUp' の時に倒さない：issue 1201）   // （ゲームで形態 2 になる時：模型の xs 節の extras）
+    form = (await X.exportNow(id, true, { frame, noMerge: joint, formWhen: formWhenOf(adj), formKind: formKindOf(adj, 2), axisGlow: axisGlowOf(paint) })).glb;   // （変形の種類：issue 1036。ゲームは 'flyUp' の時に倒さない：issue 1201）   // （ゲームで形態 2 になる時：模型の xs 節の extras）
     // ジョイントで回る機体は、途中の形も焼いて形態 2 の模型に入れる（issue 1360 の 2、v2-midform.js）：ゲームの変形も軸の点の回りを大回りに回る
     // （window.__midFormOff = true で入れない：比べる用）
     const ks = joint && opt.form === 2 ? midKs(jointTurnMax(unitDoc())) : [];
@@ -3264,6 +3265,9 @@ $('#bGlb').onclick = async () => {
   } catch (e) { $('#gameOut').textContent = '書き出せませんでした：' + (e?.message ?? e); }
 };
 $('#paintTeam').onchange = e => { paint.team = e.target.checked; save(); };
+// AXIS 発動中の発光の色（issue 1533）：既定の赤と同じなら持たない（選んでいない機体と同じ書き出し）
+$('#paintAxis').oninput = e => { const c = String(e.target.value).toLowerCase(); if (c === AXIS_GLOW) delete paint.axisGlow; else paint.axisGlow = c; save(); };
+$('#paintAxisReset').onclick = () => { delete paint.axisGlow; $('#paintAxis').value = AXIS_GLOW; save(); };
 // 「チェックせずに書き出す」：付けたまま残す（このブラウザだけ。初めは外れている、issue 1427）
 try { $('#gameNoCheck').checked = localStorage.getItem('xsv2.nocheck') === '1'; } catch { /* storage blocked */ }
 $('#gameNoCheck').onchange = e => { try { localStorage.setItem('xsv2.nocheck', e.target.checked ? '1' : '0'); } catch { /* storage blocked */ } };
@@ -3815,7 +3819,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'a560818';
+const BUILD = '100d787';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
