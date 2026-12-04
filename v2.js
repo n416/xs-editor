@@ -27,7 +27,7 @@ import { initShare } from './v2-share.js';
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
-import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms } from './v2-forms.js';
+import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes } from './v2-weld.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix } from './partgeo.js';
@@ -1423,11 +1423,20 @@ function jointTurnMax(doc) {
  * つながったパーツ・ブロックはエディタの途中と同じ置き方（jointMidAt・blockJointAt）、ほかは 1 と 2 の間（itemFormAt・blockLerp）。
  * 遅れ（formDelay）は入れない：ゲームの形態の移り方は 1 つの進みで全部が動く。出さない（hide）は形態 2 のまま（形態 2 の模型と同じ三角形の並びにする）
  */
+/** パーツ id を置いた 1 個（向きが反転していない物から）の伸び S（v2-forms.js stretchOf。等倍・置いていなければ null）：
+ *  形態の印のある回す（pc.forms[n].seen、issue 1493）を書き出しで焼く時に、画面と同じ伸びで直す（bakeForm の opt.stretch） */
+function partStretch(id) {
+  const ix = items.map((_, i) => i).filter(i => items[i].part === id), i = ix.find(k => items[k].scal[0] > 0) ?? ix[0];
+  const g = i == null ? null : groups[i];
+  if (!g) return null;
+  g.updateWorldMatrix(true, false);
+  return stretchOf(g.matrixWorld);
+}
 function midDocAt(k) {
   const doc = unitDoc(), out = structuredClone(doc), memo = new Map(), kOf = () => k, D = Math.PI / 180;
-  const put = (o, f2, d) => {
+  const put = (o, f2, d, seen = false) => {
     const e = new THREE.Euler().setFromQuaternion(d.q, 'XYZ');
-    o.forms = { 2: { ...(f2.hide ? { hide: true } : {}), p: d.p.toArray(), r: [e.x / D, e.y / D, e.z / D] } };
+    o.forms = { 2: { ...(f2.hide ? { hide: true } : {}), p: d.p.toArray(), r: [e.x / D, e.y / D, e.z / D], ...(seen ? { seen: true } : {}) } };
   };
   doc.items.forEach((it, i) => {
     const f2 = formOf(it, 2);
@@ -1441,8 +1450,8 @@ function midDocAt(k) {
     pieces.forEach((pc, i) => {
       const f2 = formOf(pc, 2), o = out.userParts[id].pieces[i];
       if (!f2) { delete o.forms; return; }
-      const d = (pc.jt && blockJointAt(pieces, pc, 1, 2, kOf, cen, at)) || blockLerp(pc, 1, 2, k);
-      put(o, f2, d);
+      const jd = pc.jt && blockJointAt(pieces, pc, 1, 2, kOf, cen, at), d = jd || blockLerp(pc, 1, 2, k);
+      put(o, f2, d, !jd && !!f2.seen);   // （画面で見た回転の印：issue 1493。ジョイントで置くブロックには付けない）
       if (f2.color) o.forms[2].color = f2.color;
     });
   }
@@ -2956,7 +2965,7 @@ async function exportGame0(id, onStep, opt = {}) {
     // （部品・ブロックごとの決まりのある機体：形態 2 で出さない物も除かずに縮めて残す。三角形の並びを形態 1 と同じにして、ゲームが頂点ごとに別の進みで動かせるように。
     // 除くと、その材質の形がまるごと半ばで差し替わり、決まりの違う部分まで形態 2 になる：issue 1377）
     const shrinkHidden = opt.form === 2 && hasOwnWhen(unitDoc());
-    await X.applyUnit(bakeForm(unitDoc(), opt.form, blockBox, { shape: true, shrinkHidden }), { weaponHand: w.hand_r });
+    await X.applyUnit(bakeForm(unitDoc(), opt.form, blockBox, { shape: true, shrinkHidden, stretch: partStretch }), { weaponHand: w.hand_r });
     form = (await X.exportNow(id, true, { frame, noMerge: joint, formWhen: formWhenOf(adj), formKind: formKindOf(adj, 2) })).glb;   // （変形の種類：issue 1036。ゲームは 'flyUp' の時に倒さない：issue 1201）   // （ゲームで形態 2 になる時：模型の xs 節の extras）
     // ジョイントで回る機体は、途中の形も焼いて形態 2 の模型に入れる（issue 1360 の 2、v2-midform.js）：ゲームの変形も軸の点の回りを大回りに回る
     // （window.__midFormOff = true で入れない：比べる用）
@@ -2964,7 +2973,7 @@ async function exportGame0(id, onStep, opt = {}) {
     const mids = [];
     for (const k of ks) {
       X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
-      await X.applyUnit(bakeForm(midDocAt(k), 2, blockBox, { shape: true }), { weaponHand: w.hand_r });
+      await X.applyUnit(bakeForm(midDocAt(k), 2, blockBox, { shape: true, stretch: partStretch }), { weaponHand: w.hand_r });
       mids.push(b64bytes((await X.exportNow(id, true, { frame, noMerge: true })).glb));
     }
     if (joint) {
@@ -3761,7 +3770,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'f696482';
+const BUILD = 'fffc5fb';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

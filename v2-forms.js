@@ -5,6 +5,7 @@
 // 切り替えは FORM_MS かけて、位置・向き・色を間でつなぎ、出す／出さないは大きさで（出さない側は 0 まで縮む）。
 // 画面の形（v2.js が作るメッシュ。userData.pc がブロック）に重ねるだけで、ブロックの形・置き方のデータは変えない。
 import * as THREE from 'three';
+import { tfMatrix, tfFromMatrix } from './partgeo.js';
 
 export const FORM_MAX = 4;
 export const FORM_MS = 700;
@@ -69,8 +70,31 @@ const _c = new THREE.Vector3(), _mid = new THREE.Vector3(), _v = new THREE.Vecto
 function look(pc, n, mirrored, q) {
   const f = formOf(pc, n), p = f?.p ?? [0, 0, 0], r = f?.r ?? [0, 0, 0];
   q.setFromEuler(_e.set(r[0] * D, (mirrored ? -r[1] : r[1]) * D, (mirrored ? -r[2] : r[2]) * D, 'XYZ'));
-  return { p: new THREE.Vector3(mirrored ? -p[0] : p[0], p[1], p[2]), s: f?.hide ? 0 : 1, color: f?.color ?? null };
+  return { p: new THREE.Vector3(mirrored ? -p[0] : p[0], p[1], p[2]), s: f?.hide ? 0 : 1, color: f?.color ?? null, seen: !!f?.seen && r.some(v => v) };
 }
+// 形態の「回す」を画面で見た回転にする印（issue 1493 の再オープン、しゃりんさん「形態の「回す」だけでなく…同じ形状を保ったままパーツを回転させられるように」）：
+//   pc.forms[n].seen = true。縦横で違う倍率に置いたパーツの中では、パーツの座標で回すと伸びが後から掛かって画面でゆがむ。印のある形態の回すは、
+//   置いたパーツの伸び S（極分解 L = R·S の S）で S⁻¹·回転·S にして掛け、画面では形を変えずに回る（パーツエディタのつまみ・数値の回転と同じ：v2-partedit.js seenMove）。
+//   パーツエディタで回すを打った形態にだけ付く。前に作った機体の形態（印なし）は前のまま [依頼主 2026-12-04「打ち直した物だけ画面の回転」]。
+//   ジョイントにつながったブロック（ジョイントで置く）には使わない
+/** 行列 m の線形の部分 L を極分解した L = R·S の S（対称、平行移動なしの Matrix4）。等倍（S が k·単位行列）なら null */
+export function stretchOf(m) {
+  const e = m.elements, L = [[e[0], e[4], e[8]], [e[1], e[5], e[9]], [e[2], e[6], e[10]]];
+  // 極分解：R ← (R + R⁻ᵀ) / 2 をくり返すと、直交の R に寄る（鏡に映した置き方でも、行列式 −1 の R に寄る）
+  const inv3 = a => { const v = new THREE.Matrix3().set(...a.flat()).invert().elements; return [[v[0], v[3], v[6]], [v[1], v[4], v[7]], [v[2], v[5], v[8]]]; };
+  let R = L.map(r => r.slice());
+  for (let it = 0; it < 60; it++) {
+    const Ri = inv3(R), N = R.map((r, i) => r.map((v, j) => (v + Ri[j][i]) / 2));
+    const d = Math.max(...N.flat().map((v, k) => Math.abs(v - R.flat()[k]))); R = N;
+    if (d < 1e-13) break;
+  }
+  const S = [0, 1, 2].map(i => [0, 1, 2].map(j => R[0][i] * L[0][j] + R[1][i] * L[1][j] + R[2][i] * L[2][j])).map((r, i, A) => r.map((v, j) => (v + A[j][i]) / 2));
+  const k = (Math.abs(S[0][0]) + Math.abs(S[1][1]) + Math.abs(S[2][2])) / 3 || 1;
+  if (S.every((r, i) => r.every((v, j) => Math.abs(v - (i === j ? k : 0)) < 1e-6 * k))) return null;
+  return new THREE.Matrix4().set(S[0][0], S[0][1], S[0][2], 0, S[1][0], S[1][1], S[1][2], 0, S[2][0], S[2][1], S[2][2], 0, 0, 0, 0, 1);
+}
+/** 回り W（パーツの座標、Matrix4）を、伸び S のパーツの中で画面で見た回りに直す：S⁻¹·W·S（W を書き換えて返す） */
+const seenTurn = (W, S) => W.premultiply(S.clone().invert()).multiply(S);
 /** ミラーの写しか（ミラーのブロックは、写しが 1 つおきに入る：partgeo.js instances） */
 const mirroredMesh = o => !!o.userData.pc?.mirror && (o.userData.inst ?? 0) % 2 === 1;
 
@@ -119,6 +143,7 @@ export function keepBase(o) { o.userData.fb = { p: o.position.clone(), q: o.quat
 // still(pc)：形態 1 のままにするブロックか（「条件を選んで見る」で、選んだ条件では形態 2 にならないブロック：issue 1377。null は全部動かす）
 export function showForms(roots, from0, to0, t, baseMat, opAt = null, jointAt = null, still = null) {
   const kOf = pc => ease(Math.min(1, Math.max(0, t - formDelayOf(pc) / FORM_MS)));
+  const stretch = new Map(), stretchAt = par => { if (!stretch.has(par)) { par.updateWorldMatrix(true, false); stretch.set(par, stretchOf(par.matrixWorld)); } return stretch.get(par); };
   for (const root of roots) root.traverse(o => {
     if (!o.isMesh || !o.userData.pc) return;
     const fb = o.userData.fb ?? (keepBase(o), o.userData.fb), pc = o.userData.pc;
@@ -129,6 +154,7 @@ export function showForms(roots, from0, to0, t, baseMat, opAt = null, jointAt = 
     const live = !!opAt && !(from === 1 && to === 1), o1 = live ? opAt(o, 1) : null;
     const oa = live ? opAt(o, from) : null, ob = live ? opAt(o, to) : null, opDiff = live && (oa !== o1 || ob !== o1);
     const plain = (!pc.forms && !opDiff) || (from === 1 && to === 1);
+    if (!o.matrixAutoUpdate && o.userData.formSeen) { o.matrixAutoUpdate = true; o.userData.formSeen = false; }   // （画面で見た回し方で置いていた行列を外す）
     if (plain) {
       if (o.userData.formed) { o.position.copy(fb.p); o.quaternion.copy(fb.q); o.scale.copy(fb.s); o.material = baseMat(o); o.userData.formed = false; }
       return;
@@ -153,6 +179,16 @@ export function showForms(roots, from0, to0, t, baseMat, opAt = null, jointAt = 
     o.quaternion.copy(fb.q).multiply(_q);
     o.scale.copy(fb.s).multiplyScalar(Math.max(sc, 1e-4));
     o.position.copy(C).add(_w.copy(a.p).lerp(b.p, k)).sub(_v.copy(_c).multiply(o.scale).applyQuaternion(o.quaternion));
+    // 印のある回す（上の seen）：縦横で違う倍率に置いたパーツの中なら、回りを画面で見た回りに直した行列で置く（位置・向き・拡大では表せない）。
+    // 行列 = 真ん中 C を (C + ずらす) へ · S⁻¹·W·S · 縮める · C を原点へ · 形態 1 の置き方（W = fb.q·q·fb.q⁻¹：今までの回り方をパーツの座標で書いた物）
+    const S = !jm && (a.seen || b.seen) && o.parent ? stretchAt(o.parent) : null;
+    if (S) {
+      const Rf = new THREE.Matrix4().makeRotationFromQuaternion(fb.q), W = Rf.clone().multiply(new THREE.Matrix4().makeRotationFromQuaternion(_q)).multiply(Rf.clone().invert());
+      const s2 = Math.max(sc, 1e-4), to = _w.copy(C).add(_v.copy(a.p).lerp(b.p, k));
+      o.matrix.makeTranslation(to.x, to.y, to.z).multiply(seenTurn(W, S)).multiply(new THREE.Matrix4().makeScale(s2, s2, s2))
+        .multiply(new THREE.Matrix4().makeTranslation(-C.x, -C.y, -C.z)).multiply(new THREE.Matrix4().compose(fb.p, fb.q, fb.s));
+      o.matrixAutoUpdate = false; o.matrixWorldNeedsUpdate = true; o.userData.formSeen = true;
+    }
     // 色：どちらかの形態が色を変えるとき、このメッシュだけの材質の写しに間の色を入れる
     const m0 = baseMat(o);
     if (a.color || b.color) {
@@ -196,7 +232,7 @@ function seeAs(m, see, op) {
 const HIDE_S = 0.01;
 export function bakeForm(doc, n, boxOf, opt = {}) {
   const out = structuredClone(doc), M = new THREE.Matrix4(), T = new THREE.Matrix4(), c = new THREE.Vector3(), q = new THREE.Quaternion();
-  for (const def of Object.values(out.userParts ?? {})) {
+  for (const [id, def] of Object.entries(out.userParts ?? {})) {
     if (!Array.isArray(def?.pieces)) continue;
     if (!opt.shrinkHidden) def.pieces = def.pieces.filter(pc => !formOf(pc, n)?.hide);
     for (const pc of def.pieces) {
@@ -210,7 +246,21 @@ export function bakeForm(doc, n, boxOf, opt = {}) {
       const pos = pc.pos ?? [0, 0, 0];
       boxOf(pc).getCenter(c).sub(new THREE.Vector3(...pos));
       q.setFromEuler(_e.set(r[0] * D, r[1] * D, r[2] * D, 'XYZ'));
-      M.makeTranslation(c.x + p[0], c.y + p[1], c.z + p[2]).multiply(T.makeRotationFromQuaternion(q)).multiply(new THREE.Matrix4().makeScale(s, s, s)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+      // 印のある回す（seen、issue 1493）：置いたパーツの伸び S（opt.stretch(パーツの id)。画面の showForms と同じ）で S⁻¹·R·S にする（ジョイントにつながったブロックは除く）
+      const S = f.seen && !pc.jt && r.some(v => v) ? opt.stretch?.(id) ?? null : null;
+      T.makeRotationFromQuaternion(q); if (S) seenTurn(T, S);
+      M.makeTranslation(c.x + p[0], c.y + p[1], c.z + p[2]).multiply(T).multiply(new THREE.Matrix4().makeScale(s, s, s)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+      if (S) {
+        // （回りがつぶれを持つ：面で囲った形は面を行列で写し、置き方を持つ形は拡大の前の回転 pre も使って置き方にする）
+        if (Array.isArray(pc.planes) && !pc.tf) {
+          const Li = new THREE.Matrix3().setFromMatrix4(M).invert().transpose(), t = new THREE.Vector3().setFromMatrixPosition(M);
+          pc.planes = pc.planes.map(pl => {
+            const nr = new THREE.Vector3(pl[0], pl[1], pl[2]).applyMatrix3(Li), l = nr.length() / Math.hypot(pl[0], pl[1], pl[2]) || 1;
+            return [nr.x / l, nr.y / l, nr.z / l, (pl[3] + nr.dot(t)) / l, ...pl.slice(4)];
+          });
+        } else pc.tf = tfFromMatrix(M.clone().multiply(tfMatrix(pc.tf)), pc.tf);
+        continue;
+      }
       if (Array.isArray(pc.planes) && !pc.tf) {
         // 面 n·x ≤ d → (R n)·x' ≤ s (d − n·c) + (R n)·(c + p)（s：縮める割合。ふだんは 1）
         const cp = new THREE.Vector3(c.x + p[0], c.y + p[1], c.z + p[2]);

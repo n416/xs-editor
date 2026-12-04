@@ -968,7 +968,11 @@ export function initPartEdit(ctx) {
       el.oninput = () => {
         const now = { p: vec('fp'), r: vec('fr') }, dp = now.p.map((v, a) => v - was.p[a]), dr = now.r.map((v, a) => v - was.r[a]);
         const add = (v, dv) => v.map((x, a) => Math.round((x + dv[a]) * 1e6) / 1e6);
-        apply(p => { const f = formOf(p, ctx.form()) ?? {}; return p === pc ? { p: now.p, r: now.r } : { p: add(f.p ?? [0, 0, 0], dp), r: add(f.r ?? [0, 0, 0], dr) }; });
+        // 回すを打ったら、その形態に「画面で見た回転」の印 seen を付ける（縦横で違う倍率のパーツの中でも形を変えずに回る。v2-forms.js look、
+        // issue 1493 の再オープン [依頼主 2026-12-04「打ち直した物だけ画面の回転」]）。前に作った形態（印なし）は、回すを打ち直すまで前のまま
+        const turned = dr.some(v => v);
+        const mark = r => (turned ? { seen: r.some(v => v) || null } : {});
+        apply(p => { const f = formOf(p, ctx.form()) ?? {}; if (p === pc) return { p: now.p, r: now.r, ...mark(now.r) }; const r = add(f.r ?? [0, 0, 0], dr); return { p: add(f.p ?? [0, 0, 0], dp), r, ...mark(r) }; });
         was = now;
       };
       el.onchange = () => commit();
@@ -1056,16 +1060,34 @@ export function initPartEdit(ctx) {
         const next = rot.slice(); next[a] = v;
         const Ro = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rot[0] * D2R, rot[1] * D2R, rot[2] * D2R, 'XYZ'));
         const Rn = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(next[0] * D2R, next[1] * D2R, next[2] * D2R, 'XYZ'));
-        const M = Rn.multiply(Ro.invert()), c2 = boxOf(pc).getCenter(new THREE.Vector3());
-        const pl = planesOf(cornersOf(pc.planes).map(p => new THREE.Vector3(...p).sub(c2).applyMatrix4(M).add(c2).toArray()));
+        // 画面で見た回転に直して（seenMove）角に掛ける：縦横で違う倍率に置いたパーツの中でも、回した形がゆがまない
+        // （issue 1493 の再オープン、しゃりんさん「数値入力でも歪ませず、同じ形状を保ったままパーツを回転させられるように」。つまみは issue 1407 で直っていた）
+        const c2 = boxOf(pc).getCenter(new THREE.Vector3());
+        const M = seenMove(new THREE.Matrix4().makeTranslation(c2.x, c2.y, c2.z).multiply(Rn.multiply(Ro.invert())).multiply(new THREE.Matrix4().makeTranslation(-c2.x, -c2.y, -c2.z)), c2);   // （真ん中 c2 のまわりに）
+        const pl = planesOf(cornersOf(pc.planes).map(p => new THREE.Vector3(...p).applyMatrix4(M).toArray()));
         if (pl) { pc.planes = pl; rot[a] = v; }
       }));
       html.push(row3('中心', ['c0', 'c1', 'c2'], step), row3('大きさ', ['z0', 'z1', 'z2'], step), row3('回転', ['t0', 't1', 't2'], 5),
         '<div class="hint">3 つの欄は 左右・上下・前後（パーツの座標）。回転は度で、x・y・z の軸の回りに、ブロックの真ん中で回す。この形は向きを角に焼き込んで持つので、回転の欄は今の向きからの角度（ほかのブロックを選ぶ・つまみで動かすと 0 に戻る）。3D のつまみ（E）でも回せる</div>');
     } else {
       const tf = (pc.tf ??= { p: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1] });
-      for (const [k, n] of [['p', 'p'], ['r', 'r'], ['s', 's']]) [0, 1, 2].forEach(a => bind(n + a, () => tf[k][a], v => { if (k === 's' && Math.abs(v) < 1e-4) return; pc.tf[k][a] = v; }));
-      html.push(row3('位置', ['p0', 'p1', 'p2'], step), row3('回転', ['r0', 'r1', 'r2'], 5), row3('拡大', ['s0', 's1', 's2'], 0.05), '<div class="hint">3 つの欄は 左右・上下・前後（パーツの座標）。回転は度</div>');
+      // 縦横で違う倍率に置いたパーツの中（issue 1493 の再オープン）：置き方の回転を直に変えると、パーツの座標で回ってから伸びが掛かり、画面でゆがむ。
+      // そこでは回転の欄を、面で囲った形と同じ「この欄を開いてから回した角度」にし、打つたびに前の角度からの差を、画面で見た回転に直して（seenMove）
+      // 置き方の原点のまわりに掛ける。位置・回転・拡大で表せないつぶれは pre に持つ（つまみの回し方と同じ） [依頼主 2026-12-04「今の向きからの角度」]
+      const seen = !seatEven(), rot = [0, 0, 0], D2R = Math.PI / 180;
+      for (const [k, n] of [['p', 'p'], ['r', 'r'], ['s', 's']]) [0, 1, 2].forEach(a => bind(n + a, () => (seen && k === 'r' ? rot[a] : tf[k][a]), v => {
+        if (k === 's' && Math.abs(v) < 1e-4) return;
+        if (!(seen && k === 'r')) { pc.tf[k][a] = v; return; }
+        const next = rot.slice(); next[a] = v;
+        const Ro = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rot[0] * D2R, rot[1] * D2R, rot[2] * D2R, 'XYZ'));
+        const Rn = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(next[0] * D2R, next[1] * D2R, next[2] * D2R, 'XYZ'));
+        const o = new THREE.Vector3(...pc.tf.p);
+        const M = seenMove(new THREE.Matrix4().makeTranslation(o.x, o.y, o.z).multiply(Rn.multiply(Ro.invert())).multiply(new THREE.Matrix4().makeTranslation(-o.x, -o.y, -o.z)), o);
+        pc.tf = roundTf(tfFromMatrix(M.multiply(tfMatrix(pc.tf)), pc.tf));
+        rot[a] = v;
+      }));
+      html.push(row3('位置', ['p0', 'p1', 'p2'], step), row3('回転', ['r0', 'r1', 'r2'], 5), row3('拡大', ['s0', 's1', 's2'], 0.05),
+        `<div class="hint">3 つの欄は 左右・上下・前後（パーツの座標）。回転は度${seen ? '。このパーツは縦横で違う倍率に置いてあるので、回転の欄は今の向きからの角度（画面で見た x・y・z の軸の回りに、形を変えずに回す。ほかのブロックを選ぶ・つまみで動かすと 0 に戻る）' : ''}</div>`);
     }
     // 種類ごとの形
     if (kind === 'hull') {
