@@ -59,12 +59,28 @@ export const PIVOTS = [
     { key: 'fore_' + s, label: 'ひじ', s, game: ['forearm_' + s, 'elbow_' + s] },
     // 2 重関節の節だけ（issue 1390、WonD さん 2026-11-30）：節（上の軸 P1）の位置を、ひじ・ひざのずらしの上にさらに足す。節の部品がある側（hasLink）だけ欄に出す
     { key: 'elbow_' + s, label: 'ひじの節', s, link: 'elbow', game: ['elbow_' + s] },
+    // 手首（WonD さん 2026-12-05「骨の原点調整に手首がない」）：模型に手首の骨は無く、ゲームが読んだ時に手首の骨を足す（client/src/wristbone.ts
+    // addWristBones：モーションの手首の回しの中心。手の部品と手に持つ物はここを中心に回る）。動かした側だけ、書き出しが前腕の骨の下に節 wrist_* を
+    // 置き（xsengine.js buildGameModel）、ゲームはその位置を手首の骨にする。握る所（hand_r）と置いたパーツは動かない。エディタの動きに手首は無い
+    { key: 'wrist_' + s, label: '手首', s, wrist: true, game: ['wrist_' + s] },
     { key: 'leg_' + s, label: '股', s, game: ['leg_' + s] },
     { key: 'shin_' + s, label: 'ひざ', s, game: ['shin_' + s, 'knee_' + s] },
     { key: 'knee_' + s, label: 'ひざの節', s, link: 'knee', game: ['knee_' + s] },
     { key: 'foot_' + s, label: '足首', s, game: ['foot_' + s] },
   ]),
 ];
+/**
+ * ゲームの手首の骨の決め方（client/src/wristbone.ts と同じ）：書き出す部品の名前（xsengine.js pieceLabel）で、「腕・前腕（…）・手首」の部品の
+ * 頂点の真ん中。無ければ「腕・手（…）」の部品の頂点のうち、ひじ（前腕の骨の所）にいちばん近い物。
+ */
+export const WRIST_LABEL = /^腕・前腕.*・手首/, HAND_LABEL = /^腕・手[（(]/;
+/** 頂点の並び（[x, y, z] の Vector3 の配列）の組 { wrist, hand } と、ひじ → 手首の回る中心（無ければ null） */
+export function wristCentre({ wrist, hand }, elbow) {
+  if (wrist.length) return wrist.reduce((a, v) => a.add(v), new THREE.Vector3()).multiplyScalar(1 / wrist.length);
+  let best = null, d = Infinity;
+  for (const v of hand) { const e = v.distanceToSquared(elbow); if (e < d) { d = e; best = v; } }
+  return best ? best.clone() : null;
+}
 /** 骨の原点のずらし（adj.pivot）を、ゲーム用の書き出しの骨の名前ごとに → { arm_l: [dx, dy, dz], ... }（0 の骨は入れない。節は、ひじ・ひざの分と節だけの分の和） */
 export function pivotOffsets(adj = {}) {
   const out = {}, P = adj.pivot ?? {};
@@ -156,6 +172,8 @@ export function orbNumbers(items) {
   return out;
 }
 const HALF_LABEL = { upper: '胸', back: '背', arm: '腕', leg: '脚', lower: '腰' };
+/** 書き出す部品の名前（bodyParts の name、飾りでない物）：置いたパーツ it・その形 def・ブロック pc。自由な部品はブロックの名前のまま（freeParts） */
+export const blockLabel = (it, def, pc) => (def.free ? String(pc.name ?? '部品') : `${HALF_LABEL[halfOf(it.part)]}・${it.name ?? def.name}・${pc.name}`);
 const r5 = v => Math.round(v * 1e5) / 1e5;
 /** 武器の飾り（def.deco、unitparts.js）の書き出す名前：書き出し（xsengine.js）が名前で決める扱い（銃・バズーカ・弾の出る所・右手・噴射口・爪・首・大砲・光る所…）に
  *  当たる言葉を ◇ に替える（飾りは見た目だけ。武器の名前のままだと、ゲームの銃や右手の点と取り違えられる） */

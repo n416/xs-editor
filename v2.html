@@ -356,11 +356,11 @@
   <details class="asm" id="pivotBox">
     <summary>骨の原点<span>骨が回る中心を、骨ごとに動かす</span></summary>
     <div class="pose"><span>骨</span><select id="pivotBone"></select><span></span></div>
-    <label class="chk" title="左右のある骨（肩・ひじ・股・ひざ・足首）で、反対側の同じ骨も鏡に（左右は逆向きに、上下・前後は同じだけ）動かす"><input type="checkbox" id="pivotMirror" checked>反対側の同じ骨も、鏡に動かす</label>
+    <label class="chk" title="左右のある骨（肩・ひじ・手首・股・ひざ・足首）で、反対側の同じ骨も鏡に（左右は逆向きに、上下・前後は同じだけ）動かす"><input type="checkbox" id="pivotMirror" checked>反対側の同じ骨も、鏡に動かす</label>
     <div class="pose piv"><span>左右</span><input type="range" id="pivX" min="-30" max="30" step="0.5" value="0"><input type="number" id="pivXn" step="0.5" value="0"></div>
     <div class="pose piv"><span>上下</span><input type="range" id="pivY" min="-30" max="30" step="0.5" value="0"><input type="number" id="pivYn" step="0.5" value="0"></div>
     <div class="pose piv"><span>前後</span><input type="range" id="pivZ" min="-30" max="30" step="0.5" value="0"><input type="number" id="pivZn" step="0.5" value="0"></div>
-    <div class="hint">cm（1 cm = 0.01。機体の全高は 300）。左右は機体の左へ正、上下は上へ正、前後は前へ正。置いたパーツは動かず、その骨が回る中心（橙の印）だけが動く。寸法の調整で決まった位置からのずらしで、「動かして確かめる」の動き・チェック・保存・みんなの機体・ゲーム用の書き出し（骨の位置）に入る。数の欄は ±30 cm より先も打てる</div>
+    <div class="hint">cm（1 cm = 0.01。機体の全高は 300）。左右は機体の左へ正、上下は上へ正、前後は前へ正。置いたパーツは動かず、その骨が回る中心（橙の印）だけが動く。寸法の調整で決まった位置からのずらしで、「動かして確かめる」の動き・チェック・保存・みんなの機体・ゲーム用の書き出し（骨の位置）に入る。数の欄は ±30 cm より先も打てる。手首は、ゲームでモーションの手首を回した時に手と持った物が回る中心（握る所・持った武器の位置は動かない。「動かして確かめる」に手首の動きは無い）</div>
     <div class="hint" id="pivotNow"></div>
     <div class="bar"><button class="small" id="bPivotReset">この骨を元に戻す</button><button class="small" id="bPivotAll">全部の骨を元に戻す</button></div>
     <label class="chk"><input type="checkbox" id="pivotMark" checked>選んだ骨の回る中心に印を出す</label>
@@ -427,6 +427,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=100d787"></script>
+<script type="module" src="./v2.js?v=0925570"></script>
 </body>
 </html>

@@ -15,7 +15,7 @@ import { hull2, pushAngle } from './skirtpush.js';
 import { doubleJoint, ELBOW_AXES, KNEE_AXES, BEND } from './doublejoint.js';
 import { MESHES, ensureMeshes, applyJoints, meshGeometry, IMPORT_BONES } from './meshparts.js';
 import { registerUnit, unitParts } from './unitparts.js';
-import { bodyParts, register, byId, pivotOffsets } from './bodyparts.js';
+import { bodyParts, register, byId, pivotOffsets, WRIST_LABEL, HAND_LABEL, wristCentre } from './bodyparts.js';
 
 const deg = THREE.MathUtils.degToRad;
 
@@ -767,6 +767,22 @@ function autoNozzles(pieces) {
 export const MOUTH_NODE = { muzzle: 'muzzle', arm: 'arm_muzzle', head: 'mouth_head', chest: 'mouth_chest', belly: 'mouth_belly', shoulder: 'mouth_shoulder', back: 'mouth_back', shield: 'mouth_shield', leg: 'mouth_leg' };
 // （脚 leg：脚の武器の口、左右 1 つずつ。節はほかの口と同じくそのブロックの骨（すね shin_l / shin_r など）の子で、脚の動きと一緒に動く。issue 1435）
 const MOUTH_SIDED = new Set(['arm', 'head', 'shoulder', 'back', 'leg']);
+/** where the game turns side s's wrist (editor space; client/src/wristbone.ts): the middle of the corners of the parts 「腕・前腕（…）・手首」 on
+ *  that forearm, else the corner of its 「腕・手（…）」 parts nearest the elbow (corners shared as the export welds them); with neither (a hand
+ *  of another shape: the game has no wrist bone and turns what is held about the hand), the hand's point (the left one mirrored) */
+function wristAt(pieces, s, elbow, handR) {
+  const sets = { wrist: new Map(), hand: new Map() }, fore = 'forearm_' + s, v = new THREE.Vector3();
+  for (const pc of pieces) {
+    if (pc.bone !== fore) continue;
+    const label = pieceLabel(pc), into = HAND_LABEL.test(label) ? sets.hand : WRIST_LABEL.test(label) ? sets.wrist : null;
+    if (!into) continue;
+    const pos = pc.geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i); into.set(`${Math.round(v.x * 1e5)},${Math.round(v.y * 1e5)},${Math.round(v.z * 1e5)}`, v.clone()); }
+  }
+  const c = wristCentre({ wrist: [...sets.wrist.values()], hand: [...sets.hand.values()] }, elbow);
+  if (c) return c;
+  return handR ? new THREE.Vector3(s === 'r' ? handR.x : -handR.x, handR.y, handR.z) : null;
+}
 // attachment points (editor space) found from part names; each rides on the bone of the part it comes from
 /** the right hand's middle as a unit's parts gave it (applyBody's anchors.hand_r; none for a model loaded as parts) */
 let unitHand = null;
@@ -1469,6 +1485,18 @@ function buildGameModel(opt = {}) {
     const n = new THREE.Bone(); n.name = name;
     n.position.copy(toGame(a.pos, floor).sub(toGame(at[a.bone], floor)));
     bones[a.bone].add(n);
+  }
+  // 手首 (骨の原点, WonD さん 2026-12-05): only on a side whose wrist was moved, a node wrist_<s> under the forearm where the game's wrist bone
+  // turns (client/src/wristbone.ts addWristBones takes it over the one it finds itself). Where it would find it (wristAt) plus the shift; the
+  // grip (hand_r) and the parts stay. A unit not moved is written as before
+  for (const s of ['l', 'r']) {
+    const d = pivotOff['wrist_' + s], fore = 'forearm_' + s;
+    if (!d || !bones[fore]) continue;
+    const w = wristAt(lods[0], s, at[fore], attach.hand_r?.pos);
+    if (!w) continue;
+    const n = new THREE.Bone(); n.name = 'wrist_' + s;
+    n.position.copy(toGame(w.add(new THREE.Vector3(d[0], d[1], d[2])), floor).sub(toGame(at[fore], floor)));
+    bones[fore].add(n);
   }
   // nozzles: a bone at each one's mouth, its -Y the way it blows, its radius in its extras (client/src/models.ts puts a
   // flame on each)

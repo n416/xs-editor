@@ -42,7 +42,7 @@ import { autoFix } from './v2-autofix.js';
 import { P, XH, XL, YH, YL, ZH, ZL, box } from './xsasm-lib.js';
 import { JET_R, JET, FX_KINDS, FX_WHEN, FX_N, FX_S, fxOf, STOW_KINDS } from './parts/back/jetshield.js';
 import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, blockLerp, syncBlockJoints, makeJointLinks, jointRowMarks, dropJoint } from './v2-joints.js';
-import { byId, register, boneOf as boneOf0, SIDED, sideOf, hasLink as hasLinkIn, bodyParts, fitItem, jointsOf, kneeAxesOf, SEG, ADJ0, adjSide, SIDE_KEYS, PIVOTS } from './bodyparts.js';
+import { byId, register, boneOf as boneOf0, SIDED, sideOf, hasLink as hasLinkIn, bodyParts, fitItem, jointsOf, kneeAxesOf, SEG, ADJ0, adjSide, SIDE_KEYS, PIVOTS, WRIST_LABEL, HAND_LABEL, wristCentre, blockLabel } from './bodyparts.js';
 
 const $ = s => document.querySelector(s);
 const D = Math.PI / 180;
@@ -1721,6 +1721,27 @@ $('#adjSide').onchange = showAdj;
 /** エディタの関節の入れ物：骨の原点の key → 動かす入れ物（2 重関節の節は下の骨と一緒に。肩アーマーの骨は applyPose が肩に付ける） */
 const pivotJoints = key => { const [b, s] = key.split('_');
   return { head: [headJ], torso: [torsoJ], arm: [armJ[s]], fore: [foreJ[s], elbowJ[s]], elbow: [elbowJ[s]], leg: [legJ[s]], shin: [shinJ[s], kneeJ[s]], knee: [kneeJ[s]], foot: [footJ[s]] }[b] ?? []; };
+/** 手首（エディタの動きに手首の関節は無い）：ゲームが手首の骨を置く所（xsengine.js wristAt と同じ決め方）を、前腕の入れ物の中の座標（立った姿の体の座標）で。
+ *  骨の原点のずらしは足さない。手首の部品も手も無ければ、右手の中心（左は鏡）、それも無ければ null */
+function wristRest(s) {
+  const J = foreJ[s], sets = { wrist: new Map(), hand: new Map() }, v = new THREE.Vector3();
+  root.updateMatrixWorld(true);
+  const toIn = J.inner.matrixWorld.clone().invert();
+  J.inner.traverse(o => {
+    if (!o.isMesh || !o.userData.pc || !o.userData.def || !o.visible) return;
+    const it = items[o.userData.index], label = it ? blockLabel(it, o.userData.def, o.userData.pc) : '';
+    const into = HAND_LABEL.test(label) ? sets.hand : WRIST_LABEL.test(label) ? sets.wrist : null;
+    if (!into) return;
+    const pos = o.geometry.attributes.position, M = toIn.clone().multiply(o.matrixWorld);
+    for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(M); into.set(`${Math.round(v.x * 1e5)},${Math.round(v.y * 1e5)},${Math.round(v.z * 1e5)}`, v.clone()); }
+  });
+  const c = wristCentre({ wrist: [...sets.wrist.values()], hand: [...sets.hand.values()] }, new THREE.Vector3(...J.at));
+  if (c) return c.toArray();
+  const h = handNow();
+  return h ? [s === 'r' ? h[0] : -h[0], h[1], h[2]] : null;
+}
+/** 骨の原点の手首の点（ずらしを足した、前腕の入れ物の中の座標）。決められなければ null */
+const wristPivot = s => { const w = wristRest(s), d = pivotOf('wrist_' + s); return w ? w.map((v, i) => round(v + d[i], 5)) : null; };
 const pivotOf = key => { const d = adj.pivot?.[key]; return Array.isArray(d) ? d.map(v => +v || 0) : [0, 0, 0]; };
 /** その骨の原点を、今の機体で動かせるか：2 重関節の節（issue 1390）は、その側に節の部品がある時だけ */
 const pivotUsable = b => !b.link || hasLink(b.link, b.s);
@@ -1772,9 +1793,14 @@ $('#bPivotAll').onclick = () => { adj = { ...adj }; delete adj.pivot; showPivot(
 const pivotMark = new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 10), new THREE.MeshBasicMaterial({ color: 0xff9a3c, depthTest: false, transparent: true, opacity: 0.9 }));
 pivotMark.renderOrder = 999; pivotMark.raycast = () => {};
 function showPivotMark() {
-  const j = pivotJoints($('#pivotBone').value)[0], on = $('#pivotMark').checked && $('#pivotBox').open && !!j;
+  const key = $('#pivotBone').value, [b, s] = key.split('_');
+  // （手首は関節の入れ物が無いので、前腕の入れ物の中に、ゲームが手首の骨を置く所へ）
+  const w = b === 'wrist' ? wristPivot(s) : null, j = b === 'wrist' ? (w ? foreJ[s] : null) : pivotJoints(key)[0];
+  const on = $('#pivotMark').checked && $('#pivotBox').open && !!j;
   if (!on) { pivotMark.parent?.remove(pivotMark); return; }
-  if (pivotMark.parent !== j.outer) j.outer.add(pivotMark);
+  const at = w ? j.inner : j.outer;
+  if (pivotMark.parent !== at) at.add(pivotMark);
+  if (w) pivotMark.position.set(...w); else pivotMark.position.set(0, 0, 0);
 }
 $('#pivotMark').onchange = showPivotMark;
 $('#pivotBox').addEventListener('toggle', showPivotMark);
@@ -3819,7 +3845,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '100d787';
+const BUILD = '0925570';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -3983,7 +4009,7 @@ save();
 showUnitName();
 requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
-window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => pivotJoints(k).map(j => j.at.slice()), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); } };
+window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null };
 // ?unit=<機体ファイル（この画面からの相対パス）>：開いたときにその機体を読み込む（試作を見せる用。&save=<名前> を付けると「つづきから」の保存を別の場所にする）
 {
   const u = new URLSearchParams(location.search).get('unit');
