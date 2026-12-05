@@ -26,6 +26,8 @@ const mouthRow = pc => `<div class="row"><label>武器の口</label><select id="
   <div class="hint">その種類の武器を撃つと、弾やビームがこのブロックの真ん中から出る（ゲーム用に書き出した形で）。決まるのは出る場所だけで、武器の種類と強さは機体の種別で決まる。左右のある口（腕・頭・肩・ミサイル）は、ブロックが機体のどちら側にあるかで左右が決まる</div>`;
 /** 「パージで外れる」（ブロックの印 pc.purge。v2-forms.js purgedDoc）：check は右の欄のチェックの作り方 */
 const purgeRow = check => check('パージで外れる（増加装甲の機体のスキンで、パージした後の姿から除く）', 'purge', 'ゲームでパージした時に、このブロックだけが外れる（増加装甲を付けて出る XS のスキンで使う。ほかの XS では何も起きない）。置いたパーツを丸ごと外すのは、右の「置いたパーツ」の「パージで外れる」。外れた後の姿は、パーツエディタを閉じて 3D の上の「パージ後を見る」で見られる');
+/** 「特殊システムの発動で外れる」（ブロックの印 pc.sysPurge、issue 1546。v2-forms.js sysPurgedDoc・unitparts.js が頂点の印 roman の 8 にする） */
+const sysPurgeRow = check => check('特殊システムの発動で外れる（AXIS の発動・飛行形態に入った時）', 'sysPurge', 'ゲームで特殊システムを発動した時に、このブロックだけが今の姿勢のまま外れて落ち、その出撃の間は戻らない（AXIS も飛行形態も無い XS では何も起きない）。置いたパーツを丸ごと外すのは、右の「置いたパーツ」の欄の「特殊システムの発動で外れる」。外れた後の姿は機体の画面の「発動後を見る」で見られる');
 /** 「色の役」の選択肢。塗らないブロック（武器の飾りの役 keep・光って当たりの無いブロック・透けるブロック）は「塗らない」を選んだ形で出す。
  *  前はどの役も選ばれていない形で、画面には先頭の「主装甲」が出て、そこで「主装甲」を選んでも変わった事にならず色が変わらなかった
  *  （テスター アズキトギさん 2026-11-18「「武器の飾り」…だけ色が変わらない」、issue #949） */
@@ -1196,6 +1198,7 @@ export function initPartEdit(ctx) {
       bind('noHeight', () => !!pc.noHeight, v => { pc.noHeight = v; });
       bind('blockout', () => !!pc.blockout, v => { pc.blockout = v; });
       bind('purge', () => !!pc.purge, v => { if (v) pc.purge = true; else delete pc.purge; });
+      bind('sysPurge', () => !!pc.sysPurge, v => { if (v) pc.sysPurge = true; else delete pc.sysPurge; });
       // 質感（機体エディタの部品だけ。カタログ型のパーツは色の役で決まる）
       bind('metal', () => pc.metal ?? 0.55, v => { pc.metal = Math.max(0, Math.min(1, v)); });
       bind('rough', () => pc.rough ?? 0.38, v => { pc.rough = Math.max(0.02, Math.min(1, v)); });
@@ -1203,11 +1206,12 @@ export function initPartEdit(ctx) {
       html.push('<h2>ゲーム用</h2>',
         `<div class="row"><label>付く骨</label><select id="peBone">${Object.entries(BONE_CHOICES).map(([k, v]) => `<option value="${k}" ${(pc.bone ?? 'auto') === k ? 'selected' : ''}>${v}${k === 'auto' ? ' → ' + autoB : ''}</option>`).join('')}</select></div>`,
         `<div class="row"><label>回転の中心</label><select id="pePivot">${Object.entries(PIVOT_CHOICES).map(([k, v]) => `<option value="${k}" ${(pc.pivot ?? 'auto') === k ? 'selected' : ''}>${v}${k === 'auto' ? ' → ' + autoP : ''}</option>`).join('')}</select></div>`,
-        check('発光する（目・センサーなど）', 'glow'), check('当たり判定なし（関節チェックでめり込みを見ない）', 'noHit'), check('全高に数えない（頭より高い翼・背中の装備）', 'noHeight'), check('あたり（下書き。書き出さない）', 'blockout'), purgeRow(check), mouthRow(pc),
+        check('発光する（目・センサーなど）', 'glow'), check('当たり判定なし（関節チェックでめり込みを見ない）', 'noHit'), check('全高に数えない（頭より高い翼・背中の装備）', 'noHeight'), check('あたり（下書き。書き出さない）', 'blockout'), purgeRow(check), sysPurgeRow(check), mouthRow(pc),
         '<div class="hint">左右のある骨（腕・脚など）は、形の真ん中が機体のどちら側にあるかで左右が決まる</div>', turretHint);
     } else if (!sub) {
       bind('noHit', () => !!pc.noHit, v => { if (v) pc.noHit = true; else delete pc.noHit; });
       bind('purge', () => !!pc.purge, v => { if (v) pc.purge = true; else delete pc.purge; });
+      bind('sysPurge', () => !!pc.sysPurge, v => { if (v) pc.sysPurge = true; else delete pc.sysPurge; });
       // スカートのパーツ：このブロックを板と一緒に（蝶番で）動かすか。前に足して腰に残ったブロックを直せるように（issue 1487）。
       // 軸（スカートの回転の中心）は腰に固定なので出さない
       const hr = pivotOfPart(pc) === 'skirt' ? null : hingeOf(d, pc) ?? (pc.hinge ? pc : null);
@@ -1215,7 +1219,7 @@ export function initPartEdit(ctx) {
         if (v) { pc.hinge = structuredClone(hr.hinge); if (hr.bone !== undefined) pc.bone = structuredClone(hr.bone); }
         else { delete pc.hinge; if (pc.bone === 'skirt') delete pc.bone; }
       });
-      html.push('<h2>ゲーム用</h2>', check('当たり判定なし（関節チェックでめり込みを見ない。動力パイプ・光）', 'noHit'), purgeRow(check), mouthRow(pc),
+      html.push('<h2>ゲーム用</h2>', check('当たり判定なし（関節チェックでめり込みを見ない。動力パイプ・光）', 'noHit'), purgeRow(check), sysPurgeRow(check), mouthRow(pc),
         ...(hr ? [check('スカートの板と一緒に動く（蝶番）', 'skirtHinge', '外すと腰に固定（受けなど）')] : []),
         `<div class="hint">付く骨：${pc.bone ?? '（部位の既定）'}${pc.hinge ? '・蝶番あり' : ''}。光らせるには、色の役を「発光」に</div>`);
     }

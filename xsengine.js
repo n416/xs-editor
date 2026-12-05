@@ -66,7 +66,8 @@ export const DEFAULTS = {
   stowKinds: null,         // ... a gun's: the families of gun hung there (issue 1545, jetshield.js STOW_FAMILY; none or empty: any). The bone's extras
   shield: false,           // a part of the shield's look (Ver2: a part on the bone 盾; a blockout): exported as the node `shield` (buildGameModel)
   roman: 0,                // ロマン砲変形 (Ver2's item.roman, issue #795): weapon slot × 2, + 1 when it shows only once that slot is spent (else it comes
-                           //     off then); 0 none. The game model's vertices carry it (_ROMAN; client/src/roman.ts)
+                           //     off then); 0 none. 8: comes off when the XS's special system starts (Ver2's item.sysPurge /
+                           //     pc.sysPurge, issue 1546). The game model's vertices carry it (_ROMAN; client/src/roman.ts)
   formw: 0,                // 「ゲームで形態 2 になる時」の、Ver2 のブロック・置いたパーツだけの決まり（issue 1377、v2-forms.js formWhenCode）: 0 follows the
                            //     unit's (adj.formWhen). The game model's vertices carry it (_FORMW; client/src/models.ts axisMorphPrep)
 };

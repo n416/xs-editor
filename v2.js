@@ -27,7 +27,7 @@ import { initShare } from './v2-share.js';
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
-import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, hasForm1, hasForm1Hide, HIDE_S, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
+import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, hasSysPurgeBlock, sysPurgedDoc, SYS_KINDS, hasForm1, hasForm1Hide, HIDE_S, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes } from './v2-weld.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix } from './partgeo.js';
@@ -288,8 +288,8 @@ function placeHeadJoint() {
     for (let i = 0; i < P.count; i++) b.expandByPoint(v.fromBufferAttribute(P, i).applyMatrix4(M)); return b; };
   // （書き出しは、パージで外れる物・ロマン砲変形の物を除いた体で関節を決める：exportGame0 の body。ここでも数えない）
   const off = new Set();
-  items.forEach((it, i) => { const g = groups[i]; if (!g || !(it.purge || it.roman)) return; for (const t of [g, ...g.userData.extra.values()]) t.traverse(o => off.add(o)); });
-  const counts = o => o.isMesh && o.userData.pc && !o.userData.pc.purge && !off.has(o);
+  items.forEach((it, i) => { const g = groups[i]; if (!g || !(it.purge || it.roman || it.sysPurge)) return; for (const t of [g, ...g.userData.extra.values()]) t.traverse(o => off.add(o)); });
+  const counts = o => o.isMesh && o.userData.pc && !o.userData.pc.purge && !o.userData.pc.sysPurge && !off.has(o);
   // 回転の中心が「頭」のブロック（xsengine.js pivotOf と同じ：「自動」なら名前「首」）。体のどこにあっても数える。
   // 頭のパーツのブロックは、部位「首」のパーツの「頭」の物だけ（書き出す時、unitparts.js unitParts がほかの頭のブロックを「なし」にし、名前に「頭・」を付ける）
   const pivotHead = (pc, o) => {
@@ -707,14 +707,16 @@ let showPurged = false;
 // 撃ち切り後を見る（issue #795）：「ロマン砲変形」の印（item.roman）の、撃ち切ると外れる部品を隠し、撃ち切ると出る部品だけを出す。印の無い時は全部を出す
 // （出る部品も、ふだんは見えて置き直せる）。見た目だけ
 let showRoman = false;
+// 発動後を見る（issue 1546）：「特殊システムの発動で外れる」の印（item.sysPurge・ブロックの pc.sysPurge）の部品を隠す。見た目だけ
+let showSysOff = false;
 function applyPurgeView() {
-  const hide = it => !PE.active() && ((showPurged && it?.purge) || (showRoman && it?.roman?.m === 'd'));
+  const hide = it => !PE.active() && ((showPurged && it?.purge) || (showRoman && it?.roman?.m === 'd') || (showSysOff && it?.sysPurge && !it?.roman));
   // （パーツエディタで「パージで外れる」を付けたブロック pc.purge も隠す。ポッチャさん 2026-11-20「パーツエディタの方でも、パージする設定ほしい」）
-  const off = showPurged && !PE.active();
+  const off = showPurged && !PE.active(), sysOff = showSysOff && !PE.active();
   groups.forEach((g, i) => {
     const v = !hide(items[i]); g.visible = v;
     for (const e of g.userData.extra.values()) e.visible = v;
-    for (const r of [g, ...g.userData.extra.values()]) r.traverse(o => { if (o.isMesh && o.userData.pc?.purge) o.visible = !off; });
+    for (const r of [g, ...g.userData.extra.values()]) r.traverse(o => { if (o.isMesh && (o.userData.pc?.purge || o.userData.pc?.sysPurge)) o.visible = !((off && o.userData.pc.purge) || (sysOff && o.userData.pc.sysPurge && !items[i]?.roman)); });
   });
 }
 /** パージで外れる物の数：置いたパーツ（item.purge）と、それ以外のパーツの中のブロック（pc.purge） */
@@ -722,6 +724,20 @@ const purgeCount = () => { const ks = kept(); return { items: ks.filter(it => it
 $('#bRoman').onclick = () => {
   showRoman = !showRoman; $('#bRoman').classList.toggle('on', showRoman); applyPurgeView();
   if (showRoman) { const ms = kept().filter(it => it.roman), d = ms.filter(it => it.roman.m === 'd').length; note(ms.length ? `武器を撃ち切った後の姿（外れる部品 ${d} 個を隠し、出る部品 ${ms.length - d} 個を出しています。どのスロットも撃ち切った姿）。もう一度押すと戻る` : '「ロマン砲変形」の印を付けた部品がありません（部品を選んで、右の欄の「ロマン砲変形」で付ける）', !ms.length); }
+};
+/** 特殊システムの発動で外れる物の数：置いたパーツ（item.sysPurge。ロマン砲変形の印のある物はそちら）と、それ以外のパーツの中のブロック（pc.sysPurge） */
+const sysPurgeCount = () => { const ks = kept().filter(it => !it.roman); return { items: ks.filter(it => it.sysPurge).length, blocks: ks.filter(it => !it.sysPurge).reduce((n, it) => n + (byId[it.part]?.pieces ?? []).filter(pc => pc.sysPurge).length, 0) }; };
+/** 印を付けた部品がある時、今の種別に特殊システムが無ければ注意（保存はできる） */
+function sysPurgeWarn() {
+  const el = $('#fSysPurgeNote'); if (!el) return;
+  const c = sysPurgeCount(), any = c.items + c.blocks > 0, none = !SYS_KINDS.includes($('#gameId').value);
+  el.hidden = !(any && none);
+  el.textContent = any && none ? `この種別（${$('#gameId').selectedOptions[0]?.textContent ?? ''}）には特殊システム（AXIS・飛行形態）を持つ XS が無いので、ゲームでは外れません（保存はできます）` : '';
+}
+$('#gameId').addEventListener('change', () => sysPurgeWarn());   // （種別を替えた時も注意を出し直す）
+$('#bSysOff').onclick = () => {
+  showSysOff = !showSysOff; $('#bSysOff').classList.toggle('on', showSysOff); applyPurgeView();
+  if (showSysOff) { const c = sysPurgeCount(), n = c.items + c.blocks; note(n ? `特殊システムを発動した後の姿（外れる部品 ${c.items} 個${c.blocks ? `・パーツの中のブロック ${c.blocks} 個` : ''}を隠しています）。もう一度押すと戻る` : '「特殊システムの発動で外れる」の印を付けた部品がありません（部品を選んで、右の欄のチェックで付ける。パーツエディタではブロックごとに付けられる）'); }
 };
 $('#bPurged').onclick = () => {
   showPurged = !showPurged; $('#bPurged').classList.toggle('on', showPurged); applyPurgeView();
@@ -1011,7 +1027,7 @@ function holdersOf(i, pc) {
 function forceChanges(ix, base) {
   const b = items[base], bd = byId[b.part], lines = [];
   const bl = i => [...bonesOf(i).keys()].map(k => boneLabel(k, false)).join('・') || '—';
-  const WORDS = [['パージ', it => !!it.purge], ['ロマン砲変形', it => JSON.stringify(it.roman ?? null)], ['形態の条件', it => JSON.stringify(ownWhenOf(it) ?? null)], ['形態の遅れ', it => formDelayOf(it) || 0], ['付ける骨', it => it.bone ?? null]];
+  const WORDS = [['パージ', it => !!it.purge], ['発動で外れる', it => !!it.sysPurge], ['ロマン砲変形', it => JSON.stringify(it.roman ?? null)], ['形態の条件', it => JSON.stringify(ownWhenOf(it) ?? null)], ['形態の遅れ', it => formDelayOf(it) || 0], ['付ける骨', it => it.bone ?? null]];
   for (const i of ix) {
     if (i === base) continue;
     const it = items[i], d = byId[it.part], what = [];
@@ -1047,8 +1063,8 @@ function mergePicked({ force = false } = {}) {
   }
   if (new Set(defs.map(d => !!d.free)).size > 1) return no('自由なパーツ（機体エディタの形式）とカタログのパーツが混ざっている');
   // 形態の条件・パージ・ロマン砲変形は、みな同じ物だけ（統合したパーツに 1 つで持つ）。1 番目に合わせる時は 1 番目の物
-  const keyOf = it => JSON.stringify([!!it.purge, it.roman ?? null, ownWhenOf(it) ?? null, formDelayOf(it) || 0, it.bone ?? null]);
-  if (!force && new Set(ix.map(i => keyOf(items[i]))).size > 1) return no('形態の条件・形態の遅れ・パージ・ロマン砲変形・付ける骨のどれかが違う物が混ざっている', true);
+  const keyOf = it => JSON.stringify([!!it.purge, !!it.sysPurge, it.roman ?? null, ownWhenOf(it) ?? null, formDelayOf(it) || 0, it.bone ?? null]);
+  if (!force && new Set(ix.map(i => keyOf(items[i]))).size > 1) return no('形態の条件・形態の遅れ・パージ・発動で外れる・ロマン砲変形・付ける骨のどれかが違う物が混ざっている', true);
   const bones = i => [...bonesOf(i).keys()].sort().join();
   if (!force && new Set(ix.map(bones)).size > 1) return no(`骨が違う物が混ざっている（${[...new Set(ix.map(i => [...bonesOf(i).keys()].map(k => boneLabel(k, false)).join('・')))].join(' と ')}）`, true);
   // 基準のパーツの座標へ：骨の入れ物の中の置き方（groups の行列）どうしで移す（腕・脚の寸法の調整も入った行列）
@@ -1217,7 +1233,7 @@ function renderList() {
     if (rowMk.has(it)) d.style.boxShadow = `inset 4px 0 0 ${rowMk.get(it)}`;
     // 1 か所に 1 つの部位（スカート・太もも・すね・足）が同じ側に 2 つ以上あれば、重なっていると知らせる（別々に動くので、板が 2 枚に見える）
     const cat = byId[it.part]?.cat, dup = ONE_EACH.has(cat) ? items.findIndex((o, j) => j !== i && byId[o.part]?.cat === cat && sideOf(o) === sideOf(it)) : -1;
-    d.innerHTML = `<span>${i + 1}. ${labelOf(it)}${it.grp ? ` <b class="grp" title="グループ（押すと全部が選ばれる。1 つだけはダブルクリック）">［${it.grp.replace(/^g/, 'グループ ')}］</b>` : ''}${it.bone ? ` <i class="bone">骨：${BONE_PICK.find(([b]) => b === it.bone)?.[1] ?? it.bone}</i>` : ''}${it.purge ? ' <i class="bone" title="パージで外れる">パージ</i>' : ''}${jointsOn(it).length ? ` <i class="bone" title="ジョイントの付け根（親）。かっこの中は、つながっているパーツ（子）の数（issue 1225・1360）">ジョイント ${jointsOn(it).map(j => `${j.id}（子 ${jointKids(items, it, j).length}）`).join('・')}</i>` : ''}${it.jt ? ` <i class="bone" title="ジョイントにつながっている（子）。かっこの中は付け根（親）の番号。形態 2 からのずらす・回すはジョイントで決まる">→${it.jt}（親 ${(() => { const p = jointParent(items, it); return p ? `${items.indexOf(p) + 1} 番` : 'なし'; })()}）</i>` : ''}${it.roman ? ` <i class="bone" title="ロマン砲変形：スロット ${it.roman.s} を撃ち切ると${it.roman.m === 'd' ? '外れる' : '出る'}">撃切${it.roman.s}${it.roman.m === 'd' ? '外' : '出'}</i>` : ''}${dup >= 0 ? ` <b style="color:#e8a33d">⚠ ${dup + 1} 番と同じ部位（重なっている）</b>` : ''}</span>`;
+    d.innerHTML = `<span>${i + 1}. ${labelOf(it)}${it.grp ? ` <b class="grp" title="グループ（押すと全部が選ばれる。1 つだけはダブルクリック）">［${it.grp.replace(/^g/, 'グループ ')}］</b>` : ''}${it.bone ? ` <i class="bone">骨：${BONE_PICK.find(([b]) => b === it.bone)?.[1] ?? it.bone}</i>` : ''}${it.purge ? ' <i class="bone" title="パージで外れる">パージ</i>' : ''}${it.sysPurge ? ' <i class="bone" title="特殊システムの発動で外れる（AXIS の発動・飛行形態に入った時）">発動外</i>' : ''}${jointsOn(it).length ? ` <i class="bone" title="ジョイントの付け根（親）。かっこの中は、つながっているパーツ（子）の数（issue 1225・1360）">ジョイント ${jointsOn(it).map(j => `${j.id}（子 ${jointKids(items, it, j).length}）`).join('・')}</i>` : ''}${it.jt ? ` <i class="bone" title="ジョイントにつながっている（子）。かっこの中は付け根（親）の番号。形態 2 からのずらす・回すはジョイントで決まる">→${it.jt}（親 ${(() => { const p = jointParent(items, it); return p ? `${items.indexOf(p) + 1} 番` : 'なし'; })()}）</i>` : ''}${it.roman ? ` <i class="bone" title="ロマン砲変形：スロット ${it.roman.s} を撃ち切ると${it.roman.m === 'd' ? '外れる' : '出る'}">撃切${it.roman.s}${it.roman.m === 'd' ? '外' : '出'}</i>` : ''}${dup >= 0 ? ` <b style="color:#e8a33d">⚠ ${dup + 1} 番と同じ部位（重なっている）</b>` : ''}</span>`;
     d.onclick = e => (e.detail >= 2 && !(e.ctrlKey || e.shiftKey || e.metaKey) ? selectOne(i) : select(i, e.ctrlKey || e.shiftKey || e.metaKey));   // 2 度目の押し（ダブルクリック）はグループの中の 1 つだけ（行は押すたびに作り直すので dblclick は届かない）
     el.appendChild(d);
   });
@@ -1242,6 +1258,8 @@ function fillFields() {
   $('#fBone').innerHTML = `<option value="">自動（${auto}）</option>` + BONE_PICK.map(([b, l]) => `<option value="${b}">${l}${['arm', 'shoulder', 'fore', 'leg', 'shin', 'foot'].includes(b) ? `（${sideOf(it) === 'l' ? '+x' : '−x'} の側）` : ''}</option>`).join('');
   $('#fBone').value = it.bone ?? ''; $('#fBone').disabled = !canPickBone(it);
   $('#fPurge').checked = pickedList().every(i => items[i].purge);
+  $('#fSysPurge').checked = pickedList().every(i => items[i].sysPurge);
+  sysPurgeWarn();
   { const r = pickedList().map(i => items[i].roman ? `${items[i].roman.s}${items[i].roman.m}` : ''); $('#fRoman').value = r.every(v => v === r[0]) ? r[0] : ''; }
   for (const [id, [k, j]] of Object.entries(FIELDS)) $('#' + id).value = it[k][j];
   fillJetDir();
@@ -1266,6 +1284,15 @@ $('#fPurge').onchange = () => {
   for (const i of [...set]) { const t = twinOf(i); if (t >= 0) set.add(t); }
   for (const i of set) { if (on) items[i].purge = true; else delete items[i].purge; }
   rebuild(); save(); note(`${set.size} 個を${on ? 'パージで外れる部品にしました' : 'パージで外れない部品に戻しました'}${set.size > mine ? '（左右の対の反対側も）' : ''}`);
+};
+// 特殊システムの発動で外れる（issue 1546）：選んでいる部品（いくつか選んでいれば全部）に印 item.sysPurge を付ける・外す。左右の対の部品は反対側にも（「パージで外れる」と同じ）
+$('#fSysPurge').onchange = () => {
+  if (selected < 0) return;
+  const on = $('#fSysPurge').checked, set = new Set(pickedList()), mine = set.size;
+  for (const i of [...set]) { const t = twinOf(i); if (t >= 0) set.add(t); }
+  for (const i of set) { if (on) items[i].sysPurge = true; else delete items[i].sysPurge; }
+  rebuild(); save(); sysPurgeWarn();
+  note(`${set.size} 個を${on ? '特殊システムの発動で外れる部品にしました' : '特殊システムの発動で外れない部品に戻しました'}${set.size > mine ? '（左右の対の反対側も）' : ''}`);
 };
 // ロマン砲変形（issue #795）：選んでいる部品（いくつか選んでいれば全部）に印 item.roman = { s: 武器スロット 1〜3, m: 'd' 撃ち切ると外れる | 's' 撃ち切ると出る }。
 // 左右の対には写さない（片腕だけに付ける武装が多い：原作の撃ち切りのミサイルも左手だけ）
@@ -2123,7 +2150,7 @@ const adjusted = list => list.map(it => {
   m[1] += adj.up + (sh ? a.shY : 0); if (sh) m[0] += Math.sign(m[0] || 1) * a.sh;
   return { ...it, mov: m };
 });
-const tidy = list => register(list).filter(it => byId[it.part]).map(it => ({ part: it.part, name: it.name, ...(it.gen ? { gen: it.gen } : {}), ...(it.tilt != null ? { tilt: it.tilt } : {}), ...(it.bone ? { bone: it.bone } : {}), ...(it.grp ? { grp: it.grp } : {}), ...(it.purge ? { purge: true } : {}), ...(it.roman ? { roman: { s: it.roman.s, m: it.roman.m } } : {}), ...(it.forms ? { forms: it.forms } : {}), ...(formDelayOf(it) ? { formDelay: formDelayOf(it) } : {}), ...(ownWhenOf(it) ? { formWhen: ownWhenOf(it) } : {}), ...(it.joint ? { joint: it.joint } : {}), ...(it.jt ? { jt: it.jt } : {}), ...(stowKindsOf(it).length ? { stowKinds: stowKindsOf(it) } : {}), mov: it.mov ?? [0, 0, 0], rot: it.rot ?? [0, 0, 0], scal: it.scal ?? [1, 1, 1] }));
+const tidy = list => register(list).filter(it => byId[it.part]).map(it => ({ part: it.part, name: it.name, ...(it.gen ? { gen: it.gen } : {}), ...(it.tilt != null ? { tilt: it.tilt } : {}), ...(it.bone ? { bone: it.bone } : {}), ...(it.grp ? { grp: it.grp } : {}), ...(it.purge ? { purge: true } : {}), ...(it.sysPurge ? { sysPurge: true } : {}), ...(it.roman ? { roman: { s: it.roman.s, m: it.roman.m } } : {}), ...(it.forms ? { forms: it.forms } : {}), ...(formDelayOf(it) ? { formDelay: formDelayOf(it) } : {}), ...(ownWhenOf(it) ? { formWhen: ownWhenOf(it) } : {}), ...(it.joint ? { joint: it.joint } : {}), ...(it.jt ? { jt: it.jt } : {}), ...(stowKindsOf(it).length ? { stowKinds: stowKindsOf(it) } : {}), mov: it.mov ?? [0, 0, 0], rot: it.rot ?? [0, 0, 0], scal: it.scal ?? [1, 1, 1] }));
 $('#bApply').onclick = () => {
   try {
     const d = JSON.parse($('#paste').value.trim());
@@ -3058,9 +3085,10 @@ async function exportGame0(id, onStep, opt = {}) {
   // パージで外れる部品・ロマン砲変形の部品（撃ち切ると外れる・出る）があれば、先にそれを除いた体の骨・床を測る
   // （外れる・出る部品は床・関節を決めない：xsengine.js buildGameModel の opt.body。アルトゴッジョの前腕のハンドミサイルユニットは足より下まで垂れる）
   let body = null;
-  if (purges || kept().some(it => it.roman)) {
+  // （特殊システムの発動で外れる部品（issue 1546、item.sysPurge・ブロックの pc.sysPurge）も同じく外れる物なので除く）
+  if (purges || kept().some(it => it.roman || it.sysPurge) || hasSysPurgeBlock(unitDoc())) {
     X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
-    const bare = purgedDoc(unitDoc());
+    const bare = sysPurgedDoc(purgedDoc(unitDoc()));
     await X.applyUnit({ ...bare, items: bare.items.filter(it => !it.roman) }, { weaponHand: w.hand_r });
     body = (await X.exportNow(id, true, { height: true })).frame;
   }
@@ -3898,7 +3926,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '6868b4a';
+const BUILD = 'f46be3e';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

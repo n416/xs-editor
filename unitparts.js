@@ -148,6 +148,10 @@ export function unitParts(doc, { shaped = false } = {}) {
     // ブロックの決まり（部品に写った pc.formWhen）→ 置いたパーツの決まり。どちらも無ければ 0（機体の決まりに従う）
     p.formw = formWhenCode(ownWhenOf(p) ?? ownWhenOf(it));
     delete p.formWhen;
+    // 特殊システムの発動で外れる（issue 1546）：ブロックの印（部品に写った pc.sysPurge）か置いたパーツの印（item.sysPurge）。頂点の印 roman の 8
+    // （武器スロットに無い「スロット 4 を撃ち切ると外れる」の形。client/src/roman.ts SYS_PURGE_SLOT）。ロマン砲変形の印のある部品は下でそちらになる
+    if (p.sysPurge || it?.sysPurge) p.roman = 8;
+    delete p.sysPurge;
     if (!it) continue;
     const jet = byId[it.part]?.jet;
     if (jet) {

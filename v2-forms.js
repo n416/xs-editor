@@ -459,6 +459,27 @@ export function purgedDoc(doc) {
   return out;
 }
 
+// 特殊システムの発動で外れる（issue 1546、もちゅなさん 2026-12-05 #色々なツールへの要望「特殊システム発動でパージする機能を追加して欲しい」）：
+//   置いたパーツの item.sysPurge・自分のパーツのブロックの pc.sysPurge。別の模型は作らず、書き出す形の頂点の印 roman の 8 になる（unitparts.js）。
+//   ゲームは AXIS の発動・飛行形態に入った時に今の姿勢のまま落とし、その出撃の間は隠す（client/src/roman.ts SYS_PURGE_BIT・world.ts）
+/** 特殊システム（AXIS・飛行形態）を持つ XS のある種別：shared/data.ts の XS_LIST の axis と TRANSFORM.units を、client/src/skins.ts editorKindOf の
+ *  種別に写した物（飛行の XS はエディタの種別に無い）。tools/syspurgetest.ts が今のデータと同じかを見る */
+export const SYS_KINDS = ['a_raid', 'b_raid'];
+/** 自分のパーツのどれかのブロックに pc.sysPurge があるか */
+export const hasSysPurgeBlock = doc => Object.values(doc.userParts ?? {}).some(d => (d?.pieces ?? []).some(pc => pc.sysPurge));
+/** 特殊システムの発動で外れた後の機体の文書（purgedDoc と同じ作り）：置いたパーツの item.sysPurge と、ブロックの pc.sysPurge を除く。
+ *  書き出す時、外れる物を除いた体で骨・床を測るのに使う（ロマン砲変形の部品と同じ扱い） */
+export function sysPurgedDoc(doc) {
+  const out = structuredClone(doc), gone = new Set();
+  for (const [id, def] of Object.entries(out.userParts ?? {})) {
+    if (!Array.isArray(def?.pieces) || !def.pieces.some(pc => pc.sysPurge)) continue;
+    def.pieces = def.pieces.filter(pc => !pc.sysPurge);
+    if (!def.pieces.some(pc => pc.op !== 'sub')) gone.add(id);
+  }
+  out.items = (out.items ?? []).filter(it => !it.sysPurge && !gone.has(it.part));
+  return out;
+}
+
 // ゲームで形態 2 になる時（テスター ポッチャさん 2026-11-20 #色々なツールへの要望「形態変形状態をチャージ時、特殊システム発動、迫撃砲使用時などの条件が欲しい」）：
 //   adj.formWhen = ['sys', 'charge', 'mortar', 'fwdBoost', 'backBoost', 'jump', 'lock', 'sideBoost', 'anyBoost', 'missile'] のうちの選んだ物（書いていなければ ['sys']：今までどおり AXIS の間・飛行形態の間だけ）。
 //   機体の文書の adj に持つ（みんなの機体の中央は adj の中の短い文字の並びをそのまま通す：server/central/models.ts cleanUnit）。
