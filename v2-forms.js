@@ -1,5 +1,6 @@
 // 機体エディタ Ver2 の「形態」（変形の見た目、issue #145。依頼主 2026-11-06：エディタと「みんなの機体」の中だけ、戦場では変形しない）。
-// 形態 1 は今までどおりの形（書き出す形・関節のチェック・小さな絵もこれ）。形態 2 からは、ブロックごとに
+// 形態 1 は今までどおりの形（書き出す形・関節のチェック・小さな絵もこれ）。形態 1 にも「出さない」と、噴射口の「炎を出さない」だけは付けられる
+//   （pc.forms[1] = { hide: true }・item.forms[1] = { hide?, noFlame? }。issue 1544、下の「形態 1 の決まり」）。形態 2 からは、ブロックごとに
 //   pc.forms[n] = { hide?: true（この形態では出さない）, color?: '#rrggbb', p?: [x, y, z]（ずらす。パーツの座標）, r?: [x, y, z]（回す。度、ブロックの真ん中で） }
 // を持つ（書いていないブロックは形態 1 と同じ）。形態の数は、使っているブロックのいちばん大きい n（と、足しただけでまだ使っていない分）。
 // 切り替えは FORM_MS かけて、位置・向き・色を間でつなぎ、出す／出さないは大きさで（出さない側は 0 まで縮む）。
@@ -22,8 +23,18 @@ export const formDelayOf = it => Math.max(0, Math.min(FORM_DELAY_MAX, Math.round
 export const formSpanOf = (items, defOf = () => null) => FORM_MS + Math.max(0, ...items.map(it => formDelayOf(it) + Math.max(0, ...(defOf(it)?.pieces ?? []).map(formDelayOf))));
 const D = Math.PI / 180;
 
-/** ブロック pc の形態 n の見た目（形態 1 と同じなら null） */
-export const formOf = (pc, n) => (n > 1 && pc?.forms?.[n]) || null;
+/** ブロック pc の形態 n の見た目（形態 1 と同じなら null）。形態 1 は「出さない」「炎を出さない」の決まりだけ（無ければ null） */
+export const formOf = (pc, n) => (n >= 1 && pc?.forms?.[n]) || null;
+// 形態 1 の決まり（issue 1544、ポッチャさん 2026-12-05 #色々なツールへの要望「形態2だけでなくその形態（例；形態1ときとか形態３とき）でパーツを出さないおよび、
+// 火をださないように設定できるようにしてほしい」）：forms[1] は hide（ブロック・置いたパーツ）と noFlame（噴射口・炎の点）だけを持つ（ずらす・回す・色は無い：
+// 形態 1 はいつもの置き方そのもの）。形態 1 で出さない物は、形態 1 の間は縮んで見えず、形態を移る時に大きさで出てくる（形態 2 からの hide と同じ縮み方）。
+// ゲームへは、形態 1 の模型でも除かずに縮めて残す（HIDE_S、三角形の並びを形態 2 と同じに：v2.js exportGame0）。関節のチェック・全高は形態 1 で出さない物も数える
+/** 機体の文書 doc（unitDoc() の物）に、形態 1 で出さない置いたパーツ・ブロックがあるか */
+export const hasForm1Hide = doc => (doc.items ?? []).some(it => it.forms?.[1]?.hide) || Object.values(doc.userParts ?? {}).some(d => (d?.pieces ?? []).some(pc => pc.forms?.[1]?.hide));
+/** 機体の文書 doc に、形態 1 の決まり（出さない・炎を出さない）を持つ物があるか */
+export const hasForm1 = doc => (doc.items ?? []).some(it => it.forms?.[1]) || Object.values(doc.userParts ?? {}).some(d => (d?.pieces ?? []).some(pc => pc.forms?.[1]));
+/** o（置いたパーツ・ブロック）の形態 1 の決まりを外す（形態 n を形態 1 に写した後：写した形態 1 には hide を付けない、issue 1532） */
+const dropForm1 = o => { if (!o.forms?.[1]) return; const { 1: _, ...rest } = o.forms; if (Object.keys(rest).length) o.forms = rest; else delete o.forms; };
 /** パーツの並び defs のブロックが使っている形態の数（1〜FORM_MAX） */
 export function formsUsed(defs) {
   let n = 1;
@@ -106,22 +117,24 @@ const mirroredMesh = o => !!o.userData.pc?.mirror && (o.userData.inst ?? 0) % 2 
  * { p: Vector3（位置に足す）, q: Quaternion（向きの後ろに掛ける）, s: 拡大に掛ける数（出さない形態へ 0 まで縮む） }
  */
 export function itemFormDelta(it, view) {
-  return view ? itemFormAt(it, view.from, view.to, ease(Math.min(1, Math.max(0, view.t)))) : null;
+  // （view が null＝形態 1 のまま：形態 1 で出さないパーツは縮めておく。issue 1544）
+  return view ? itemFormAt(it, view.from, view.to, ease(Math.min(1, Math.max(0, view.t)))) : itemFormAt(it, 1, 1, 1);
 }
 /** 置いたパーツ it の、形態 from → to の進み k（ease した後の 0〜1）のずれ（itemFormDelta と同じ形。ゲームへ書き出す途中の形にも使う：v2.js midDocAt） */
 export function itemFormAt(it, from, to, k) {
-  if (!it?.forms || (from === 1 && to === 1)) return null;
+  if (!it?.forms || (from === 1 && to === 1 && !it.forms[1]?.hide)) return null;
   const qb = new THREE.Quaternion(), q = new THREE.Quaternion();
   const a = look(it, from, false, q), b = look(it, to, false, qb);
   return { p: a.p.lerp(b.p, k), q: q.slerp(qb, k), s: Math.max(a.s + (b.s - a.s) * k, 1e-4) };
 }
 // 噴射口の部品・炎の点（parts/back/jetshield.js）は、形態ごとに炎を出さない事もできる（issue #812、テスター ポッチャさん
-// 「噴射口のエフェクトも形態ごとにONOFFさせてほしい」）：item.forms[n].noFlame = true。形態 1 はゲームに書き出す形なので、いつも出す。
-// 炎はエディタの見本（v2.js flameTick）だけで、戦場では変形しないので、ゲームの炎は今までどおり
-/** 置いたパーツ it の炎の出方（0 出さない〜1 出す）：形態 view.from → view.to の途中 view.t。形態 1 のまま（view が null）は 1 */
+// 「噴射口のエフェクトも形態ごとにONOFFさせてほしい」）：item.forms[n].noFlame = true。形態 1 も選べる（issue 1544。形態 1 で出さない噴射口も炎を出さない）。
+// ゲームは形態 1 と形態 2 の模型の骨 jet_<n> の extras の off で、形態 2 になる時に炎を伸ばす・縮める（client/src/models.ts jetMorphOf）
+/** 置いたパーツ it の炎の出方（0 出さない〜1 出す）：形態 view.from → view.to の途中 view.t。形態 1 のまま（view が null）は形態 1 の決まり */
 export function itemFlame(it, view) {
-  if (!view) return 1;
-  const on = n => (formOf(it, n)?.noFlame ? 0 : 1), a = on(view.from), b = on(view.to);
+  const on = n => (formOf(it, n)?.noFlame || (n === 1 && formOf(it, 1)?.hide) ? 0 : 1);
+  if (!view) return on(1);
+  const a = on(view.from), b = on(view.to);
   return a + (b - a) * ease(Math.min(1, Math.max(0, view.t)));
 }
 /** 左右反転の写し（xsasm-random.js mirrorOf）の形態：ずらすの左右と、回すの y・z を逆に（位置・回転の写し方と同じ） */
@@ -153,7 +166,8 @@ export function showForms(roots, from0, to0, t, baseMat, opAt = null, jointAt = 
     // 形態ごとの塗りの透明度（issue #863、paint.js opacityAt）：opAt(o, n) は形態 n の不透明度（null＝不透明）。形態 1 と違う所だけ変える
     const live = !!opAt && !(from === 1 && to === 1), o1 = live ? opAt(o, 1) : null;
     const oa = live ? opAt(o, from) : null, ob = live ? opAt(o, to) : null, opDiff = live && (oa !== o1 || ob !== o1);
-    const plain = (!pc.forms && !opDiff) || (from === 1 && to === 1);
+    // （形態 1 で出さないブロックは、形態 1 のままでも縮める：issue 1544）
+    const plain = (!pc.forms && !opDiff) || (from === 1 && to === 1 && !pc.forms[1]?.hide);
     if (!o.matrixAutoUpdate && o.userData.formSeen) { o.matrixAutoUpdate = true; o.userData.formSeen = false; }   // （画面で見た回し方で置いていた行列を外す）
     if (plain) {
       if (o.userData.formed) { o.position.copy(fb.p); o.quaternion.copy(fb.q); o.scale.copy(fb.s); o.material = baseMat(o); o.userData.formed = false; }
@@ -229,18 +243,19 @@ function seeAs(m, see, op) {
  */
 // opt.shrinkHidden：出さないブロックを除かず、真ん中へ HIDE_S まで縮めて残す（武器の形態 2：形態 1 と同じブロック・同じ並びの三角形にして、
 // 書き出しが 2 つの形の間の動き（モーフ）にする。xsengine.js buildWeapon の opt.form2。画面の切り替えも出さない側は縮んで消える）
-const HIDE_S = 0.01;
+export const HIDE_S = 0.01;
+// 形態 n の f.s（数。書き出しの途中の形だけが持つ：v2.js midDocAt）：出さない・出すの間の大きさ。あれば hide より先に使い、除かない
 export function bakeForm(doc, n, boxOf, opt = {}) {
   const out = structuredClone(doc), M = new THREE.Matrix4(), T = new THREE.Matrix4(), c = new THREE.Vector3(), q = new THREE.Quaternion();
   for (const [id, def] of Object.entries(out.userParts ?? {})) {
     if (!Array.isArray(def?.pieces)) continue;
-    if (!opt.shrinkHidden) def.pieces = def.pieces.filter(pc => !formOf(pc, n)?.hide);
+    if (!opt.shrinkHidden) def.pieces = def.pieces.filter(pc => !formOf(pc, n)?.hide || formOf(pc, n).s != null);
     for (const pc of def.pieces) {
       const f = formOf(pc, n);
       delete pc.forms;
       if (!f) continue;
       if (f.color && !opt.shape) pc.color = f.color;
-      const p = f.p ?? [0, 0, 0], r = f.r ?? [0, 0, 0], s = opt.shrinkHidden && f.hide ? HIDE_S : 1;
+      const p = f.p ?? [0, 0, 0], r = f.r ?? [0, 0, 0], s = f.s ?? (opt.shrinkHidden && f.hide ? HIDE_S : 1);
       if (!p.some(v => v) && !r.some(v => v) && s === 1) continue;
       // ブロックの座標（パーツの座標から pos を引いた物）で：x' = c + p + R (x − c)
       const pos = pc.pos ?? [0, 0, 0];
@@ -286,13 +301,16 @@ export function bakeForm(doc, n, boxOf, opt = {}) {
   if (Array.isArray(out.items)) {
     // 噴射口・炎の点の印（issue 1463）：除く前の items の何番目か（_key）と、この形態で炎を出さないか（noFlame）。書き出しが骨 jet_<n> の extras に
     // key・off として書き、ゲームは形態 1 と形態 2 の同じ key の骨の間で炎を動かす（client/src/models.ts jetMorphOf）。出さない（除いた）噴射口は形態 2 に無い
-    out.items.forEach((it, i) => { it._key = i; if (formOf(it, n)?.noFlame) it.noFlame = true; });
-    if (!opt.shrinkHidden) out.items = out.items.filter(it => !formOf(it, n)?.hide);
+    // 形態 1 で出さない噴射口（issue 1544）：炎も出さない（off）。縮めて残すので、口の大きさ（骨の extras r）は縮める前の大きさにする（_jetS、unitparts.js）：
+    // ゲームは形態 2 の口の大きさとの比で炎を伸ばす（client/src/models.ts jetMorphOf）
+    out.items.forEach((it, i) => { it._key = i; if (formOf(it, n)?.noFlame || (n === 1 && formOf(it, 1)?.hide)) it.noFlame = true; });
+    if (!opt.shrinkHidden) out.items = out.items.filter(it => !formOf(it, n)?.hide || formOf(it, n).s != null);
     for (const it of out.items) {
       const f = formOf(it, n);
       delete it.forms;
       if (!f) continue;
-      const p = f.p ?? [0, 0, 0], r = f.r ?? [0, 0, 0], s = opt.shrinkHidden && f.hide ? HIDE_S : 1;
+      const p = f.p ?? [0, 0, 0], r = f.r ?? [0, 0, 0], s = f.s ?? (opt.shrinkHidden && f.hide ? HIDE_S : 1);
+      if (n === 1 && f.hide && s !== 1) it._jetS = s;
       if (p.some(v => v)) it.mov = (it.mov ?? [0, 0, 0]).map((v, i) => v + p[i]);
       if (r.some(v => v)) {
         const r0 = it.rot ?? [0, 0, 0];
@@ -326,6 +344,7 @@ function putForm(o, m, f) {
  * 置き方は bakeForm と同じ：位置に p を足し、向き（YXZ）の後ろに r（XYZ）を掛ける。形態 m のずれは p_m − p_n・R_n⁻¹·R_m
  */
 export function liftItemForm(it, n, N) {
+  dropForm1(it);
   const f = formOf(it, n);
   if (!f) return true;
   if (f.hide) return false;
@@ -365,6 +384,7 @@ export const canLiftPieces = (def, n, jointsOf) => !(def?.pieces ?? []).some(pc 
  */
 export function liftPieces(def, n, N, boxOf, stretch, jointsOf, sync, shown = pc => pc.color ?? null) {
   const ps = def.pieces ?? [], S = stretch?.(def.id) ?? null, cen = pc => boxOf(pc).getCenter(new THREE.Vector3());
+  for (const pc of ps) dropForm1(pc);
   const keep = ps.filter(pc => !formOf(pc, n)?.hide);
   const plan = keep.map(pc => ({ pc, f: formOf(pc, n), c: cen(pc), color: shown(pc), old: pc.forms ?? {} }));
   const baked = bakeForm({ userParts: { [def.id]: { ...def, pieces: ps } } }, n, boxOf, { stretch }).userParts[def.id].pieces;

@@ -154,7 +154,8 @@ export function unitParts(doc, { shaped = false } = {}) {
       if (p.editorOnly || jet === 'point') { p.blockout = true; p.noHeight = true; }
       // （key：形態 1 と形態 2 で同じ噴射口と分かる印。形態を焼いた文書（v2-forms.js bakeForm）は除く前の番号 _key、ふだんは items の番号。
       // off：この形態では炎を出さない（形態ごとの「炎を出さない」、bakeForm の noFlame）。issue 1463）
-      if (!firstOf.has(p.src)) { firstOf.add(p.src); p.jet = { r: JET_R, ...(jet === 'point' ? { point: true } : {}), key: it._key ?? p.src, ...(it.noFlame ? { off: true } : {}) }; }
+      // （_jetS：形態 1 で出さないので縮めて残した噴射口の縮め方。口の大きさは縮める前の大きさにする：bakeForm、issue 1544）
+      if (!firstOf.has(p.src)) { firstOf.add(p.src); p.jet = { r: JET_R / (it._jetS || 1),...(jet === 'point' ? { point: true } : {}), key: it._key ?? p.src, ...(it.noFlame ? { off: true } : {}) }; }
     }
     // 煙・火花の点（jetshield.js の fxpoint、issue 1024）：形は書き出さない（あたり）。最初のブロック（原点が点、−z が出す向き）に印 fx
     // （種類・出す時・量・大きさ。xsengine.js が骨 fx_<n> にする）

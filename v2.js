@@ -27,7 +27,7 @@ import { initShare } from './v2-share.js';
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
-import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
+import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, hasForm1, hasForm1Hide, HIDE_S, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes } from './v2-weld.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix } from './partgeo.js';
@@ -1432,27 +1432,31 @@ function partStretch(id) {
   g.updateWorldMatrix(true, false);
   return stretchOf(g.matrixWorld);
 }
-function midDocAt(k) {
+function midDocAt(k, shrink = false) {
   const doc = unitDoc(), out = structuredClone(doc), memo = new Map(), kOf = () => k, D = Math.PI / 180;
-  const put = (o, f2, d, seen = false) => {
+  // （s：形態 1 で出さない物の、途中の大きさ（HIDE_S から）。bakeForm は f.s があれば除かずにその大きさにする：issue 1544）
+  const put = (o, f2, d, seen = false, s = null) => {
     const e = new THREE.Euler().setFromQuaternion(d.q, 'XYZ');
-    o.forms = { 2: { ...(f2.hide ? { hide: true } : {}), p: d.p.toArray(), r: [e.x / D, e.y / D, e.z / D], ...(seen ? { seen: true } : {}) } };
+    o.forms = { 2: { ...(s != null ? { s } : f2.hide ? { hide: true } : {}), p: d.p.toArray(), r: [e.x / D, e.y / D, e.z / D], ...(seen ? { seen: true } : {}) } };
   };
+  // （shrink：形態 1 で出さない物のある機体。形態 2 で出さない物も除かずに途中の大きさで残す：形態 1・形態 2 の模型と同じ並びの三角形に）
+  const hid1 = x => !!formOf(x, 1)?.hide;
+  const sOf = (x, f2) => { const a = hid1(x) ? 0 : 1, b = f2?.hide ? 0 : 1; return a === 0 || (shrink && b === 0) ? Math.max(HIDE_S, a + (b - a) * k) : null; };
   doc.items.forEach((it, i) => {
     const f2 = formOf(it, 2);
-    if (!f2) { delete out.items[i].forms; return; }
+    if (!f2 && !hid1(it)) { delete out.items[i].forms; return; }
     const d = (it.jt && jointMidAt(it, 1, 2, kOf, memo)) || itemFormAt(it, 1, 2, k);
-    if (d) put(out.items[i], f2, d);
+    if (d) put(out.items[i], f2 ?? {}, d, false, sOf(it, f2));
   });
   for (const [id, def] of Object.entries(doc.userParts ?? {})) {
     const pieces = def?.pieces; if (!Array.isArray(pieces)) continue;
     const at = new Map(), cs = new Map(), cen = p => { if (!cs.has(p)) cs.set(p, blockBox(p).getCenter(new THREE.Vector3())); return cs.get(p); };
     pieces.forEach((pc, i) => {
       const f2 = formOf(pc, 2), o = out.userParts[id].pieces[i];
-      if (!f2) { delete o.forms; return; }
+      if (!f2 && !hid1(pc)) { delete o.forms; return; }
       const jd = pc.jt && blockJointAt(pieces, pc, 1, 2, kOf, cen, at), d = jd || blockLerp(pc, 1, 2, k);
-      put(o, f2, d, !jd && !!f2.seen);   // （画面で見た回転の印：issue 1493。ジョイントで置くブロックには付けない）
-      if (f2.color) o.forms[2].color = f2.color;
+      put(o, f2 ?? {}, d, !jd && !!f2?.seen, sOf(pc, f2));   // （画面で見た回転の印：issue 1493。ジョイントで置くブロックには付けない）
+      if (f2?.color) o.forms[2].color = f2.color;
     });
   }
   return out;
@@ -2423,10 +2427,12 @@ function fillItemForm() {
     : '';
   // ゲームで形態 2 になる時の、置いたパーツだけの決まり（issue 1377）：形態が 2 つからの時に出す。いくつも選んでいる時は、選んだ全部にまとめて
   const whenTo = pickedList(), whenBox = n > 1 ? ownWhenHtml('iFWhen', whenTo, it, '機体') : '';
+  // 形態 1 も「出さない」「炎を出さない」だけは選べる（issue 1544、v2-forms.js「形態 1 の決まり」）。ずらす・回すは形態 2 から
+  const hideRows = `<label class="chk"><input type="checkbox" id="iFHide" ${fv.hide ? 'checked' : ''}>形態 ${fN} では、このパーツを出さない</label>`
+    + (isJet(it) ? `<label class="chk" title="この噴射口（炎の点）から、形態 ${fN} では炎を出さない。「噴射口」の欄の「炎の見本を出す」で見える"><input type="checkbox" id="iFNoFlame" ${fv.noFlame ? 'checked' : ''}>形態 ${fN} では、炎を出さない</label>` : '');
   box.innerHTML = `<div class="bar"><b style="font-size:12px;align-self:center">形態</b>${seg}</div>` + delay + whenBox + (fN === 1
-    ? '<div class="hint">形態 1 はいつもの置き方（ゲーム用に書き出す形）。形態 2 からを選ぶと、その形態でのこのパーツ全体の見た目（出す・消す、ずらす、回す）を決められる。ブロックごとに変えるのは、パーツエディタの「形態」</div>'
-    : `<label class="chk"><input type="checkbox" id="iFHide" ${fv.hide ? 'checked' : ''}>形態 ${fN} では、このパーツを出さない</label>`
-      + (isJet(it) ? `<label class="chk" title="この噴射口（炎の点）から、形態 ${fN} では炎を出さない。「噴射口」の欄の「炎の見本を出す」で見える。形態 1（ゲームに書き出す形）はいつも出す"><input type="checkbox" id="iFNoFlame" ${fv.noFlame ? 'checked' : ''}>形態 ${fN} では、炎を出さない</label>` : '')
+    ? hideRows + '<div class="hint">形態 1 はいつもの置き方（ゲーム用に書き出す形）。形態 1 では出さない物は、ゲームでは形態 2 になる時に出てくる。形態 2 からを選ぶと、その形態でのこのパーツ全体の見た目（出す・消す、ずらす、回す）を決められる。ブロックごとに変えるのは、パーツエディタの「形態」</div>'
+    : hideRows
       + (jointKid
         ? `<div class="hint one">形態 ${fN} のずらす・回すは、ジョイント ${it.jt} で決まります（下の「ジョイント」の欄）</div>`
         : `<div class="row one"><label>ずらす</label>${[0, 1, 2].map(a => `<input type="number" step="0.01" data-ifp="${a}" value="${p[a]}">`).join('')}</div>`
@@ -2446,7 +2452,6 @@ function fillItemForm() {
     setOwnWhen(xs, list); save(); fillFormWhen(formCount()); if (formTry) showFormNow();
     note(list ? `${xs.length > 1 ? `選んだ ${xs.length} 個` : 'このパーツ'}だけの、ゲームで形態 2 になる時：${list.length ? list.map(k => FORM_WHEN[k]).join('・') : 'なし（ゲームでは形態 1 のまま）'}` : `${xs.length > 1 ? `選んだ ${xs.length} 個` : 'このパーツ'}は、機体の決まりに従う`);
   });
-  if (fN === 1) return;
   const set = change => { if (change) setForm(it, fN, change); else if (it.forms) { delete it.forms[fN]; if (!Object.keys(it.forms).length) delete it.forms; } showFormNow(); };
   const vec = k => [0, 1, 2].map(a => +box.querySelector(`[data-${k}="${a}"]`).value || 0);
   $('#iFHide').onchange = e => { set({ hide: e.target.checked || null }); save(); renderForms(); };
@@ -2454,6 +2459,7 @@ function fillItemForm() {
     set({ noFlame: e.target.checked || null }); save(); renderForms();
     if (!$('#jetFlameOn').checked) { $('#jetFlameOn').checked = true; note('炎の見本を出しました（「噴射口」の欄の「炎の見本を出す」）'); }
   };
+  if (fN === 1) return;
   for (const el of box.querySelectorAll('[data-ifp],[data-ifr]')) { el.oninput = () => set({ p: vec('ifp'), r: vec('ifr') }); el.onchange = () => save(); }
   if ($('#bIFReset')) $('#bIFReset').onclick = () => { set(null); save(); renderForms(); };
 }
@@ -3007,6 +3013,12 @@ async function exportGame0(id, onStep, opt = {}) {
   const w = await (await fetch(`./samples/weapons-${id[0] === 'b' ? 'b' : 'a'}.json`)).json();
   const own = ownsWeapon();   // 自由な機体が自分の武器を持っている
   const held = own || clawHands() ? [] : w.parts, purges = hasPurge(unitDoc());   // （置いたパーツの item.purge と、パーツエディタのブロックの pc.purge）
+  // 形態 1 の決まり（形態 1 で出さない・炎を出さない、issue 1544）：関節のチェック・骨・床・全高は今までどおり全部で測り、形態 1 の模型は
+  // 決まりを焼いた形（出さない物は除かずに HIDE_S まで縮め、炎を出さない噴射口は骨の extras に off）で同じ骨・床・高さで書き出し直す。
+  // 形態 2（と途中の形）も出さない物を縮めて残し、三角形の並びを形態 1 と同じにする（ゲームは頂点ごとに動かす：client/src/models.ts axisMorph）。
+  // 決まりの無い機体は前と同じ
+  const has1 = hasForm1(unitDoc()), hide1 = hasForm1Hide(unitDoc());
+  const form1Doc = () => bakeForm(unitDoc(), 1, blockBox, { shape: true, shrinkHidden: true, stretch: partStretch });
   // パージで外れる部品・ロマン砲変形の部品（撃ち切ると外れる・出る）があれば、先にそれを除いた体の骨・床を測る
   // （外れる・出る部品は床・関節を決めない：xsengine.js buildGameModel の opt.body。アルトゴッジョの前腕のハンドミサイルユニットは足より下まで垂れる）
   let body = null;
@@ -3025,10 +3037,15 @@ async function exportGame0(id, onStep, opt = {}) {
   const chk = opt.noCheck ? { floating: null, loose: null, depths: null } : await X.checkAsync(id, onStep), { frame, ...out } = await X.exportNow(id, true, { height: !!body || opt.form > 1, body, noMerge: joint, axisGlow: axisGlowOf(paint) });   // （AXIS 発動中の発光の色：模型の xs 節の extras、issue 1533）
   // パージで外れる部品（item.purge、issue #745）があれば、それを除いた姿（外れた後）も、付けた姿と同じ骨・床・高さで書き出す。
   // ゲームでは増加装甲の 2 機（shared/data.ts PLATE）だけが、付けた姿（PLATE_MODEL）と外れた姿（modelOf）の 2 つの模型を使う
+  if (has1) {
+    X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
+    await X.applyUnit(form1Doc(), { weaponHand: w.hand_r });
+    out.glb = (await X.exportNow(id, true, { frame, noMerge: joint, axisGlow: axisGlowOf(paint) })).glb;
+  }
   let purged = null;
   if (purges) {
     X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
-    await X.applyUnit(purgedDoc(unitDoc()), { weaponHand: w.hand_r });
+    await X.applyUnit(purgedDoc(has1 ? form1Doc() : unitDoc()), { weaponHand: w.hand_r });
     purged = (await X.exportNow(id, true, { frame, axisGlow: axisGlowOf(paint) })).glb;
   }
   let form = null, midInfo = null;
@@ -3036,7 +3053,7 @@ async function exportGame0(id, onStep, opt = {}) {
     X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
     // （部品・ブロックごとの決まりのある機体：形態 2 で出さない物も除かずに縮めて残す。三角形の並びを形態 1 と同じにして、ゲームが頂点ごとに別の進みで動かせるように。
     // 除くと、その材質の形がまるごと半ばで差し替わり、決まりの違う部分まで形態 2 になる：issue 1377）
-    const shrinkHidden = opt.form === 2 && hasOwnWhen(unitDoc());
+    const shrinkHidden = opt.form === 2 && (hasOwnWhen(unitDoc()) || hide1);   // （形態 1 で出さない物のある機体も：issue 1544）
     await X.applyUnit(bakeForm(unitDoc(), opt.form, blockBox, { shape: true, shrinkHidden, stretch: partStretch }), { weaponHand: w.hand_r });
     form = (await X.exportNow(id, true, { frame, noMerge: joint, formWhen: formWhenOf(adj), formKind: formKindOf(adj, 2), axisGlow: axisGlowOf(paint) })).glb;   // （変形の種類：issue 1036。ゲームは 'flyUp' の時に倒さない：issue 1201）   // （ゲームで形態 2 になる時：模型の xs 節の extras）
     // ジョイントで回る機体は、途中の形も焼いて形態 2 の模型に入れる（issue 1360 の 2、v2-midform.js）：ゲームの変形も軸の点の回りを大回りに回る
@@ -3045,7 +3062,7 @@ async function exportGame0(id, onStep, opt = {}) {
     const mids = [];
     for (const k of ks) {
       X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
-      await X.applyUnit(bakeForm(midDocAt(k), 2, blockBox, { shape: true, stretch: partStretch }), { weaponHand: w.hand_r });
+      await X.applyUnit(bakeForm(midDocAt(k, hide1), 2, blockBox, { shape: true, stretch: partStretch }), { weaponHand: w.hand_r });
       mids.push(b64bytes((await X.exportNow(id, true, { frame, noMerge: true })).glb));
     }
     if (joint) {
@@ -3845,7 +3862,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '0925570';
+const BUILD = '1720585';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

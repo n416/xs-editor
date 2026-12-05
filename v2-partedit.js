@@ -917,7 +917,8 @@ export function initPartEdit(ctx) {
       `<div class="hint">遅れ：形態を切り替えた時、${many ? `選んだ ${n} 個のブロック` : 'このブロック'}がこの秒数だけ待ってから動く。ブロックごとに変えると、順に変形して見える。行きも帰りも同じ。置いたパーツの「遅れ」があれば、その後にさらに待つ</div>`);
     // ゲームで形態 2 になる時の、ブロックだけの決まり（issue 1377）：形態が 2 つからの時に出す。いくつも選んでいる時は、選んだ全部にまとめて
     if (fAll > 1) html.push(ownWhenHtml('peFWhen', pcs, pc, '置いたパーツ'));
-    if (fN === 1) html.push(`<div class="hint">形態 1 はいつもの形（ゲーム用に書き出す形）。形態 2 からを選ぶと、その形態での${many ? `選んだ ${n} 個のブロック` : 'このブロック'}の見た目（出す・消す、色、位置と向き）を決められる。戦場では、自分のスキンが機体の「形態」の「ゲームで形態 2 になる時」の間だけ形態 2 になる</div>`);
+    // （形態 1 も「出さない」だけは選べる：issue 1544、v2-forms.js「形態 1 の決まり」。色・ずらす・回すは形態 2 から）
+    if (fN === 1) html.push(`<label class="chk"><input type="checkbox" id="peFHide" ${fv.hide ? 'checked' : ''}>形態 1 では出さない</label>`, `<div class="hint">形態 1 では出さないブロックは、ゲームでは形態 2 になる時に出てくる${many ? `（選んだ ${n} 個のブロックに、まとめて掛ける）` : ''}</div>`, `<div class="hint">形態 1 はいつもの形（ゲーム用に書き出す形）。形態 2 からを選ぶと、その形態での${many ? `選んだ ${n} 個のブロック` : 'このブロック'}の見た目（出す・消す、色、位置と向き）を決められる。戦場では、自分のスキンが機体の「形態」の「ゲームで形態 2 になる時」の間だけ形態 2 になる</div>`);
     else {
       const p = fv.p ?? [0, 0, 0], r = fv.r ?? [0, 0, 0];
       if (many) html.push(`<div class="hint">選んだ ${n} 個のブロック（引くブロックは除く）に、まとめて掛ける。数字は「${esc(pc.name)}」の値。ずらす・回すは、変えた分だけどのブロックにも足す（ブロックどうしの違いはそのまま）</div>`);
@@ -957,6 +958,7 @@ export function initPartEdit(ctx) {
     if (!$('#peFHide')) return;
     if ($('#peFReset')) $('#peFReset').onclick = () => { apply(() => null); commit(); renderRight(); };
     $('#peFHide').onchange = e => { apply(() => ({ hide: e.target.checked || null })); commit(); };
+    if (!$('#peFColorOn')) return;   // （形態 1：出さないだけ。issue 1544）
     $('#peFColorOn').onchange = e => { apply(() => ({ color: e.target.checked ? $('#peFColor').value : null })); commit(); };
     $('#peFColor').oninput = e => { if ($('#peFColorOn').checked) apply(() => ({ color: e.target.value })); };
     $('#peFColor').onchange = () => commit();
