@@ -7,7 +7,7 @@ import { byId, halfOf as halfOf0, bodyParts, ADJ0 } from './bodyparts.js';
 import { LOWER, lowerById } from './parts/lower/index.js';
 import { UPPER, upperById } from './parts/upper/index.js';
 import { BACK, backById } from './parts/back/index.js';
-import { JET_R, fxOf } from './parts/back/jetshield.js';
+import { JET_R, fxOf, stowKindsOf } from './parts/back/jetshield.js';
 import { ARM, armById } from './parts/arm/index.js';
 import { LEG, legById } from './parts/leg/index.js';
 import { PARTS as HEAD_RAW, byId as headRawById } from './xsasm-parts.js';
@@ -169,7 +169,7 @@ export function unitParts(doc, { shaped = false } = {}) {
     const stow = byId[it.part]?.stow;
     if (stow) {
       p.blockout = true; p.noHeight = true;
-      if (!firstOf.has(p.src)) { firstOf.add(p.src); p.stow = stow; }
+      if (!firstOf.has(p.src)) { firstOf.add(p.src); p.stow = stow; if (stow === 'gun' && stowKindsOf(it).length) p.stowKinds = stowKindsOf(it); }   // (系統、issue 1545)
     }
     delete p.editorOnly;
     // ロマン砲変形（issue #795）：その武器スロットを撃ち切ると外れる・出る部品。書き出す形の頂点の印 roman（xsengine.js romanCode）になる

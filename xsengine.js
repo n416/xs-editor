@@ -63,6 +63,7 @@ export const DEFAULTS = {
                            //     the point, blowing along its -z. Exported as a bone fx_<n> with these in its extras (buildGameModel)
   stow: null,              // Ver2's 武器を掛ける点 (parts/back/jetshield.js stowgun / stowmelee, issue 1318): 'gun' | 'melee'; a blockout at the
                            //     weapon's middle, its tip along -z, its top along +y. Exported as the bone stow_gun / stow_melee (buildGameModel)
+  stowKinds: null,         // ... a gun's: the families of gun hung there (issue 1545, jetshield.js STOW_FAMILY; none or empty: any). The bone's extras
   shield: false,           // a part of the shield's look (Ver2: a part on the bone 盾; a blockout): exported as the node `shield` (buildGameModel)
   roman: 0,                // ロマン砲変形 (Ver2's item.roman, issue #795): weapon slot × 2, + 1 when it shows only once that slot is spent (else it comes
                            //     off then); 0 none. The game model's vertices carry it (_ROMAN; client/src/roman.ts)
@@ -700,15 +701,21 @@ function fxPointsOf() {
     return { pos, dir, fx: { ...p.fx, w: p.fx.w.slice() }, bone: sided(boneGroupOf(p), pos.x, pos.z) };
   });
 }
-// Ver2's 武器を掛ける点 (issue 1318): the first placed of each kind ('gun', 'melee'), with its place, the weapon's tip way (its -z) and
-// its top (its +y)
+// Ver2's 武器を掛ける点 (issue 1318): with its place, the weapon's tip way (its -z) and its top (its +y). Every gun's, in the order
+// placed (issue 1545: the bones stow_gun, stow_gun_2, stow_gun_3 ...; the first keeps the old name, for the models and games before),
+// and the first melee weapon's (stow_melee). A gun's families (p.stowKinds) go in its bone's extras, none when it takes any
+export const STOW_GUN_MAX = 8;
 function stowPointsOf() {
-  const out = {};
+  const out = [];
+  let guns = 0, melee = false;
   for (const p of parts) {
-    if (!p.stow || p.op !== 'add' || out[p.stow]) continue;
+    if (!p.stow || p.op !== 'add') continue;
+    if (p.stow === 'melee' ? melee : guns >= STOW_GUN_MAX) continue;
+    const name = p.stow === 'melee' ? 'stow_melee' : ++guns === 1 ? 'stow_gun' : 'stow_gun_' + guns;
+    if (p.stow === 'melee') melee = true;
     p.proxy.updateMatrixWorld();
     const M = p.proxy.matrixWorld, pos = new THREE.Vector3().applyMatrix4(M);
-    out[p.stow] = { pos, dir: new THREE.Vector3(0, 0, -1).transformDirection(M), up: new THREE.Vector3(0, 1, 0).transformDirection(M), bone: sided(boneGroupOf(p), pos.x, pos.z) };
+    out.push({ name, kinds: p.stow === 'gun' && p.stowKinds?.length ? p.stowKinds.slice() : null, pos, dir: new THREE.Vector3(0, 0, -1).transformDirection(M), up: new THREE.Vector3(0, 1, 0).transformDirection(M), bone: sided(boneGroupOf(p), pos.x, pos.z) });
   }
   return out;
 }
@@ -1529,9 +1536,10 @@ function buildGameModel(opt = {}) {
   // 武器を掛ける点 (Ver2, issue 1318): a bone stow_gun / stow_melee at each, turned as a weapon in the hand is laid out (its grip
   // at its origin, its length along -Z, its top along +Y): here its -Z the weapon's tip way, its +Y its top; the point is the weapon's
   // middle (client/src/models.ts setupStow hangs the weapon not in the hand there)
-  const stowList = Object.entries(stowPointsOf()).filter(([, z]) => bones[z.bone]);
-  for (const [k, z] of stowList) {
-    const n = new THREE.Bone(); n.name = 'stow_' + k;
+  const stowList = stowPointsOf().filter(z => bones[z.bone]);
+  for (const z of stowList) {
+    const n = new THREE.Bone(); n.name = z.name;
+    if (z.kinds) n.userData.stowKinds = z.kinds;   // (issue 1545: the families of gun hung there; none: any)
     n.position.copy(toGame(z.pos, floor).sub(toGame(at[z.bone], floor)));
     const back = new THREE.Vector3(z.dir.x, -z.dir.y, z.dir.z).normalize();   // (+Z: the weapon's tail way in the game's frame (x, z turned over))
     const up = new THREE.Vector3(-z.up.x, z.up.y, -z.up.z); up.addScaledVector(back, -up.dot(back)).normalize();
@@ -1730,7 +1738,7 @@ function buildGameModel(opt = {}) {
     root.add(node);
     report.shield = { tris: Math.round(tris), height: box.max.y - box.min.y };
   }
-  report.jets = jetList.length; report.ownJets = jetList.some(z => z.own); report.fx = fxList.length; report.stow = stowList.map(([k]) => k);
+  report.jets = jetList.length; report.ownJets = jetList.some(z => z.own); report.fx = fxList.length; report.stow = stowList.map(z => z.name.slice(5));
   report.attach = Object.keys(attach).filter(k => attach[k]);
   report.height = whole.max.y - whole.min.y;
   return { root, report, frame };

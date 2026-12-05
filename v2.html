@@ -42,6 +42,7 @@
   .items > div b.grp { color: #8fc1ff; font-weight: 400; }
   .items > div i.bone { color: var(--dim); font-style: normal; }
   .items > div b.x { color: var(--dim); font-weight: 400; padding: 0 4px; }
+  .items > div b.up, .items > div b.dn { color: var(--dim); font-weight: 400; padding: 0 3px; cursor: pointer; }
   .items > div b.x:hover { color: var(--warn); }
   .cat { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .cat button { padding: 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; white-space: normal; }
@@ -305,8 +306,9 @@
     <summary>武器を掛ける所<span>手にしていない武器を背負う・腰に付ける所</span></summary>
     <div id="stowInfo" class="hint"></div>
     <div id="stowList" class="items" style="margin-top:4px"></div>
-    <div class="bar"><button id="bStowGun" class="acc small" title="格闘の武器を手にしている間、銃をここに掛ける。胴の後ろに置く（銃口が下）">＋ 銃を掛ける所</button><button id="bStowMelee" class="small" title="銃を手にしている間、格闘の武器をここに掛ける。左の腰に置く（刃の先が下）">＋ 格闘の武器を掛ける所</button></div>
-    <div class="hint">ゲームで、手にしていない方の武器をここに掛けて見せる：格闘の武器を持つ間は銃を<b style="color:#ffd24a">黄色</b>の所に、銃を持つ間は格闘の武器を<b style="color:#ff7ae0">桃色</b>の所に。点が武器の真ん中、棒の矢印が武器の先（銃口・刃の先）、小さな板が武器の上。棒の長さは 8 m の目安（武器の長さは武器ごと）。それぞれ最初に置いた 1 つだけ使う。選んで、つまみか「位置・回転」で動かす。腕・脚・腰には「付ける骨」（腰に付けると脚を動かしても腰と一緒に動く）。無い機体は今までどおり（手にしていない武器は見えない）</div>
+    <div id="stowSel" hidden style="margin-top:4px"><div style="margin:2px 0"><span title="この所に掛けてよい銃の系統。何も選ばないと、どの銃でも">掛ける銃の系統</span> <span id="stowKinds"></span></div><div class="hint"><span id="stowSelInfo"></span>何も選ばないと、どの銃でも掛ける</div></div>
+    <div class="bar"><button id="bStowGun" class="acc small" title="手にしていない銃をここに掛ける。胴の後ろに置く（銃口が下）">＋ 銃を掛ける所</button><button id="bStowMelee" class="small" title="銃を手にしている間、格闘の武器をここに掛ける。左の腰に置く（刃の先が下）">＋ 格闘の武器を掛ける所</button></div>
+    <div class="hint">ゲームで、手にしていない武器をここに掛けて見せる：手にしていない銃を<b style="color:#ffd24a">黄色</b>の所に（いくつも置け、一覧の上の所から、選んだ系統の銃を 1 挺ずつ。入る所の無い銃は見えない）、銃を持つ間は格闘の武器を<b style="color:#ff7ae0">桃色</b>の所に。点が武器の真ん中、棒の矢印が武器の先（銃口・刃の先）、小さな板が武器の上。棒の長さは 8 m の目安（武器の長さは武器ごと）。銃の所は 8 つまで、↑ ↓ で使う順を替える。格闘の武器の所は最初に置いた 1 つだけ使う。選んで、つまみか「位置・回転」で動かす。腕・脚・腰には「付ける骨」（腰に付けると脚を動かしても腰と一緒に動く）。無い機体は今までどおり（手にしていない武器は見えない）</div>
   </details>
   <details class="asm" id="shieldBox">
     <summary>盾<span>戦闘で左手に持つ盾の見た目</span></summary>
@@ -427,6 +429,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=1720585"></script>
+<script type="module" src="./v2.js?v=6868b4a"></script>
 </body>
 </html>

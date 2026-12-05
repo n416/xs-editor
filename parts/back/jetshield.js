@@ -72,8 +72,8 @@ export const FX_POINT = {
 
 // 武器を掛ける点 stowgun・stowmelee（「武器を掛ける所」の欄の「＋ 銃を掛ける所」「＋ 格闘の武器を掛ける所」が置く。issue 1318、テスター ポッチャさん
 // の要望「武器を懸架する（背負う・腰に付ける）場所を決められるように」）：形の無い点。ゲームで手にしていない方の武器を、ここに掛けて見せる：
-// 格闘の武器を手にしている間は銃（stowgun）、銃を手にしている間は格闘の武器（stowmelee）。原点が武器の真ん中、−z が武器の先（銃口・刃の先）の向き、
-// +y が武器の上。書き出しはここに骨 stow_gun / stow_melee（xsengine.js、それぞれ最初に置いた 1 つ）、ゲームは client/src/models.ts setupStow・setStowed。
+// 手にしていない銃（stowgun。いくつも置け、所ごとに系統を選べる：issue 1545）、銃を手にしている間は格闘の武器（stowmelee）。原点が武器の真ん中、−z が武器の先（銃口・刃の先）の向き、
+// +y が武器の上。書き出しはここに骨 stow_gun・stow_gun_2… / stow_melee（xsengine.js、格闘の武器は最初に置いた 1 つ）、ゲームは client/src/models.ts setupStow・setStowed。
 // エディタでは、武器の長さの目安の棒（長さ 8 m）と、先の向きの矢印、上の向きの小さな板だけ（書き出さない）[長さ・色 独自]
 const stowMark = (color, what) => [
   hull(`${what}の棒`, [...ring(0.012, 0.67, 4, 0), ...ring(0.012, -0.6, 4, 0)], { ...P, color, glow: true, opacity: 0.9, editorOnly: true }),
@@ -83,6 +83,13 @@ const stowMark = (color, what) => [
 export const STOW_GUN = { id: 'stowgun', name: '銃を掛ける所', cat: '噴射口', size: [0.12, 0.14, 1.4], stow: 'gun', pieces: stowMark('#ffd24a', '銃を掛ける所') };
 export const STOW_MELEE = { id: 'stowmelee', name: '格闘の武器を掛ける所', cat: '噴射口', size: [0.12, 0.14, 1.4], stow: 'melee', pieces: stowMark('#ff7ae0', '格闘の武器を掛ける所') };
 export const STOW_KINDS = { gun: '銃', melee: '格闘の武器' };
+// 銃を掛ける所の系統（issue 1545、テスター ポッチャさん「マシンガン系、BR系、バズーカ系、キャノン系、ショットガン系、という風になんの射撃武器を
+// 懸架できるか設定できるようにしてほしい」）：置いたパーツの item.stowKinds（符号の並び。無い・空＝どれでも）。銃を掛ける所はいくつも置け、すべて使う
+// （一覧の順にゲームで先に使う）。符号と名前はゲームの shared/stow.ts STOW_FAMILY と同じ物（tools/stowtest.ts が確かめる）。銃の所は 8 つまで [独自]
+export const STOW_FAMILY = [['mg', 'マシンガン系'], ['br', 'BR系'], ['bz', 'バズーカ系'], ['cn', 'キャノン系'], ['sg', 'ショットガン系'], ['sn', 'スナイパー系'], ['etc', 'その他']];
+export const STOW_GUN_MAX = 8;
+/** 置いたパーツの系統（知らない符号は落とし、表示の順に並べる。空＝どれでも） */
+export const stowKindsOf = it => STOW_FAMILY.map(([k]) => k).filter(k => Array.isArray(it?.stowKinds) && it.stowKinds.includes(k));
 
 // 置いたパーツの item.fx = { k: 種類, w: 出す時, n: 量（1 秒に出す数）, s: 大きさ（倍） }。書いていない所は下の既定 [独自]
 export const FX_KINDS = { smoke: '煙', spark: '火花' };

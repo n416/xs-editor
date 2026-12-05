@@ -40,7 +40,7 @@ import { hull2, pushAngle, bandedOutlines } from './skirtpush.js';
 import { fitTiltBoth, tilted, TILT_GRID } from './kneetilt.js';
 import { autoFix } from './v2-autofix.js';
 import { P, XH, XL, YH, YL, ZH, ZL, box } from './xsasm-lib.js';
-import { JET_R, JET, FX_KINDS, FX_WHEN, FX_N, FX_S, fxOf, STOW_KINDS } from './parts/back/jetshield.js';
+import { JET_R, JET, FX_KINDS, FX_WHEN, FX_N, FX_S, fxOf, STOW_KINDS, STOW_FAMILY, STOW_GUN_MAX, stowKindsOf } from './parts/back/jetshield.js';
 import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, blockLerp, syncBlockJoints, makeJointLinks, jointRowMarks, dropJoint } from './v2-joints.js';
 import { byId, register, boneOf as boneOf0, SIDED, sideOf, hasLink as hasLinkIn, bodyParts, fitItem, jointsOf, kneeAxesOf, SEG, ADJ0, adjSide, SIDE_KEYS, PIVOTS, WRIST_LABEL, HAND_LABEL, wristCentre, blockLabel } from './bodyparts.js';
 
@@ -2123,7 +2123,7 @@ const adjusted = list => list.map(it => {
   m[1] += adj.up + (sh ? a.shY : 0); if (sh) m[0] += Math.sign(m[0] || 1) * a.sh;
   return { ...it, mov: m };
 });
-const tidy = list => register(list).filter(it => byId[it.part]).map(it => ({ part: it.part, name: it.name, ...(it.gen ? { gen: it.gen } : {}), ...(it.tilt != null ? { tilt: it.tilt } : {}), ...(it.bone ? { bone: it.bone } : {}), ...(it.grp ? { grp: it.grp } : {}), ...(it.purge ? { purge: true } : {}), ...(it.roman ? { roman: { s: it.roman.s, m: it.roman.m } } : {}), ...(it.forms ? { forms: it.forms } : {}), ...(formDelayOf(it) ? { formDelay: formDelayOf(it) } : {}), ...(ownWhenOf(it) ? { formWhen: ownWhenOf(it) } : {}), ...(it.joint ? { joint: it.joint } : {}), ...(it.jt ? { jt: it.jt } : {}), mov: it.mov ?? [0, 0, 0], rot: it.rot ?? [0, 0, 0], scal: it.scal ?? [1, 1, 1] }));
+const tidy = list => register(list).filter(it => byId[it.part]).map(it => ({ part: it.part, name: it.name, ...(it.gen ? { gen: it.gen } : {}), ...(it.tilt != null ? { tilt: it.tilt } : {}), ...(it.bone ? { bone: it.bone } : {}), ...(it.grp ? { grp: it.grp } : {}), ...(it.purge ? { purge: true } : {}), ...(it.roman ? { roman: { s: it.roman.s, m: it.roman.m } } : {}), ...(it.forms ? { forms: it.forms } : {}), ...(formDelayOf(it) ? { formDelay: formDelayOf(it) } : {}), ...(ownWhenOf(it) ? { formWhen: ownWhenOf(it) } : {}), ...(it.joint ? { joint: it.joint } : {}), ...(it.jt ? { jt: it.jt } : {}), ...(stowKindsOf(it).length ? { stowKinds: stowKindsOf(it) } : {}), mov: it.mov ?? [0, 0, 0], rot: it.rot ?? [0, 0, 0], scal: it.scal ?? [1, 1, 1] }));
 $('#bApply').onclick = () => {
   try {
     const d = JSON.parse($('#paste').value.trim());
@@ -2900,12 +2900,14 @@ $('#shieldGuideOn').onchange = renderJetShield;
 function isFx(it) { return !!byId[it?.part]?.fx; }
 // 武器を掛ける点（parts/back/jetshield.js の stowgun・stowmelee。issue 1318、テスター ポッチャさん「武器を懸架する（背負う・腰に付ける）場所を
 // 決められるように」）：形の無い点。原点が武器の真ん中、−z が武器の先、+y が武器の上。向きは回転（rot）で、ほかの部品と同じに動かす。
-// 書き出しは骨 stow_gun / stow_melee（xsengine.js、それぞれ最初の 1 つ）、ゲームは手にしていない方の武器をそこに掛ける（client/src/models.ts setupStow）
+// 書き出しは骨 stow_gun / stow_melee（xsengine.js。銃の所はすべて stow_gun・stow_gun_2…、格闘の武器の所は最初の 1 つ、issue 1545）、ゲームは手にしていない
+// 武器をそこに掛ける（client/src/models.ts setupStow・setStowed）
 function isStow(it) { return !!byId[it?.part]?.stow; }
 // 置く所の既定 [独自]：銃は胴の後ろの真ん中に銃口を下へ・上を背中の外へ（rot [-90, 0, 0]）、格闘の武器は左の腰の外に刃の先を下へ・上を外（+x、
 // 機体の左）へ（rot [-90, -90, 0]、付ける骨は腰）
 function addStow(k) {
   if (busy()) return;
+  if (k === 'gun' && items.filter(it => it.part === 'stowgun').length >= STOW_GUN_MAX) { note(`銃を掛ける所は ${STOW_GUN_MAX} つまでです`, true); renderStow(); return; }
   // (格闘の武器は腰と太ももの部品（スカート）の外へ：腰の部品だけだとスカートの中に隠れた)
   const box = new THREE.Box3(), hold = k === 'gun' ? [torsoJ.inner] : [root, legJ.l.inner, legJ.r.inner];
   const wide = new THREE.Box3();
@@ -2922,22 +2924,56 @@ function addStow(k) {
   addItems([it]); pickLast(1);
   note(`${STOW_KINDS[k]}を掛ける所を 1 つ足しました。点が武器の真ん中、矢印が武器の先。つまみか「位置・回転」で動かす`);
 }
+// 銃を掛ける所（issue 1545）：いくつも置け、すべて使う。一覧の順＝ゲームで先に使う順（行の ↑ ↓ で並べ替え）。所ごとに掛けてよい系統
+// （item.stowKinds、何も選んでいない＝どれでも）。格闘の武器を掛ける所は今のまま最初の 1 つだけ使う
+const stowFamText = it => { const k = stowKindsOf(it); return k.length ? k.map(x => STOW_FAMILY.find(([c]) => c === x)[1]).join('・') : 'どれでも'; };
+function moveStow(i, d) {
+  // （銃の所の並びの中で、1 つ前・後の銃の所と items の中の場所を入れ替える。選んでいる物はそのまま選ぶ）
+  const own = items.map((it, j) => [it, j]).filter(([it]) => it.part === 'stowgun').map(([, j]) => j), at = own.indexOf(i), j = own[at + d];
+  if (at < 0 || j === undefined || busy()) return;
+  [items[i], items[j]] = [items[j], items[i]];
+  picked = picked.map(x => x === i ? j : x === j ? i : x); selected = selected === i ? j : selected === j ? i : selected;
+  rebuild(); save();
+}
 function renderStow() {
   const fl = $('#stowList'); if (!fl) return;
   const own = items.map((it, i) => [it, i]).filter(([it]) => isStow(it));
-  const first = {};
+  let melee1 = false, gunN = 0;
   fl.innerHTML = '';
   own.forEach(([it, i]) => {
-    const k = byId[it.part].stow, used = !first[k]; first[k] = true;
+    const k = byId[it.part].stow, used = k === 'gun' || !melee1; if (k === 'melee') melee1 = true;
     const d = document.createElement('div'); d.className = picked.includes(i) ? 'sel' : '';
     const b = it.bone ? BONE_PICK.find(([x]) => x === it.bone)?.[1] ?? it.bone : '胴', side = ['arm', 'fore', 'leg', 'shin', 'foot'].includes(it.bone) ? (sideOf(it) === 'l' ? '・左' : '・右') : '';
-    d.innerHTML = `<span>${STOW_KINDS[k]}を掛ける所（${b}${side}）${used ? '' : '（使わない：同じ物が先にある）'}</span><b class="x" title="外す">×</b>`;
-    d.onclick = e => { if (e.target.classList.contains('x')) { items.splice(i, 1); selected = -1; picked = []; rebuild(); save(); return; } selectOne(i); };
+    const n = k === 'gun' ? ++gunN : 0;
+    d.innerHTML = k === 'gun'
+      ? `<span>${STOW_KINDS[k]}を掛ける所 ${n}（${b}${side}、${stowFamText(it)}）</span><b class="up" title="上へ（ゲームで先に使う）">↑</b><b class="dn" title="下へ">↓</b><b class="x" title="外す">×</b>`
+      : `<span>${STOW_KINDS[k]}を掛ける所（${b}${side}）${used ? '' : '（使わない：同じ物が先にある）'}</span><b class="x" title="外す">×</b>`;
+    d.onclick = e => {
+      if (e.target.classList.contains('x')) { items.splice(i, 1); selected = -1; picked = []; rebuild(); save(); return; }
+      if (e.target.classList.contains('up') || e.target.classList.contains('dn')) { moveStow(i, e.target.classList.contains('up') ? -1 : 1); return; }
+      selectOne(i);
+    };
     fl.appendChild(d);
   });
   fl.hidden = !own.length;
-  $('#stowInfo').innerHTML = own.length ? `銃：<b>${first.gun ? 'あり' : 'なし'}</b>・格闘の武器：<b>${first.melee ? 'あり' : 'なし'}</b>` : 'まだありません。下のボタンで、手にしていない武器を掛ける所を置く';
+  $('#stowInfo').innerHTML = own.length ? `銃：<b>${gunN ? `${gunN} か所` : 'なし'}</b>${gunN >= STOW_GUN_MAX ? `（${STOW_GUN_MAX} か所まで）` : ''}・格闘の武器：<b>${melee1 ? 'あり' : 'なし'}</b>` : 'まだありません。下のボタンで、手にしていない武器を掛ける所を置く';
+  $('#bStowGun').disabled = gunN >= STOW_GUN_MAX;
+  $('#bStowGun').title = gunN >= STOW_GUN_MAX ? `銃を掛ける所は ${STOW_GUN_MAX} つまで` : '手にしていない銃をここに掛ける。胴の後ろに置く（銃口が下）';
+  // 選んでいる銃の所の系統（いくつも選んでいる時はまとめて掛かる。表示は最初の物）
+  const guns = picked.filter(i => items[i]?.part === 'stowgun'), box = $('#stowSel');
+  box.hidden = !guns.length;
+  if (!guns.length) return;
+  const wb = $('#stowKinds');
+  if (!wb.children.length) wb.innerHTML = STOW_FAMILY.map(([v, t]) => `<label class="chk" style="display:inline-flex;margin-right:6px"><input type="checkbox" data-k="${v}">${t}</label>`).join('');
+  const now = stowKindsOf(items[guns[0]]);
+  for (const c of wb.querySelectorAll('input')) c.checked = now.includes(c.dataset.k);
+  $('#stowSelInfo').textContent = guns.length > 1 ? `選んでいる銃の所 ${guns.length} つにまとめて掛かる。` : '';
 }
+$('#stowKinds').onchange = () => {
+  const k = [...$('#stowKinds').querySelectorAll('input:checked')].map(c => c.dataset.k);
+  for (const i of picked) if (items[i]?.part === 'stowgun') { if (k.length) items[i].stowKinds = k; else delete items[i].stowKinds; }
+  save(); renderStow();
+};
 $('#bStowGun').onclick = () => addStow('gun');
 $('#bStowMelee').onclick = () => addStow('melee');
 $('#stowBox').ontoggle = renderStow;
@@ -3862,7 +3898,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '1720585';
+const BUILD = '6868b4a';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
