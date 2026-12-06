@@ -1223,7 +1223,10 @@ export function initPartEdit(ctx) {
       // ・後ろ腰（お尻の板・真ん中の板など）もスカートと同じに選べる（WonD さん 2026-12-06 #色々なツールへの要望「スカートと同様に後ろスカートについても
       //   対応をお願いしたい」：部位「後ろスカート」は選べていて、名前に「スカート」の無い「後ろ腰」が選べなかった）
       const skirtCat = /スカート|後ろ腰/.test(d.cat ?? '') || !!hingeOf(d, pc) || !!pc.hinge;
-      const hr = pivotOfPart(pc) === 'skirt' || !skirtCat ? null : hingeOf(d, pc) ?? (pc.hinge ? pc : { hinge: ownHinge(pc), bone: 'skirt' });
+      // 軸のブロック（回転の中心：スカート）にも出し、3 つ目の「軸」を選んだ形で見せる（WonD さん 2026-12-06 #色々なツールへの要望「後ろスカートで付く骨が
+      // 選べません」：軸のブロックでは選びが出なかった。前の版で軸を選んで足したブロックも軸の扱い（回転の中心：スカート）のまま残る。issue 1487）
+      const isAxis = pivotOfPart(pc) === 'skirt';
+      const hr = !skirtCat && !isAxis ? null : hingeOf(d, pc) ?? (pc.hinge ? pc : { hinge: ownHinge(pc), bone: 'skirt' });
       const kneeCat = d.cat === 'すね';
       // 蝶番の軸の位置（WonD さん 2026-12-06「スカートの骨の軸の位置も調整できると大変助かります」）：蝶番で動くブロックと軸のブロックに出す。
       // 変えると、このパーツの同じ蝶番のブロックすべての蝶番と、その蝶番の上の軸のブロック（回転の中心：スカート。ゲームはその形の真ん中で回す：
@@ -1234,7 +1237,8 @@ export function initPartEdit(ctx) {
         ...(hingeRef ? [`<div class="row"><label>蝶番の軸</label>高さ y <input type="number" id="peHingeY" step="0.005" value="${fmt(hingeRef.y)}"> 前後 z <input type="number" id="peHingeZ" step="0.005" value="${fmt(hingeRef.z)}"></div>`,
           `<div class="hint">${axisN ? `板と、軸のブロック（${axisN} 個）が一緒に動く。ゲームでは軸のブロックの形の真ん中を中心に回る`
             : 'このパーツには軸のブロック（回転の中心：スカート）が無いので、動くのはこの画面の蝶番だけ。ゲームでは、同じ側の前・後ろスカートの軸のブロックの真ん中（無ければ板の上の縁）を中心に回る'}。数値はパーツの座標（y 上、z 前）</div>`] : []),
-        ...(hr ? [`<div class="row"><label>付く骨</label><select id="peSkirtBone" title="外すと腰に固定（受けなど）">${[['', '既定の骨（腰に固定）'], ['skirt', 'スカート（蝶番：板と一緒に動く）']].map(([k, v]) => `<option value="${k}" ${(pc.hinge ? 'skirt' : '') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>`] : []),
+        ...(hr ? [`<div class="row"><label>付く骨</label><select id="peSkirtBone" title="外すと腰に固定（受けなど）">${[['', '既定の骨（腰に固定）'], ['skirt', 'スカート（蝶番：板と一緒に動く）'], ...(isAxis ? [['axis', '軸（スカートの回転の中心。腰に固定）']] : [])].map(([k, v]) => `<option value="${k}" ${(isAxis ? 'axis' : pc.hinge ? 'skirt' : '') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>`,
+          ...(isAxis ? ['<div class="hint">このブロックは軸（スカートの回転の中心）：ゲームはこの形の真ん中を中心にスカートを回す。軸でないブロック（軸を選んで足した物など）は、「既定の骨」か「スカート（蝶番）」に</div>'] : [])] : []),
         ...(kneeCat ? [`<div class="row"><label>付く骨</label><select id="peKneeBone">${[['shin', 'すね（足と一緒に動く）'], ['knee', 'ひざの節（2 重関節。上の軸で曲がる）']].map(([k, v]) => `<option value="${k}" ${((pc.bone ?? 'shin') === 'knee' ? 'knee' : 'shin') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>`] : []),
         check('当たり判定なし（関節チェックでめり込みを見ない。動力パイプ・光）', 'noHit'), purgeRow(check), sysPurgeRow(check), mouthRow(pc),
         `<div class="hint">付く骨：${pc.bone ?? '（部位の既定）'}${pc.hinge ? '・蝶番あり' : ''}。光らせるには、色の役を「発光」に</div>`);
@@ -1264,6 +1268,9 @@ export function initPartEdit(ctx) {
     if ($('#peBone')) { $('#peBone').onchange = e => { pc.bone = e.target.value; changed(true); }; $('#pePivot').onchange = e => { pc.pivot = e.target.value; changed(true); }; }
     if ($('#peSkirtBone')) $('#peSkirtBone').onchange = e => {
       const hr = skirtRef;
+      if (e.target.value === 'axis') return;
+      // 軸から外す：回転の中心を消す（名前で軸になるブロック「スカートの蝶番」は「なし」に）
+      if (pivotOfPart(pc) === 'skirt') { delete pc.pivot; if (pivotOfPart(pc) === 'skirt') pc.pivot = 'none'; }
       if (e.target.value && hr) { pc.hinge = structuredClone(hr.hinge); if (hr.bone !== undefined) pc.bone = structuredClone(hr.bone); }
       else { delete pc.hinge; if (pc.bone === 'skirt') delete pc.bone; }
       ctx.rebuild(); commit(); renderRight();
