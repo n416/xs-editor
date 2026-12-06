@@ -3479,8 +3479,8 @@ async function saveUnit(name, id = '') {
 function adoptUserParts(d) {
   const up = d?.userParts; if (!up) return 0;
   const same = (a, b) => a.name === b.name && JSON.stringify(a.pieces) === JSON.stringify(b.pieces);
-  const moved = {};
-  for (const [key, def] of Object.entries(up)) {
+  const moved = {}, names = {};
+  for (const def of Object.values(up)) {
     if (!def?.id || !Array.isArray(def.pieces)) continue;
     const had = byId[def.id];
     if (!had || !had.user || had === def || same(had, def)) continue;
@@ -3489,14 +3489,24 @@ function adoptUserParts(d) {
     const kept = Object.values(userParts).find((u) => u.id !== def.id && u.id.startsWith(`${base}·`) && same(u, def));
     let n = 1, id = kept?.id;
     if (!id) do id = `${base}·${n++}`; while (byId[id] || up[id] || Object.values(moved).includes(id));
-    moved[def.id] = id;
-    delete up[key]; up[id] = { ...def, id };
+    moved[def.id] = id; names[def.id] = def.name;
   }
   const ids = Object.keys(moved);
   if (!ids.length) return 0;
+  // 付け替えは全部決めてから入れ直す。その場で消して入れると、付け替えた先（前に同じ中身で入れた番号：u·元·3 など）がこの機体のまだ見ていない
+  // パーツと同じ番号の時、そのパーツを付け替える所で消えた（テスター 2026-12-06「みんなの機体で開くを押すと Cannot read properties of
+  // undefined (reading 'name')」：同じ作者の機体を続けて開くと u·forearmmass·1 と ·3 で起きた。tools/shareopentest.ts）
+  const out = {};
+  for (const [key, def] of Object.entries(up)) {
+    const to = def?.id && moved[def.id];
+    if (to) out[to] = { ...def, id: to };
+    else if (!(key in out)) out[key] = def;
+  }
+  for (const k of Object.keys(up)) delete up[k];
+  Object.assign(up, out);
   const list = Array.isArray(d) ? d : d.items;
   for (const it of list ?? []) if (moved[it.part]) it.part = moved[it.part];
-  note(`この機体の自分のパーツ ${ids.length} 個が、このブラウザの自分のパーツと同じ番号で中身が違ったので、ブラウザの方を残し、この機体の方を別の番号で入れました（${ids.map((i) => up[moved[i]].name).join('・')}）`);
+  note(`この機体の自分のパーツ ${ids.length} 個が、このブラウザの自分のパーツと同じ番号で中身が違ったので、ブラウザの方を残し、この機体の方を別の番号で入れました（${ids.map((i) => names[i] ?? moved[i]).join('・')}）`);
   return ids.length;
 }
 /** 機体の JSON（全身）を今の機体にする */
@@ -3984,7 +3994,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '8b49406';
+const BUILD = '2d3b2a9';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
