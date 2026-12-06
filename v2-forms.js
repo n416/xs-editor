@@ -569,15 +569,17 @@ const jointMoves = (j, n) => j?.v?.[n] != null && +j.v[n] !== 0;
  * k が 3 からなら形態 k の値を形態 2 へ写し（ほかの形態の値は外す）、自分の決まり（formWhen）が無ければ形態 k の条件を付ける。
  * ブロックの決まりは：ブロックの自分の決まり → 置いたパーツの自分の決まり → 形態 k の条件。
  * 戻り：{ undo(), moved: 形態 3 からを写した数, clash: G の 2 つ以上の形態で動く物の名前（番号の小さい形態の動きだけが入る） }
+ * prefer：2 つ以上の形態で動く物は、この番号の形態の動きを入れる（番号の小さい形態でなく）。可変機の飛ぶ形（形態 3）を、ブースト中の形態 2 より先に：
+ *   ドゥンケルデュレのランドセルの滑り板は形態 2 と形態 3 の両方で動き、形態 2 を選ぶと飛行形態で背中が崩れる（tools/sharexs.ts --form-prefer）
  */
-export function mergeGameForms(doc, count) {
+export function mergeGameForms(doc, count, prefer = null) {
   const G = gameForms(doc.adj, count), cond = n => formWhenNOf(doc.adj, n);
   const kept = [];
   const keep = (o, k) => { if (!kept.some(([x, y]) => x === o && y === k)) kept.push([o, k, Object.prototype.hasOwnProperty.call(o, k), structuredClone(o[k])]); };
   const undo = () => { for (const [o, k, had, v] of kept.reverse()) { if (had) o[k] = v; else delete o[k]; } };
   const out = { undo, moved: 0, clash: [] };
   if (!G.some(n => n >= 3)) return out;
-  const pick = ns => ns.length ? Math.min(...ns) : null;
+  const pick = ns => ns.length ? (prefer != null && ns.includes(prefer) ? prefer : Math.min(...ns)) : null;
   // 形態 k の値を形態 2 へ（形態 1 の決まり forms[1] は残す）
   const collapse = (x, k) => {
     if (k == null || k === 2) return;

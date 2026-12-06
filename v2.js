@@ -3104,7 +3104,7 @@ async function exportGame(id, onStep, opt = {}) { return onEngine(() => exportGa
 // 形態 2 の模型に入れる（その部分の頂点に形態 n の条件の印）。書き出した後で元に戻す（保存する機体は変えない）。無ければ前と同じ書き出し
 async function exportGameMerged(id, onStep, opt = {}) {
   if (opt.form !== 2 || !needsFormMerge(adj, formCount())) return exportGame0(id, onStep, opt);
-  const mg = mergeGameForms(unitDoc(), formCount());
+  const mg = mergeGameForms(unitDoc(), formCount(), opt.formPrefer ?? null);
   try { return { ...await exportGame0(id, onStep, opt), formMerged: mg.moved, formClash: mg.clash }; } finally { mg.undo(); }
 }
 async function exportGame0(id, onStep, opt = {}) {
@@ -3160,7 +3160,7 @@ async function exportGame0(id, onStep, opt = {}) {
     const shrinkHidden = opt.form > 1;
     await X.applyUnit({ ...bakeForm(unitDoc(), opt.form, blockBox, { shape: true, shrinkHidden, stretch: partStretch }), headAt: headPlace(), ...sib }, { weaponHand: w.hand_r });   // （頭の置き方は形態 1 のまま：unitparts.js unitParts の doc.headAt）
     const lodPlan = out.lodPlan; delete out.lodPlan;   // （遠くの形の部品の選び方は形態 1 と同じ：xsengine.js LOD_PLAN）
-    form = (await X.exportNow(id, true, { frame, lodPlan, noMerge: joint, formWhen: formWhenOf(adj), formKind: formKindOf(adj, opt.form), axisGlow: axisGlowOf(paint) })).glb;   // （変形の種類：issue 1036。ゲームは 'flyUp' の時に倒さない：issue 1201）   // （ゲームで形態 2 になる時：模型の xs 節の extras）
+    form = (await X.exportNow(id, true, { frame, lodPlan, noMerge: joint, formWhen: formWhenOf(adj), formKind: formKindOf(adj, opt.formPrefer ?? opt.form), axisGlow: axisGlowOf(paint) })).glb;   // （変形の種類：issue 1036。ゲームは 'flyUp' の時に倒さない：issue 1201）   // （ゲームで形態 2 になる時：模型の xs 節の extras）
     // ジョイントで回る機体は、途中の形も焼いて形態 2 の模型に入れる（issue 1360 の 2、v2-midform.js）：ゲームの変形も軸の点の回りを大回りに回る
     // （window.__midFormOff = true で入れない：比べる用）
     let ks = joint ? midKs(Math.max(jointTurnMax(unitDoc(), opt.form), formTurnMax(unitDoc(), opt.form))) : [];
@@ -3994,7 +3994,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '90d753e';
+const BUILD = '4e50820';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
