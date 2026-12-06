@@ -23,7 +23,7 @@ import { f1HeadSample } from './parts/index.js';
 import { HP, HEAD, FREE, isHead, rawHead, asHead, halfOf, registerUser, unregisterUser, headShell as headShellIn, headPlace as headPlaceIn, unitParts, registerUnit, DECO, DECO_CAT, refreshDecos } from './unitparts.js';
 import { XS, VEHICLES, UNIT_M, ROLES, DEFAULTS, shipSeat, gameToEditor } from './xsengine.js';
 import { initAi } from './v2-ai.js';
-import { initShare } from './v2-share.js';
+import { initShare, errWhere } from './v2-share.js';
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
@@ -3296,7 +3296,7 @@ ${r.joint}`, X.doc().parts, frees[0].ai ?? '');
       $('#bAiFix').onclick = async () => { $('#bAiFix').textContent = (await AI.copy(text)) ? 'コピーしました' : 'コピーできませんでした'; };
       $('#bAiPaste').onclick = () => AI.openPaste(id.replace(/^[ab]_/, ''));
     }
-  } catch (e) { box.textContent = '調べられませんでした：' + (e?.message ?? e); }
+  } catch (e) { console.error('チェックで例外', e); box.textContent = '調べられませんでした：' + (e?.message ?? e) + errWhere(e); }
 };
 /** 関節のチェックの前に：機体をチェックの部品にする（手持ちの武器が無ければ、陣営の強襲の銃とバズーカを右手に持たせる） */
 const checkWeapons = {};   // （陣営ごとの銃とバズーカ：自動の直しは何十回も読み込むので、1 度だけ取ってくる）
@@ -3429,7 +3429,7 @@ const okToLeave = what => !dirty() || !items.length || confirm(`今の機体${un
 /** 今の機体の小さな絵（斜め前から。つまみ・仮の形は写さない） */
 function unitThumb() {
   const cam = camera.position.clone(), tgt = orbit.target.clone(), gv = gizmo.visible, ghosts = ghostAll.map(m => m.visible), guides = guideGroup.visible;
-  endFlash(); gizmo.visible = false; guideGroup.visible = false;   // （艦の当たり判定のガイドは写さない） for (const m of ghostAll) m.visible = false;
+  endFlash(); gizmo.visible = false; guideGroup.visible = false; for (const m of ghostAll) m.visible = false;   // （艦の当たり判定のガイドも写さない）
   resize(); setView('threeq'); camera.position.lerp(orbit.target, 0.1); camera.updateMatrixWorld();
   showForms(formRoots(), 1, 1, 1, formMat); placeItemForms(null);   // （小さな絵は形態 1）
   flamesHidden = true; flameTick(0);   // （炎の見本は写さない）
@@ -3966,7 +3966,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'a22719a';
+const BUILD = '27c62f1';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

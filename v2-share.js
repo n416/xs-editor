@@ -58,6 +58,11 @@ const HTML = `<div class="box">
   <p class="hint">投稿・イイネには XS オンラインのアカウントに Google か Discord でログインする。月間ランキングは、その月に集まったイイネの数で並べる（日本時間）。原作の固有名詞を使った機体名や、ふさわしくない機体は通報してください。ゲームでは、設定の「自分のスキン」→「みんなの機体から選ぶ」で、ここの機体をそのまま自分の XS のスキンにできる（ファイルの書き出しは要らない）。<br>手持ちの武器だけを置いた作品（「武器を作る」）は、投稿すると「武器」のタブに並ぶ（機体の一覧とゲームの XS のスキンの一覧には出ない）。開いて「持っている武器だけを書き出す」で .glb にすると、ゲームの設定の「自分の武器のスキン」に入れられる。<br>艦（「戦艦を箱から作る」など）は、投稿すると「艦」のタブに並ぶ（機体の一覧とゲームの XS のスキンの一覧には出ない）。</p>
 </div>`;
 
+/** 例外の起きた所（スタックの最初の、エディタのファイルの行）：「（xsengine.js:1234）」。分からなければ空 */
+export function errWhere(e) {
+  const m = String(e?.stack ?? '').match(/\/([\w.-]+\.js)(?:\?[^:\s)]*)?:(\d+):\d+/);
+  return m ? `（${m[1]}:${m[2]}）` : '';
+}
 export function initShare(ctx) {
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
   const box = document.createElement('div'); box.id = 'shareBox'; box.hidden = true; box.innerHTML = HTML; document.body.appendChild(box);
@@ -252,10 +257,13 @@ export function initShare(ctx) {
     await new Promise(r => setTimeout(r, 30));
     let c;
     // （調べている間もページは動く。進み具合を出す）
-    try { c = await ctx.check((done, total) => { out.textContent = `つながりと関節を調べています…（姿勢 ${done} / ${total}）`; }); } catch (e) { out.textContent = '調べられませんでした：' + (e?.message ?? e); out.style.color = 'var(--warn)'; return null; }
+    // 調べる途中で例外が出ても投稿は止めない（下の「問題が出ても止めない」と同じ。2026-12-06 Wijick さん「調べられませんでした：Cannot read
+    // properties of undefined (reading '0')」で投稿できなかった）。例外の場所（ファイル:行）を出し、全文はコンソールへ：次の報告で場所が分かるように
+    try { c = await ctx.check((done, total) => { out.textContent = `つながりと関節を調べています…（姿勢 ${done} / ${total}）`; }); }
+    catch (e) { console.error('投稿の前のチェックで例外', e); c = { ok: false, thrown: true, text: '調べられませんでした：' + (e?.message ?? e) + errWhere(e) + '\n（チェックをせずに出します）' }; }
     out.textContent = c.text; out.style.color = c.ok ? '' : 'var(--warn)';
     // チェックで問題が出ても止めない（依頼主：チェックだめでも登録出来た方が良い）。出た問題は上の欄に残し、投稿の知らせに一言足す
-    share.checkNote = c.ok ? '' : 'つながり・関節のチェックで問題が出ています（上の一覧）。そのまま出しました。';
+    share.checkNote = c.ok ? '' : c.thrown ? 'つながり・関節のチェックができませんでした（上の欄）。そのまま出しました。' : 'つながり・関節のチェックで問題が出ています（上の一覧）。そのまま出しました。';
     return { unit: ctx.doc(), ai: $('#shAi').value.trim().slice(0, 40), role: ctx.role(), thumb: ctx.thumb() };
   }
 
