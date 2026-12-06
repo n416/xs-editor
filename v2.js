@@ -3399,8 +3399,8 @@ function showUnitName() {
 const okToLeave = what => !dirty() || !items.length || confirm(`今の機体${unitName ? `「${unitName}」` : ''}には、保存していない変更があります。このまま${what}か？\n（「キャンセル」で戻って、先に保存できます）`);
 /** 今の機体の小さな絵（斜め前から。つまみ・仮の形は写さない） */
 function unitThumb() {
-  const cam = camera.position.clone(), tgt = orbit.target.clone(), gv = gizmo.visible, ghosts = ghostAll.map(m => m.visible);
-  endFlash(); gizmo.visible = false; for (const m of ghostAll) m.visible = false;
+  const cam = camera.position.clone(), tgt = orbit.target.clone(), gv = gizmo.visible, ghosts = ghostAll.map(m => m.visible), guides = guideGroup.visible;
+  endFlash(); gizmo.visible = false; guideGroup.visible = false;   // （艦の当たり判定のガイドは写さない） for (const m of ghostAll) m.visible = false;
   resize(); setView('threeq'); camera.position.lerp(orbit.target, 0.1); camera.updateMatrixWorld();
   showForms(formRoots(), 1, 1, 1, formMat); placeItemForms(null);   // （小さな絵は形態 1）
   flamesHidden = true; flameTick(0);   // （炎の見本は写さない）
@@ -3410,7 +3410,7 @@ function unitThumb() {
   const cv = document.createElement('canvas'), src = renderer.domElement, side = Math.min(src.width, src.height);
   cv.width = cv.height = 220;
   cv.getContext('2d').drawImage(src, (src.width - side) / 2, (src.height - side) / 2, side, side, 0, 0, 220, 220);
-  camera.position.copy(cam); orbit.target.copy(tgt); orbit.update(); gizmo.visible = gv; ghostAll.forEach((m, i) => { m.visible = ghosts[i]; });
+  camera.position.copy(cam); orbit.target.copy(tgt); orbit.update(); gizmo.visible = gv; guideGroup.visible = guides; ghostAll.forEach((m, i) => { m.visible = ghosts[i]; });
   return cv.toDataURL('image/jpeg', 0.82);
 }
 /** 今の機体を保存する。id を渡すとそこへ上書き、無ければ新しく */
@@ -3853,13 +3853,14 @@ const xsRole = () => { const r = $('#gameId').value.replace(/^[ab]_/, ''); retur
 /** 武器だけの作品（置いたパーツが手持ちの武器だけ、「武器を作る」）ならその武器の作ったパーツ、違えば null */
 const weaponOnly = () => { const only = kept(); return only.length && only.every(it => byId[it.part]?.tab === 'weapon') ? byId[only[0].part] : null; };
 const SHARE = initShare({
-  busy, okToLeave, kinds: { ...ROLES, weapon: '武器' }, doc: postDoc, name: () => unitName, thumb: () => unitThumb(),
+  busy, okToLeave, kinds: { ...ROLES, weapon: '武器', ...Object.fromEntries(Object.entries(VEHICLES).map(([k, v]) => [k, v.name])) }, ships: Object.keys(VEHICLES), doc: postDoc, name: () => unitName, thumb: () => unitThumb(),
   // 武器だけの作品（置いたパーツが手持ちの武器だけ、「武器を作る」）は用途「weapon」で出す：みんなの機体の「武器」のタブに並び、
   // ゲームの「みんなの機体からスキンを選ぶ」（XS のスキン）には出ない（issue 1102）
-  role: () => weaponOnly() ? 'weapon' : xsRole(),
+  // 艦（戦艦・強襲艦）は用途にその種類（battleship・assault）を入れる：みんなの機体の「艦」のタブに並び、XS のスキンの一覧には出ない
+  // [依頼主 2026-12-06 つばさんが「艦は「みんなの機体」にはまだ投稿できません。」で断られた]
+  role: () => shipKind() || (weaponOnly() ? 'weapon' : xsRole()),
   xsRole: () => xsRole(),
   problem: () => {
-    if (shipKind()) return '艦は「みんなの機体」にはまだ投稿できません。';
     if (!kept().length) return 'パーツが無いので投稿できません。';
     const text = JSON.stringify(postDoc());
     if (text.includes('"kind":"mesh"')) return '取り込んだ形（.glb）の入った機体は投稿できません。';
@@ -3868,6 +3869,16 @@ const SHARE = initShare({
   },
   // つながりと関節（「チェックだけする」と同じ調べ方）
   check: async onStep => {
+    // 艦：骨も関節も無いので、つながりだけ（「ゲーム用に書き出す」の艦と同じ調べ方）
+    const ship = shipKind();
+    if (ship) {
+      const X = await editorWorker();
+      X.load({ parts: [], ai: '', role: ship });
+      await X.applyUnit(structuredClone(unitDoc()));
+      const conn = X.connect('部品');
+      return { ok: conn.ok, text: `${VEHICLES[ship].name}として調べました
+${conn.text}` };
+    }
     // 武器だけの作品（置いたパーツが手持ちの武器だけ、「武器を作る」）：機体のつながり・関節ではなく、武器として書き出して点と形態 2 を見る
     const wdef = weaponOnly();
     if (wdef) {
@@ -3926,7 +3937,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'd181ec9';
+const BUILD = '749622d';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

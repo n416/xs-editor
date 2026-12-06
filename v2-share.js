@@ -50,12 +50,12 @@ const HTML = `<div class="box">
   <div class="bar2" id="shAuth"></div>
   <div class="bar2"><input type="text" id="shTitle" placeholder="機体名（40 文字まで）" maxlength="40"><input type="text" id="shAi" placeholder="使った AI（なければ空欄）" maxlength="40"><button id="shUpload" class="acc" title="今の機体を、だれでも見られる所に出す（つながりと関節を調べて、問題があれば知らせる。問題があっても投稿はできる）">今の機体を投稿</button></div>
   <div class="hint" id="shCheck" hidden></div>
-  <div class="bar2 tabs2"><button data-tab="rank" class="on">月間ランキング</button><select id="shMonth"></select><button data-tab="new">新着</button><button data-tab="likes">イイネ順</button><button data-tab="weapon" title="武器だけの作品（「武器を作る」で作った手持ちの武器だけを投稿した物）。新しい順">武器</button><button data-tab="mine">自分の機体</button></div>
+  <div class="bar2 tabs2"><button data-tab="rank" class="on">月間ランキング</button><select id="shMonth"></select><button data-tab="new">新着</button><button data-tab="likes">イイネ順</button><button data-tab="weapon" title="武器だけの作品（「武器を作る」で作った手持ちの武器だけを投稿した物）。新しい順">武器</button><button data-tab="ship" title="艦（戦艦・強襲艦）。新しい順">艦</button><button data-tab="mine">自分の機体</button></div>
   <div class="bar2 find"><input type="search" id="shQ" placeholder="機体名・作者名で探す" maxlength="40"><button id="shFind">探す</button><button id="shFindClear" hidden>探すのをやめる</button></div>
   <div class="bar2" id="shWho" hidden><b id="shWhoName"></b><button id="shWhoBack">← 一覧に戻る</button></div>
   <div class="grid" id="shGrid"></div>
   <div class="foot"><span class="hint" id="shNote"></span><button id="shMore" hidden>もっと見る</button></div>
-  <p class="hint">投稿・イイネには XS オンラインのアカウントに Google か Discord でログインする。月間ランキングは、その月に集まったイイネの数で並べる（日本時間）。原作の固有名詞を使った機体名や、ふさわしくない機体は通報してください。ゲームでは、設定の「自分のスキン」→「みんなの機体から選ぶ」で、ここの機体をそのまま自分の XS のスキンにできる（ファイルの書き出しは要らない）。<br>手持ちの武器だけを置いた作品（「武器を作る」）は、投稿すると「武器」のタブに並ぶ（機体の一覧とゲームの XS のスキンの一覧には出ない）。開いて「持っている武器だけを書き出す」で .glb にすると、ゲームの設定の「自分の武器のスキン」に入れられる。</p>
+  <p class="hint">投稿・イイネには XS オンラインのアカウントに Google か Discord でログインする。月間ランキングは、その月に集まったイイネの数で並べる（日本時間）。原作の固有名詞を使った機体名や、ふさわしくない機体は通報してください。ゲームでは、設定の「自分のスキン」→「みんなの機体から選ぶ」で、ここの機体をそのまま自分の XS のスキンにできる（ファイルの書き出しは要らない）。<br>手持ちの武器だけを置いた作品（「武器を作る」）は、投稿すると「武器」のタブに並ぶ（機体の一覧とゲームの XS のスキンの一覧には出ない）。開いて「持っている武器だけを書き出す」で .glb にすると、ゲームの設定の「自分の武器のスキン」に入れられる。<br>艦（「戦艦を箱から作る」など）は、投稿すると「艦」のタブに並ぶ（機体の一覧とゲームの XS のスキンの一覧には出ない）。</p>
 </div>`;
 
 export function initShare(ctx) {
@@ -81,6 +81,8 @@ export function initShare(ctx) {
   async function sendModel(path, method, body) {
     try { return await central(path, method, body); }
     catch (e) {
+      // 艦の用途を知らない前のサーバー：機体の用途で出し直すと XS の一覧に混ざるので、出さずに知らせる
+      if (group(body.role) === 'ship' && /用途が正しくありません/.test(e.message)) throw new Error('サーバーが、艦の投稿にまだ対応していません（サーバーの更新待ち）。');
       if (body.role !== 'weapon' || !/用途が正しくありません/.test(e.message)) throw e;
       return central(path, method, { ...body, role: ctx.xsRole() });
     }
@@ -88,7 +90,10 @@ export function initShare(ctx) {
   // そのタブに出す物か（?kind を知らない前のサーバーは全部を返すので、ここでも分ける）：「武器」は武器だけ、機体のタブは機体だけ、自分の機体は両方
   // （作者の一覧は機体も武器も両方。?q・?author を知らない前のサーバーは絞らずに返すので、ここでも絞る）
   const found = m => !share.q || [m.title, m.author].some(t => String(t ?? '').toLowerCase().includes(share.q.toLowerCase()));
-  const fits = m => (share.author ? m.user_id === share.author.id : share.tab === 'mine' || (share.tab === 'weapon') === (m.role === 'weapon')) && found(m);
+  // 作品の組：weapon＝武器だけの作品、ship＝艦（戦艦・強襲艦）、xs＝機体。タブ「武器」「艦」はその組だけ、機体のタブは機体だけ
+  const group = r => r === 'weapon' ? 'weapon' : (ctx.ships ?? []).includes(r) ? 'ship' : 'xs';
+  const tabGroup = () => share.tab === 'weapon' || share.tab === 'ship' ? share.tab : 'xs';
+  const fits = m => (share.author ? m.user_id === share.author.id : share.tab === 'mine' || tabGroup() === group(m.role)) && found(m);
   const sNote = (t, warn) => { const n = $('#shNote'); n.textContent = t; n.style.color = warn ? 'var(--warn)' : ''; };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const close = () => { box.hidden = true; };
@@ -218,13 +223,14 @@ export function initShare(ctx) {
         return;
       }
       // （機体のタブは機体だけ、「武器」のタブは武器だけの作品だけ、「自分の機体」は両方：issue 1102。?kind を知らない前のサーバーは全部を返す）
-      const kind = share.tab === 'weapon' ? '&kind=weapon' : share.tab === 'mine' ? '' : '&kind=xs';
+      // （「艦」のタブは艦だけ。?kind=ship を知らない前のサーバーは全部を返すので、上の fits で分ける）
+      const kind = share.tab === 'mine' ? '' : `&kind=${tabGroup()}`;
       const r = await central(`/api/models?sort=${share.tab === 'likes' ? 'likes' : 'new'}&page=${share.page}${share.tab === 'mine' ? '&mine=1' : ''}${kind}${qs}`);
       if (late()) return;
       const shown = r.models.filter(fits);
       for (const m of shown) grid.appendChild(card(m));
       $('#shMore').hidden = !r.more;
-      sNote(shown.length || append ? '' : share.q ? `「${share.q}」に合う物はありません。` : share.tab === 'weapon' ? 'まだ武器がありません。' : 'まだ機体がありません。');
+      sNote(shown.length || append ? '' : share.q ? `「${share.q}」に合う物はありません。` : share.tab === 'weapon' ? 'まだ武器がありません。' : share.tab === 'ship' ? 'まだ艦がありません。' : 'まだ機体がありません。');
     } catch (e) { if (late()) return; sNote(e.message === '見つかりません。' ? 'みんなの機体は準備中です（サーバーがまだ対応していません）。' : e.message, true); }
   }
   $('#shMore').onclick = () => { share.page++; loadShare(true); };
@@ -267,7 +273,7 @@ export function initShare(ctx) {
     c.appendChild(meta);
     // the accounts wearing it as their own skin in the game (issue #259 の 3; a central before it sends none, and nothing is shown)
     // （武器だけの作品は XS のスキンにならないので出さない、issue 1102）
-    if (typeof m.use_count === 'number' && m.role !== 'weapon') c.appendChild(el('div', 'meta uses', `スキンに使っている人：${m.use_count}人`));
+    if (typeof m.use_count === 'number' && group(m.role) === 'xs') c.appendChild(el('div', 'meta uses', `スキンに使っている人：${m.use_count}人`));
     if (m.ai) c.appendChild(el('div', 'meta', `AI: ${m.ai}`));
     if (m.hidden) c.appendChild(el('div', 'meta warn', '通報により非表示中（管理者が確認します）'));
     const btns = el('div', 'btns');
