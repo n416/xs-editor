@@ -27,9 +27,9 @@ import { initShare } from './v2-share.js';
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
-import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, hasSysPurgeBlock, sysPurgedDoc, SYS_KINDS, hasForm1, hasForm1Hide, HIDE_S, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
+import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBase, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, hasSysPurgeBlock, sysPurgedDoc, SYS_KINDS, hasForm1, hasForm1Hide, HIDE_S, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
-import { weldShapes } from './v2-weld.js';
+import { weldShapes, repackGlb } from './v2-weld.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix } from './partgeo.js';
 import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
@@ -1440,9 +1440,19 @@ function jointMidAt(it, from, to, kOf, memo) {
 }
 // ---- ゲームへ書き出す途中の形（issue 1360 の 2：v2-midform.js）----
 /** ジョイントの形態 1 → 2 の回る量のいちばん大きい物（度。置いたパーツと自分のパーツのブロックの、スライダーでないジョイント） */
-function jointTurnMax(doc) {
+/** 形態 2 の「回す」の一番大きな角（度）：置いたパーツの回す・そのパーツの中のブロックの回すを足した物。ゲームは頂点を形態 1 → 2 へまっすぐ動かすので、
+ *  回る部品は途中で縮んで横切り、エディタの途中（回りながら動く）と違った [依頼主 2026-12-05、コッフィーラの変形の動画「おかしいですよ」：
+ *  脚が折れ上がらずに縮み、腕・肩の装甲が回らずに動いた]。この角でも途中の形を焼く（midKs、ジョイントの機体と同じ仕組み） */
+function formTurnMax(doc, n = 2) {
+  const ang = r => { if (!r?.some(v => v)) return 0; const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(r[0] * Math.PI / 180, r[1] * Math.PI / 180, r[2] * Math.PI / 180, 'XYZ')); return 2 * Math.acos(Math.min(1, Math.abs(q.w))) * 180 / Math.PI; };
+  const inPart = new Map(Object.entries(doc.userParts ?? {}).map(([id, def]) => [id, Math.max(0, ...(def?.pieces ?? []).map(pc => ang(formOf(pc, n)?.r)))]));
   let m = 0;
-  const of = list => { for (const it of list ?? []) for (const j of jointsOn(it)) if (!isSlide(j)) m = Math.max(m, Math.abs(jointValue(j, 2) - jointValue(j, 1))); };
+  for (const it of doc.items ?? []) m = Math.max(m, ang(formOf(it, n)?.r) + (inPart.get(it.part) ?? 0));
+  return m;
+}
+function jointTurnMax(doc, n = 2) {
+  let m = 0;
+  const of = list => { for (const it of list ?? []) for (const j of jointsOn(it)) if (!isSlide(j)) m = Math.max(m, Math.abs(jointValue(j, n) - jointValue(j, 1))); };
   of(doc.items);
   for (const def of Object.values(doc.userParts ?? {})) of(def?.pieces);
   return m;
@@ -1450,7 +1460,7 @@ function jointTurnMax(doc) {
 /**
  * 形態 1 → 2 の進み k（ease した後。ゲームの axisMorph の k と同じ）の見た目を、形態 2 として持つ機体の文書（bakeForm(…, 2, …) で焼く）。
  * つながったパーツ・ブロックはエディタの途中と同じ置き方（jointMidAt・blockJointAt）、ほかは 1 と 2 の間（itemFormAt・blockLerp）。
- * 遅れ（formDelay）は入れない：ゲームの形態の移り方は 1 つの進みで全部が動く。出さない（hide）は形態 2 のまま（形態 2 の模型と同じ三角形の並びにする）
+ * 遅れ（formDelay）は入れない：ゲームの形態の移り方は 1 つの進みで全部が動く。出さない（hide）は進みに合わせて縮める（sc。形態 2 の模型も縮めて残すので同じ三角形の並び）
  */
 /** パーツ id を置いた 1 個（向きが反転していない物から）の伸び S（v2-forms.js stretchOf。等倍・置いていなければ null）：
  *  形態の印のある回す（pc.forms[n].seen、issue 1493）を書き出しで焼く時に、画面と同じ伸びで直す（bakeForm の opt.stretch） */
@@ -1461,31 +1471,39 @@ function partStretch(id) {
   g.updateWorldMatrix(true, false);
   return stretchOf(g.matrixWorld);
 }
-function midDocAt(k, shrink = false) {
-  const doc = unitDoc(), out = structuredClone(doc), memo = new Map(), kOf = () => k, D = Math.PI / 180;
-  // （s：形態 1 で出さない物の、途中の大きさ（HIDE_S から）。bakeForm は f.s があれば除かずにその大きさにする：issue 1544）
+function midDocAt(k, n = 2, timeline = false) {   // （n：書き出す形態。飛ぶ形が形態 3 の作品も：ドゥンケルデュレ）
+  // （timeline：k は進みでなく「変形の途中」のつまみと同じ時間の流れ（0〜1 が形態を移る間の全部）。置いたパーツ・ブロックごとの遅れ（formDelay）を画面と同じに入れ、
+  //  それぞれ FORM_MS かけて ease で移る（showFormNow・showForms）。可変機の変形した姿（tools/sharexs.ts --timeline、ゲームは時間をそのまま渡す：world.ts）
+  //  [2026-12-05 エアラリーツヴァイ：遅れの無い部品は画面では早く終わるので、遅れを入れない途中の形ではゲームが作品より遅れて見えた]）
+  const span = timeline ? formSpan() : 0, cl = x => Math.min(1, Math.max(0, x));
+  const kIt = it => (timeline ? formEase(cl((k * span - formDelayOf(it)) / FORM_MS)) : k), kPc = (it, pc) => (timeline ? formEase(cl((k * span - formDelayOf(it) - formDelayOf(pc)) / FORM_MS)) : k);
+  const doc = unitDoc(), out = structuredClone(doc), memo = new Map(), D = Math.PI / 180;
+  // （s：出さない物の、途中の大きさ（HIDE_S から）。bakeForm は f.s があれば除かずにその大きさにする：issue 1544。形態 n で出さない物も、画面と同じく
+  //  進みに合わせて縮める（showForms の s：1 → 0）：形態 n の模型も縮めて残すので、三角形の並びが同じ）
   const put = (o, f2, d, seen = false, s = null) => {
     const e = new THREE.Euler().setFromQuaternion(d.q, 'XYZ');
-    o.forms = { 2: { ...(s != null ? { s } : f2.hide ? { hide: true } : {}), p: d.p.toArray(), r: [e.x / D, e.y / D, e.z / D], ...(seen ? { seen: true } : {}) } };
+    o.forms = { [n]: { ...(s != null ? { s } : f2.hide ? { hide: true } : {}), p: d.p.toArray(), r: [e.x / D, e.y / D, e.z / D], ...(seen ? { seen: true } : {}) } };
   };
-  // （shrink：形態 1 で出さない物のある機体。形態 2 で出さない物も除かずに途中の大きさで残す：形態 1・形態 2 の模型と同じ並びの三角形に）
+  // （形態 1 で出さない物・形態 n で出さない物は、除かずに途中の大きさで残す：形態 1・形態 n の模型と同じ並びの三角形に）
   const hid1 = x => !!formOf(x, 1)?.hide;
-  const sOf = (x, f2) => { const a = hid1(x) ? 0 : 1, b = f2?.hide ? 0 : 1; return a === 0 || (shrink && b === 0) ? Math.max(HIDE_S, a + (b - a) * k) : null; };
+  const sOf = (x, f2, kk) => { const a = hid1(x) ? 0 : 1, b = f2?.hide ? 0 : 1; return a === 0 || b === 0 ? Math.max(HIDE_S, a + (b - a) * kk) : null; };
   doc.items.forEach((it, i) => {
-    const f2 = formOf(it, 2);
+    const f2 = formOf(it, n);
     if (!f2 && !hid1(it)) { delete out.items[i].forms; return; }
-    const d = (it.jt && jointMidAt(it, 1, 2, kOf, memo)) || itemFormAt(it, 1, 2, k);
-    if (d) put(out.items[i], f2 ?? {}, d, false, sOf(it, f2));
+    const ki = kIt(it), d = (it.jt && jointMidAt(it, 1, n, kIt, memo)) || itemFormAt(it, 1, n, ki);
+    if (d) put(out.items[i], f2 ?? {}, d, false, sOf(it, f2, ki));
   });
   for (const [id, def] of Object.entries(doc.userParts ?? {})) {
     const pieces = def?.pieces; if (!Array.isArray(pieces)) continue;
+    // （ブロックの遅れは、そのパーツを置いた 1 個めの遅れの後：自分のパーツは置いたパーツごとに別の遅れを持てないので、最初に置いた物で）
+    const host = doc.items.find(it => it.part === id);
     const at = new Map(), cs = new Map(), cen = p => { if (!cs.has(p)) cs.set(p, blockBox(p).getCenter(new THREE.Vector3())); return cs.get(p); };
     pieces.forEach((pc, i) => {
-      const f2 = formOf(pc, 2), o = out.userParts[id].pieces[i];
+      const f2 = formOf(pc, n), o = out.userParts[id].pieces[i];
       if (!f2 && !hid1(pc)) { delete o.forms; return; }
-      const jd = pc.jt && blockJointAt(pieces, pc, 1, 2, kOf, cen, at), d = jd || blockLerp(pc, 1, 2, k);
-      put(o, f2 ?? {}, d, !jd && !!f2?.seen, sOf(pc, f2));   // （画面で見た回転の印：issue 1493。ジョイントで置くブロックには付けない）
-      if (f2?.color) o.forms[2].color = f2.color;
+      const kp = kPc(host, pc), jd = pc.jt && blockJointAt(pieces, pc, 1, n, p => kPc(host, p), cen, at), d = jd || blockLerp(pc, 1, n, kp);
+      put(o, f2 ?? {}, d, !jd && !!f2?.seen, sOf(pc, f2, kp));   // （画面で見た回転の印：issue 1493。ジョイントで置くブロックには付けない）
+      if (f2?.color) o.forms[n].color = f2.color;
     });
   }
   return out;
@@ -3095,12 +3113,13 @@ async function exportGame0(id, onStep, opt = {}) {
     body = (await X.exportNow(id, true, { height: true })).frame;
   }
   X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
-  const applied = await X.applyUnit(structuredClone(unitDoc()), { weaponHand: w.hand_r });
+  const sib = opt.shieldInBody ? { shieldInBody: true } : {};   // （盾を体の形に：unitparts.js unitParts の doc.shieldInBody）
+  const applied = await X.applyUnit({ ...(opt.form > 1 ? formAtBase(unitDoc(), opt.form) : structuredClone(unitDoc())), ...sib }, { weaponHand: w.hand_r });   // （形態 n も書き出す時：v2-forms.js formAtBase）
   // 形態 2 も書き出す時は、形態 1・形態 2（・途中の形）をまとめずに書き出し、後でどの形でも同じ所の頂点だけを 1 つの対応でまとめる（issue 1360 の 2、v2-weld.js）：
   // 形ごとにまとめると、部品が動いた所でまとまる頂点が変わって頂点の数・並びがずれ、ゲームが頂点ごとに動かせなかった（window.__midFormOff = true で前のやり方）
   const joint = opt.form > 1 && !window.__midFormOff;
   // opt.noCheck：つながり・関節のチェックをしない（「チェックせずに書き出す」、issue 1427）。.glb の中身は変わらない。floating・loose・depths は null で返す
-  const chk = opt.noCheck ? { floating: null, loose: null, depths: null } : await X.checkAsync(id, onStep), { frame, ...out } = await X.exportNow(id, true, { height: !!body || opt.form > 1, body, noMerge: joint, axisGlow: axisGlowOf(paint) });   // （AXIS 発動中の発光の色：模型の xs 節の extras、issue 1533）
+  const chk = opt.noCheck ? { floating: null, loose: null, depths: null } : await X.checkAsync(id, onStep), { frame, ...out } = await X.exportNow(id, true, { ...(opt.form > 1 ? { lodPlan: 'record' } : {}), height: !!body || opt.form > 1, body, noMerge: joint, axisGlow: axisGlowOf(paint) });   // （AXIS 発動中の発光の色：模型の xs 節の extras、issue 1533）
   // パージで外れる部品（item.purge、issue #745）があれば、それを除いた姿（外れた後）も、付けた姿と同じ骨・床・高さで書き出す。
   // ゲームでは増加装甲の 2 機（shared/data.ts PLATE）だけが、付けた姿（PLATE_MODEL）と外れた姿（modelOf）の 2 つの模型を使う
   if (has1) {
@@ -3119,25 +3138,33 @@ async function exportGame0(id, onStep, opt = {}) {
     X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
     // （部品・ブロックごとの決まりのある機体：形態 2 で出さない物も除かずに縮めて残す。三角形の並びを形態 1 と同じにして、ゲームが頂点ごとに別の進みで動かせるように。
     // 除くと、その材質の形がまるごと半ばで差し替わり、決まりの違う部分まで形態 2 になる：issue 1377）
-    const shrinkHidden = opt.form === 2 && (hasOwnWhen(unitDoc()) || hide1);   // （形態 1 で出さない物のある機体も：issue 1544）
-    await X.applyUnit(bakeForm(unitDoc(), opt.form, blockBox, { shape: true, shrinkHidden, stretch: partStretch }), { weaponHand: w.hand_r });
-    form = (await X.exportNow(id, true, { frame, noMerge: joint, formWhen: formWhenOf(adj), formKind: formKindOf(adj, 2), axisGlow: axisGlowOf(paint) })).glb;   // （変形の種類：issue 1036。ゲームは 'flyUp' の時に倒さない：issue 1201）   // （ゲームで形態 2 になる時：模型の xs 節の extras）
+    // （出さない物は除かず縮めて残す：画面も縮めて消す（showForms の s）。除くと形態 1 と三角形の数が合わず、その材質の形がまるごと半ばで差し替わり、
+    // 体の本体が変形の途中を見せずに人型のまま倒れた [依頼主 2026-12-05、コッフィーラの変形の動画「おかしいですよ」：拳の覆い・足の噴射口が形態 2 で出さない]。
+    // 前は部品ごとの「ゲームで形態 2 になる時」のある機体だけ）
+    const shrinkHidden = opt.form > 1;
+    await X.applyUnit({ ...bakeForm(unitDoc(), opt.form, blockBox, { shape: true, shrinkHidden, stretch: partStretch }), headAt: headPlace(), ...sib }, { weaponHand: w.hand_r });   // （頭の置き方は形態 1 のまま：unitparts.js unitParts の doc.headAt）
+    const lodPlan = out.lodPlan; delete out.lodPlan;   // （遠くの形の部品の選び方は形態 1 と同じ：xsengine.js LOD_PLAN）
+    form = (await X.exportNow(id, true, { frame, lodPlan, noMerge: joint, formWhen: formWhenOf(adj), formKind: formKindOf(adj, opt.form), axisGlow: axisGlowOf(paint) })).glb;   // （変形の種類：issue 1036。ゲームは 'flyUp' の時に倒さない：issue 1201）   // （ゲームで形態 2 になる時：模型の xs 節の extras）
     // ジョイントで回る機体は、途中の形も焼いて形態 2 の模型に入れる（issue 1360 の 2、v2-midform.js）：ゲームの変形も軸の点の回りを大回りに回る
     // （window.__midFormOff = true で入れない：比べる用）
-    const ks = joint && opt.form === 2 ? midKs(jointTurnMax(unitDoc())) : [];
+    let ks = joint ? midKs(Math.max(jointTurnMax(unitDoc(), opt.form), formTurnMax(unitDoc(), opt.form))) : [];
+    // （時間の流れで焼く時（opt.timeline）は、遅れのある機体は途中の形を 6 つは入れる：遅れで部品ごとに動く時がずれる）
+    if (joint && opt.timeline && ks.length < 6 && formSpan() > FORM_MS + 1) ks = Array.from({ length: 6 }, (_, i) => (i + 1) / 7);   // （回る部品のある機体も：formTurnMax）
     const mids = [];
     for (const k of ks) {
       X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
-      await X.applyUnit(bakeForm(midDocAt(k, hide1), 2, blockBox, { shape: true, stretch: partStretch }), { weaponHand: w.hand_r });
-      mids.push(b64bytes((await X.exportNow(id, true, { frame, noMerge: true })).glb));
+      await X.applyUnit({ ...bakeForm(midDocAt(k, opt.form, !!opt.timeline), opt.form, blockBox, { shape: true, stretch: partStretch }), headAt: headPlace(), ...sib }, { weaponHand: w.hand_r });
+      mids.push(b64bytes((await X.exportNow(id, true, { frame, lodPlan, noMerge: true })).glb));
     }
     if (joint) {
-      const wd = weldShapes(b64bytes(out.glb), b64bytes(form), mids);
+      let wopt = {};
+      if (opt.simplify) { const { MeshoptSimplifier: simp } = await import('https://cdn.jsdelivr.net/npm/meshoptimizer@1.1.1/meshopt_simplifier.js'); await simp.ready; wopt = { simplify: { simp, ratio: opt.simplify, err: opt.simplifyErr ?? 0.002, flags: opt.simplifyFlags ?? [] } }; }   // （頂点を減らす：v2-weld.js opt.simplify。tools/sharexs.ts --simplify）
+      const wd = weldShapes(b64bytes(out.glb), b64bytes(form), mids, wopt);
       out.glb = bytesB64(wd.base);
       form = bytesB64(wd.form);
       if (ks.length) {
-        const m = addMidShapes(wd.base, wd.form, wd.mids, ks);
-        form = bytesB64(m.glb); midInfo = { ks, prims: m.prims, verts: m.verts, maxDev: m.maxDev };
+        const m = addMidShapes(wd.base, wd.form, wd.mids, ks, { lean: !!opt.timeline });   // （可変機は小さく：v2-midform.js opt.lean）
+        form = bytesB64(opt.timeline ? repackGlb(m.glb) : m.glb); midInfo = { ks, prims: m.prims, verts: m.verts, maxDev: m.maxDev };
       }
     }
   }
@@ -3939,7 +3966,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '3fa587d';
+const BUILD = '2ec780b';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -4103,7 +4130,7 @@ save();
 showUnitName();
 requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
-window.__asm = { bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null };
+window.__asm = { midDocAt: (k, n) => midDocAt(k, n), bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null };
 // ?unit=<機体ファイル（この画面からの相対パス）>：開いたときにその機体を読み込む（試作を見せる用。&save=<名前> を付けると「つづきから」の保存を別の場所にする）
 {
   const u = new URLSearchParams(location.search).get('unit');

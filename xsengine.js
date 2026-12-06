@@ -494,6 +494,11 @@ function materialClass(p) {
 
 // the ORB rack's parts ride on a bone of their own, orb_rack: the game hides the rack (and the orbs) on an XS that carries no orbs
 const RACK_RE = /ORB 収納ラック/;
+// 遠くの形（LOD1・LOD2）の部品の選び方を、ほかの書き出しと同じにする（形態 n も書き出す時：v2.js exportGame0 の opt.lodPlan）。
+// 'record'：選んだ部品（下の all の並びの番号、選んだ順）を覚えて返す。{ 1: [...], 2: [...] }：その番号・順で選ぶ。
+// 形態 n・途中の形では部品が動き・縮むので、小さい物から落とす・大きい物の箱にする選び方が形態 1 と変わり、遠くの形の頂点の数が合わず
+// ゲームが半ばで差し替えていた [2026-12-05 可変機：コッフィーラ・ジガンテF・エアラリーツヴァイ・ネッカート]
+let LOD_PLAN = null, LOD_REC = null;
 // meshes of one LOD: [{ geo (world, non-indexed), part, bone }]
 function lodPieces(level) {
   const out = [];
@@ -517,24 +522,30 @@ function lodPieces(level) {
   }
   // LOD1: no cuts, no bevels, coarse lathes; drop the smallest parts until it fits
   const simple = p => ({ ...p, bevel: 0, bevelSegs: 1, cornerSegs: 1, corner: Math.min(p.corner, 0.01), segments: Math.min(p.segments, 8), _geo: null, _geoKey: null, _lod: 1 });
-  const all = solid.flatMap(p => worldGeometries(simple(p)).map(g => ({ g, p })));
+  const all = solid.flatMap(p => worldGeometries(simple(p)).map(g => ({ g, p }))), at = new Map(all.map((x, i) => [x, i])), orig = all.slice();   // （orig：並べ替える前の並び。LOD_PLAN の番号はこの並び）
+  const planned = LOD_PLAN && LOD_PLAN !== 'record' ? LOD_PLAN[level] : null;
   const diag = g => { g.computeBoundingBox(); return g.boundingBox.getSize(new THREE.Vector3()).length(); };
   // the 武器の飾り of 機体エディタ Ver2 (parts named 飾り・…, issue #265: looks only) come after everything else, so that in the
   // far shapes they never push out the body or the weapon in the hand
   const isDeco = p => /^飾り・/.test(p.name ?? '');
   all.sort((a, b) => (isDeco(a.p) - isDeco(b.p)) || diag(b.g) - diag(a.g));
   if (level === 1) {
-    let tris = 0;
-    for (const { g, p } of all) {
+    if (planned) { for (const i of planned) if (orig[i]) addParts([orig[i].g], orig[i].p); return out; }
+    let tris = 0; const kept = [];
+    for (const x of all) {
+      const { g, p } = x;
       const t = (g.index ? g.index.count : g.attributes.position.count) / 3;   // an imported mesh is indexed
       if (tris + t > GAME_LIMITS.tris[1] * 0.95) continue;
-      tris += t; addParts([g], p);
+      tris += t; addParts([g], p); kept.push(at.get(x));
     }
+    if (LOD_PLAN === 'record') (LOD_REC ??= {})[1] = kept;
     return out;
   }
   // LOD2: the largest parts as boxes (12 triangles each)
   const maxBoxes = Math.floor(GAME_LIMITS.tris[2] * 0.95 / 12);
-  for (const { g, p } of all.slice(0, maxBoxes)) {
+  const pick = planned ? planned.map(i => orig[i]).filter(Boolean) : all.slice(0, maxBoxes);
+  if (LOD_PLAN === 'record') (LOD_REC ??= {})[2] = pick.map(x => at.get(x));
+  for (const { g, p } of pick) {
     const b = g.boundingBox, s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
     const box = new THREE.BoxGeometry(Math.max(s.x, 0.01), Math.max(s.y, 0.01), Math.max(s.z, 0.01)).translate(c.x, c.y, c.z).toNonIndexed();
     box.deleteAttribute('uv');
@@ -2147,12 +2158,14 @@ export const XS = {
   /** the loaded model for the game → { glb (base64), report, loose } */
   // opt：buildGameModel の { frame, height }。返す frame は、パージで外れた姿を同じ骨・床で書き出す時に opt.frame へ渡す
   exportNow: (id, skipCheck = false, opt = {}) => new Promise((resolve, reject) => {
-    const { root, report, frame } = buildGameModel(opt);
+    LOD_PLAN = opt.lodPlan ?? null; LOD_REC = null;
+    let built; try { built = buildGameModel(opt); } finally { LOD_PLAN = null; }
+    const { root, report, frame } = built, lodPlan = LOD_REC; LOD_REC = null;
     const loose = skipCheck ? [] : findings(jointCheck(XS_INFO[id] ? id : ''), 3);
     new GLTFExporter().parse(root, data => {
       const b = new Uint8Array(data); let bin = '';
       for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
-      resolve({ glb: btoa(bin), report, loose, frame });
+      resolve({ glb: btoa(bin), report, loose, frame, ...(lodPlan ? { lodPlan } : {}) });
     }, reject, { binary: true });
   }),
   /** the loaded model as a ship (kind: battleship / assault) → { glb (base64), report: { len, width, height (m), wantLen, wantWidth, tris, calls, materials, bridge } } */

@@ -87,6 +87,25 @@ export const cutsOf = (s, pc) => s.cg == null || pc.cg === s.cg || (typeof pc.cg
 export const cuttersOf = (def, pc) => { const i = def.pieces.indexOf(pc); return i < 0 || kindOf(pc) === 'mesh' ? [] : def.pieces.slice(i + 1).filter(p => isSub(p) && !p.blockout && cutsOf(p, pc)); };
 /** 形として描く・書き出すブロックか（引くブロック・あたり（下書き）・取り込んだ形（mesh。まだ Ver2 では描けない）は描かない） */
 export const drawn = pc => !isSub(pc) && !pc.blockout && kindOf(pc) !== 'mesh';
+/** 形態で動くブロックのうち、書き出しで形態 1 の形（削った後）を写しごとに動かして焼くもの（v2-forms.js bakeForm の opt.shape、pc.formAt）：
+ *  削られる・繰り返し・円状に曲げたブロック。画面（v2-forms.js showForms）は、形態 1 の所の「引く」で削った形を、写しごとにその形の箱の真ん中で動かす。
+ *  面や置き方を動かして作り直すと、削る形が形態 1 の所に残って別の所を削り、繰り返しの写しは 1 個めの真ん中で回って、画面と違う形になった
+ *  [依頼主 2026-12-05「全然違うんじゃない？部品も外れてるし」：コッフィーラの肩の丸い装甲が形態 2 で閉じず、穴の空いた板になった] */
+export const formPerInst = (def, pc) => drawn(pc);
+/** pc.formAt = { p, r, s }（形態のずらす・回す・縮める）の、写し k ごとの行列（ブロックの座標）：画面と同じく、その写しの形 insts[k] の箱の真ん中で回し・縮め、ずらす。
+ *  ミラーの写し（奇数番）は左右を返す（v2-forms.js look） */
+function formXfs(pc, insts) {
+  const f = pc.formAt, p = f.p ?? [0, 0, 0], r = f.r ?? [0, 0, 0], s = f.s ?? 1;
+  return insts.map((g, k) => {
+    const mir = !!pc.mirror && k % 2 === 1, c = new THREE.Vector3();
+    g.computeBoundingBox(); g.boundingBox.getCenter(c);
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(r[0] * D, (mir ? -r[1] : r[1]) * D, (mir ? -r[2] : r[2]) * D, 'XYZ'));
+    // （L：印のある回す（seen）の回りの行列（v2-forms.js bakeForm）。ミラーの写しは x の面に写す）
+    const X = new THREE.Matrix4().makeScale(-1, 1, 1), L = f.L ? new THREE.Matrix4().fromArray(f.L) : null, turn = L ? (mir ? X.clone().multiply(L).multiply(X) : L) : new THREE.Matrix4().makeRotationFromQuaternion(q);
+    return new THREE.Matrix4().makeTranslation(c.x + (mir ? -p[0] : p[0]), c.y + p[1], c.z + p[2]).multiply(turn)
+      .multiply(new THREE.Matrix4().makeScale(s, s, s)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+  });
+}
 
 // ---- 断面（2D） ----
 /** 断面の角を落とす：頂点ごとに面取り（segs = 1）か丸め（segs > 1） */
@@ -573,7 +592,7 @@ function finalOf(def, pc) {
   const c = FINAL.get(pc);
   if (c && !def.user) return c;   // カタログのパーツは、一度作ったらそのまま
   const cutters = cuttersOf(def, pc);
-  const key = def.user ? shapeKey(pc) + cutters.map(shapeKey).join('') : '';
+  const key = def.user ? shapeKey(pc) + cutters.map(shapeKey).join('') + (pc.formAt ? JSON.stringify(pc.formAt) : '') : '';
   if (c?.key === key) return c;
   let insts;
   if (!cutters.length || isSub(pc)) insts = instances(pc);
@@ -594,8 +613,11 @@ function finalOf(def, pc) {
       return r.translate(-p[0], -p[1], -p[2]);
     });
   }
+  // (形態で動かす印 pc.formAt：形態 1 で削った形を、写しごとに動かす。遠くの形（shapesOf・freeShapes の low）にも同じ行列 xf を掛ける)
+  const xf = pc.formAt ? formXfs(pc, insts) : null;
+  if (xf) insts.forEach((g, k) => g.applyMatrix4(xf[k]));
   if (c) { for (const g of c.insts) STALE.add(g); if (c.geo) STALE.add(c.geo); }
-  const out = { key, insts, geo: null };
+  const out = { key, insts, geo: null, xf };
   FINAL.set(pc, out);
   return out;
 }
@@ -638,8 +660,8 @@ const r5 = v => Math.round(v * 1e5) / 1e5;
  */
 export function shapesOf(def) {
   return def.pieces.filter(drawn).map(pc => {
-    if (isPlain(pc) && !(pc.smooth > 0) && !cuttersOf(def, pc).length) return { pc, shape: { planes: pc.planes.map(p => p.slice()) } };   // smooth のある凸の形は、陰をつないだ面の向きごと三角形で渡す（面の式だと書き出しが面ごとに平らに作り直す）
-    const g = geoOf(def, pc), low = merge(instances(pc, 1));
+    if (isPlain(pc) && !(pc.smooth > 0) && !cuttersOf(def, pc).length && !pc.formAt) return { pc, shape: { planes: pc.planes.map(p => p.slice()) } };   // smooth のある凸の形は、陰をつないだ面の向きごと三角形で渡す（面の式だと書き出しが面ごとに平らに作り直す）
+    const g = geoOf(def, pc), xf = finalOf(def, pc).xf, low = merge(instances(pc, 1).map((q, k) => (xf ? q.applyMatrix4(xf[k]) : q)));
     const shape = { kind: 'tri', planes: null, tris: Array.from(g.attributes.position.array, r5), nors: Array.from(g.attributes.normal.array, r5), trisLow: Array.from(low.attributes.position.array, r5),
       op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, bevel: 0, corner: 0, side: null, top: null, blend: blendOf(pc), precut: true };   // (precut：この部品の削る形でもう削った三角形。書き出し（xsengine.js rebuild）がもう一度削ると、削った面が削る形の面に重なって欠ける [テスター WonD さん 2026-11-23「まだニャーノの口が少し欠けてました」])
     low.dispose();
@@ -649,7 +671,7 @@ export function shapesOf(def) {
 /** 自由な部品（freeparts.js）を動かして置いたときの書き出し：1 個ずつ（写しごと）の三角形 [{ pc, shape }] */
 export function freeShapes(def) {
   return def.pieces.filter(drawn).flatMap(pc => {
-    const low = instances(pc, 1);
+    const xf = finalOf(def, pc).xf, low = instances(pc, 1).map((q, k) => (xf ? q.applyMatrix4(xf[k]) : q));
     const out = instGeosOf(def, pc).map((g, k) => ({ pc, shape: { kind: 'tri', tris: Array.from(g.attributes.position.array, r5), nors: Array.from(g.attributes.normal.array, r5), trisLow: Array.from((low[k] ?? g).attributes.position.array, r5),
       op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, bevel: 0, corner: 0, blend: blendOf(pc), precut: true } }));   // (precut：上の shapesOf と同じ)
     for (const g of low) g.dispose();

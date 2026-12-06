@@ -6,7 +6,7 @@
 // 切り替えは FORM_MS かけて、位置・向き・色を間でつなぎ、出す／出さないは大きさで（出さない側は 0 まで縮む）。
 // 画面の形（v2.js が作るメッシュ。userData.pc がブロック）に重ねるだけで、ブロックの形・置き方のデータは変えない。
 import * as THREE from 'three';
-import { tfMatrix, tfFromMatrix, instFlip } from './partgeo.js';
+import { tfMatrix, tfFromMatrix, instFlip, isSub, formPerInst, drawn } from './partgeo.js';
 
 export const FORM_MAX = 4;
 export const FORM_MS = 700;
@@ -245,19 +245,37 @@ function seeAs(m, see, op) {
 // opt.shrinkHidden：出さないブロックを除かず、真ん中へ HIDE_S まで縮めて残す（武器の形態 2：形態 1 と同じブロック・同じ並びの三角形にして、
 // 書き出しが 2 つの形の間の動き（モーフ）にする。xsengine.js buildWeapon の opt.form2。画面の切り替えも出さない側は縮んで消える）
 export const HIDE_S = 0.01;
+/** 形態 n も書き出す時の、形態 1 の書き出しの文書：形態 n で動くブロックに動かない印 formAt を付け、形態 n の書き出し（bakeForm の opt.shape）と同じ道
+ *  （partgeo.js shapesOf の三角形）で形を作る。面で渡すと書き出しが作り直し、遠くの形（LOD）の頂点の数が形態 n と合わず、ゲームが半ばで差し替えた [2026-12-05、コッフィーラ] */
+export function formAtBase(doc, n) {
+  const out = structuredClone(doc);
+  for (const def of Object.values(out.userParts ?? {})) for (const pc of def?.pieces ?? []) if (drawn(pc) && formOf(pc, n)) pc.formAt = { p: [0, 0, 0], r: [0, 0, 0], s: 1 };
+  return out;
+}
 // 形態 n の f.s（数。書き出しの途中の形だけが持つ：v2.js midDocAt）：出さない・出すの間の大きさ。あれば hide より先に使い、除かない
 export function bakeForm(doc, n, boxOf, opt = {}) {
   const out = structuredClone(doc), M = new THREE.Matrix4(), T = new THREE.Matrix4(), c = new THREE.Vector3(), q = new THREE.Quaternion();
   for (const [id, def] of Object.entries(out.userParts ?? {})) {
     if (!Array.isArray(def?.pieces)) continue;
-    if (!opt.shrinkHidden) def.pieces = def.pieces.filter(pc => !formOf(pc, n)?.hide || formOf(pc, n).s != null);
+    // 書き出す形（opt.shape）：画面は形態 1 の所の「引く」で削った形を動かす（showForms）。引くブロックは形態 1 の所のまま残し（出さない物も除かない）、
+    // 削られる・繰り返し・曲げのブロックは面・置き方を動かさず、形態 1 の形を写しごとに動かす印 formAt を付ける（partgeo.js formPerInst・finalOf）
+    const keepCut = pc => !!opt.shape && isSub(pc);
+    if (!opt.shrinkHidden) def.pieces = def.pieces.filter(pc => keepCut(pc) || !formOf(pc, n)?.hide || formOf(pc, n).s != null);
+    const perInst = opt.shape ? new Set(def.pieces.filter(pc => formOf(pc, n) && formPerInst(def, pc))) : null;
     for (const pc of def.pieces) {
       const f = formOf(pc, n);
       delete pc.forms;
-      if (!f) continue;
+      if (!f || keepCut(pc)) continue;
       if (f.color && !opt.shape) pc.color = f.color;
       const p = f.p ?? [0, 0, 0], r = f.r ?? [0, 0, 0], s = f.s ?? (opt.shrinkHidden && f.hide ? HIDE_S : 1);
       if (!p.some(v => v) && !r.some(v => v) && s === 1) continue;
+      if (perInst?.has(pc)) {
+        // （印のある回す（seen）：画面と同じく、置いたパーツの伸び S で S⁻¹·R·S にした回りの行列 L を渡す）
+        const S = f.seen && r.some(v => v) ? opt.stretch?.(id) ?? null : null;
+        const L = S ? seenTurn(new THREE.Matrix4().makeRotationFromQuaternion(q.setFromEuler(_e.set(r[0] * D, r[1] * D, r[2] * D, 'XYZ'))), S).elements.slice() : null;
+        pc.formAt = { p: p.slice(), r: r.slice(), s, ...(L ? { L } : {}) };
+        continue;
+      }
       // ブロックの座標（パーツの座標から pos を引いた物）で：x' = c + p + R (x − c)
       const pos = pc.pos ?? [0, 0, 0];
       boxOf(pc).getCenter(c).sub(new THREE.Vector3(...pos));
@@ -304,7 +322,7 @@ export function bakeForm(doc, n, boxOf, opt = {}) {
     // key・off として書き、ゲームは形態 1 と形態 2 の同じ key の骨の間で炎を動かす（client/src/models.ts jetMorphOf）。出さない（除いた）噴射口は形態 2 に無い
     // 形態 1 で出さない噴射口（issue 1544）：炎も出さない（off）。縮めて残すので、口の大きさ（骨の extras r）は縮める前の大きさにする（_jetS、unitparts.js）：
     // ゲームは形態 2 の口の大きさとの比で炎を伸ばす（client/src/models.ts jetMorphOf）
-    out.items.forEach((it, i) => { it._key = i; if (formOf(it, n)?.noFlame || (n === 1 && formOf(it, 1)?.hide)) it.noFlame = true; });
+    out.items.forEach((it, i) => { it._key = i; if (formOf(it, n)?.noFlame || (n === 1 && formOf(it, 1)?.hide) || (opt.shrinkHidden && formOf(it, n)?.hide)) it.noFlame = true; });   // （縮めて残す出さない噴射口は、炎も出さない）
     if (!opt.shrinkHidden) out.items = out.items.filter(it => !formOf(it, n)?.hide || formOf(it, n).s != null);
     for (const it of out.items) {
       const f = formOf(it, n);

@@ -35,6 +35,8 @@ function pushAcc(g, arr, meta, count, minmax, target) {
   J.accessors.push(acc);
   return J.accessors.length - 1;
 }
+/** glb（Uint8Array）の使われていない accessor・bufferView を除いて詰め直す（v2-midform.js addMidShapes の opt.lean が外した属性の分） */
+export const repackGlb = u8 => repack(readGlb(u8));
 /** 使われていない accessor・bufferView を除き、bin を詰め直した glb（まとめた後に残る、まとめる前の並びを捨てる） */
 function repack(g) {
   const J = g.json, src = [g.bin, ...(g.more ?? [])], whole = new Uint8Array(src.reduce((s, x) => s + x.length, 0));
@@ -79,13 +81,13 @@ const WELD = 1e5;
  * （{ base, form, mids, joined（一緒にまとめた形の数）}、glb はどれも Uint8Array）。並び（索引）の無い形どうしで、頂点の数がどの glb でも同じ形だけを
  * 一緒にまとめ、数の違う形（形態 2 で出さない部品のある形など）は glb ごとに別々にまとめる（前と同じ：ゲームは半ばで替える）
  */
-export function weldShapes(baseU8, formU8, midU8s = []) {
+export function weldShapes(baseU8, formU8, midU8s = [], opt = {}) {   // （opt.simplify：{ simp（meshoptimizer の MeshoptSimplifier）, ratio, err, min }：大きい形を間引く）
   const gs = [baseU8, formU8, ...midU8s].map(readGlb), ps = gs.map(primsOf);
-  const weld = list => {   // list: [{ g, e（primsOf の値） }]。まとめる鍵：最初の glb の属性の全部と、ほかの glb の位置・面の向き
+  const weld = (list, solo = false) => {   // list: [{ g, e（primsOf の値） }]。まとめる鍵：最初の glb の属性の全部と、ほかの glb の位置・面の向き
     const prims = list.map(({ g, e }) => g.json.meshes[e.mesh].primitives[e.prim]);
-    if (prims.some(p => p.indices != null)) return false;
+    if (prims.some(p => p.indices != null)) { if (globalThis.__weldDbg) console.log('[count] weld 索引あり ' + prims.map(p => p.indices != null).join(',')); return false; }
     const atts = list.map(({ g }, t) => Object.fromEntries(Object.entries(prims[t].attributes).map(([k, ai]) => [k, readAcc(g, ai)])));
-    if (atts.some(a => !a.POSITION || Object.values(a).some(x => !x))) return false;
+    if (atts.some(a => !a.POSITION || Object.values(a).some(x => !x))) { if (globalThis.__weldDbg) console.log('[count] weld 属性 ' + atts.map(a => Object.keys(a).filter(k => !a[k]).join('+')).join(',')); return false; }
     const n = atts[0].POSITION.arr.length / 3, keyA = [...Object.values(atts[0]), ...atts.slice(1).flatMap(a => [a.POSITION, a.NORMAL].filter(Boolean))];
     const map = new Uint32Array(n), firsts = [], seen = new Map();
     for (let v = 0; v < n; v++) {
@@ -95,15 +97,39 @@ export function weldShapes(baseU8, formU8, midU8s = []) {
       if (id === undefined) { id = firsts.length; firsts.push(v); seen.set(key, id); }
       map[v] = id;
     }
-    const m = firsts.length, idx = m > 65535 ? map : Uint16Array.from(map);
+    // （間引き opt.simplify：どの形でも同じ並びの三角形を 1 つの索引で間引き、使わなくなった頂点をどの形からも同じに抜く。変形の途中も頂点ごとに合う）
+    let keep = firsts, tri = map;
+    const S = solo ? null : opt.simplify, pos0 = atts[0].POSITION;
+    if (S && firsts.length >= (S.min ?? 4000) && pos0.arr instanceof Float32Array && atts.every(a => a.POSITION.arr instanceof Float32Array)) {
+      // （崩さない物：ほかの形の位置（重み 1）・面の向き NORMAL・色 COLOR_0。角や色の境目も間引く時（flags Permissive）に、平らな板のむら・目の色の筋がつぶれないように）
+      const unit = a => { const d = a.meta.normalized ? ({ 5121: 255, 5123: 65535, 5120: 127, 5122: 32767 }[a.meta.componentType] ?? 1) : 1; return (v, c) => a.arr[v * a.nc + c] / d; };
+      const cols = [...atts.slice(1, 9).map(a => [unit(a.POSITION), 3, S.weight ?? 1]), ...(atts[0].NORMAL ? [[unit(atts[0].NORMAL), 3, S.wNormal ?? 0.5]] : []), ...(atts[0].COLOR_0 ? [[unit(atts[0].COLOR_0), 3, S.wColor ?? 1]] : [])];
+      const m0 = firsts.length, P = new Float32Array(m0 * 3), K = cols.reduce((s, c) => s + c[1], 0), A = new Float32Array(m0 * K), W = cols.flatMap(c => new Array(c[1]).fill(c[2]));
+      firsts.forEach((v, i) => { for (let c = 0; c < 3; c++) P[i * 3 + c] = pos0.arr[v * 3 + c]; let o = i * K; for (const [get, nc] of cols) for (let c = 0; c < nc; c++) A[o++] = get(v, c); });
+      // （顔は間引かない：頭の骨（名前が head）に重みのある頂点を動かさない。目の細い筋がつぶれた：ドゥンケルデュレ）
+      let lock = null;
+      { const g0 = list[0].g, node = (g0.json.nodes ?? []).find(x => x.mesh === list[0].e.mesh), sk = node?.skin != null ? g0.json.skins?.[node.skin] : null;
+        const heads = new Set((sk?.joints ?? []).map((j, i) => (/^head/.test(g0.json.nodes[j]?.name ?? '') ? i : -1)).filter(i => i >= 0)), J = atts[0].JOINTS_0, Wt = atts[0].WEIGHTS_0;
+        if (heads.size && J && Wt) { const w = unit(Wt); lock = new Uint8Array(m0); firsts.forEach((v, i) => { for (let c = 0; c < 4; c++) if (heads.has(J.arr[v * 4 + c]) && w(v, c) > 0) { lock[i] = 1; break; } }); } }
+      const want = Math.floor(n * (S.ratio ?? 0.5) / 3) * 3;
+      const [ix] = K
+        ? S.simp.simplifyWithAttributes(Uint32Array.from(map), P, 3, A, K, W, lock, want, S.err ?? 0.002, S.flags ?? [])
+        : S.simp.simplify(Uint32Array.from(map), P, 3, want, S.err ?? 0.002, S.flags ?? []);
+      const re = new Map(), k2 = [];
+      tri = new Uint32Array(ix.length);
+      ix.forEach((v, i) => { let j = re.get(v); if (j === undefined) { j = k2.length; re.set(v, j); k2.push(firsts[v]); } tri[i] = j; });
+      keep = k2;
+      if (globalThis.__weldDbg) console.log('[count] 間引き ' + n / 3 + ' → ' + ix.length / 3 + ' 三角形、頂点 ' + m0 + ' → ' + k2.length);
+    }
+    const m = keep.length, idx = m > 65535 ? Uint32Array.from(tri) : Uint16Array.from(tri);
     list.forEach(({ g }, t) => {
       const p = prims[t];
       for (const [k, a] of Object.entries(atts[t])) {
         const out = new a.arr.constructor(m * a.nc);
-        firsts.forEach((v, i) => { for (let c = 0; c < a.nc; c++) out[i * a.nc + c] = a.arr[v * a.nc + c]; });
+        keep.forEach((v, i) => { for (let c = 0; c < a.nc; c++) out[i * a.nc + c] = a.arr[v * a.nc + c]; });
         p.attributes[k] = pushAcc(g, out, a.meta, m, k === 'POSITION', 34962);
       }
-      p.indices = pushAcc(g, idx, { componentType: idx instanceof Uint16Array ? 5123 : 5125, type: 'SCALAR' }, n, false, 34963);
+      p.indices = pushAcc(g, idx, { componentType: idx instanceof Uint16Array ? 5123 : 5125, type: 'SCALAR' }, idx.length, false, 34963);
     });
     return true;
   };
@@ -111,11 +137,12 @@ export function weldShapes(baseU8, formU8, midU8s = []) {
   let joined = 0;
   for (const [key, e0] of ps[0]) {
     const es = ps.map(p => p.get(key));
+    if (globalThis.__weldDbg) console.log('[count] weld ' + key + ' ' + es.map(e => (e?.pos ? e.pos.length / 3 : 'なし')).join(' '));
     if (!e0.pos || !es.every(e => e?.pos && e.pos.length === e0.pos.length)) continue;
     if (weld(gs.map((g, t) => ({ g, e: es[t] })))) joined++;
     es.forEach((_, t) => done.add(`${t}:${key}`));
   }
-  ps.forEach((p, t) => { for (const [key, e] of p) if (!done.has(`${t}:${key}`) && e.pos) weld([{ g: gs[t], e }]); });
+  ps.forEach((p, t) => { for (const [key, e] of p) if (!done.has(`${t}:${key}`) && e.pos) weld([{ g: gs[t], e }], true); });
   const out = gs.map(repack);
   return { base: out[0], form: out[1], mids: out.slice(2), joined };
 }

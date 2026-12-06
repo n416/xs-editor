@@ -119,7 +119,9 @@ export function unitParts(doc, { shaped = false } = {}) {
     return { ...(a != null ? { alpha: a } : {}), ...(Object.keys(fa).length ? { formAlpha: fa } : {}) };
   };
   const paintOf = (pc, def) => (team && roleOf(pc) === 'accent' ? { color: '#f2f2f2', team: true, ...alphaOf(pc) } : { color: colorOf(pc, def.cat, paint), ...alphaOf(pc) });
-  const { k, at } = headPlace(items, adj);
+  // (doc.headAt：形態の形を書き出す時の頭の置き方。画面は頭の入れ物を形態 1 の所に置いたまま、頭のパーツを形態で動かす（v2.js placeHead）ので、
+  // 焼いた形（v2-forms.js bakeForm）で頭蓋が動いても、頭の置き方は形態 1 の物にする：v2.js exportGame0 が渡す)
+  const { k, at } = doc.headAt ?? headPlace(items, adj);
   const head = items.filter(it => isHead(it.part)).flatMap(it => {
     // 頭の組み立て（xsasm.js の placeItem）と同じ置き方。形は partgeo.js の shapesOf（パーツエディタで作った形は三角形で）
     // 首は胴に付く（骨 torso。首当ては頭の後ろを包むので、頭と一緒に動く）。ゲームは歩くとき、胴が前へ傾いた分だけ頭を起こす：首まで頭と一緒に回すと、首の付け根が背中の板にめり込む。
@@ -179,7 +181,8 @@ export function unitParts(doc, { shaped = false } = {}) {
     // ロマン砲変形（issue #795）：その武器スロットを撃ち切ると外れる・出る部品。書き出す形の頂点の印 roman（xsengine.js romanCode）になる
     if (it.roman && it.roman.s >= 1 && it.roman.s <= 3) p.roman = it.roman.s * 2 + (it.roman.m === 's' ? 1 : 0);
     if (jet || fx || stow) continue;
-    if (it.bone === 'shield') { p.blockout = true; p.shield = true; p.noHeight = true; p.bone = 'shield'; p.pivot = 'none'; }
+    // （doc.shieldInBody：盾を体の形の一部として左右の前腕に付ける。形態で盾が体の形の一部になる可変機（エアラリーの機首）：形と一緒に形態へ動く。v2.js exportGame0 の opt.shieldInBody）
+    if (it.bone === 'shield') { if (doc.shieldInBody) { p.bone = 'fore'; p.noHeight = true; } else { p.blockout = true; p.shield = true; p.noHeight = true; p.bone = 'shield'; p.pivot = 'none'; } }
   }
   return { parts, anchors: body.anchors, head: head.length > 0 || items.some(it => byId[it.part]?.free) };
 }

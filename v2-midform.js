@@ -62,7 +62,12 @@ const EPS = 5e-5;
  * 頂点の数が base・form・途中の全部で同じ形だけ（違う形はゲームが半ばで形ごと替える：models.ts axisSwap）。ずれのある形が 1 つも無ければ form をそのまま返す。
  * 返すのは { glb（Uint8Array）, prims（入れた形の数）, verts（ずれのある頂点の数の合計）, maxDev（ずれの最大） }
  */
-export function addMidShapes(baseU8, formU8, midU8s, ks) {
+// opt.lean（可変機の変形した姿：tools/sharexs.ts --timeline）：模型を小さく [2026-12-05、依頼主「減らせるか試みてください」：変形した姿の模型が 11〜24 MB]。
+//   途中の形のずれを整数で書く（KHR_mesh_quantization）：位置は 16 bit（target ごとの倍率を primitive の extras.xsMidS に）、面の向きは 8 bit で差の半分
+//   （extras.xsMidN）。ゲームが読む所で元の値に戻す（client/src/axismid.ts midShapes）。面の向きを書かないと、大きく回る部品の陰が途中で裏返った（ドゥンケルデュレ）。
+//   ずれの番号は形の組ごとに 1 度だけ書いて target の間で使い回し、ずれのある頂点が多い組は番号無しの全部の頂点の並びで書き、
+//   ゲームが形態 2 の模型から読まない属性（頂点の色 COLOR_0、骨の球の印 _SKINQ）を外す（ゲームは位置・面の向き・並びだけ読む：models.ts axisMorphPrep）
+export function addMidShapes(baseU8, formU8, midU8s, ks, opt = {}) {
   const g = readGlb(formU8), b = primsOf(readGlb(baseU8)), mids = midU8s.map(u => primsOf(readGlb(u))), f = primsOf(g);
   const adds = new Map();   // 形の番号 → [{ prim, idx: Uint32Array, dp: Float32Array[], dn: Float32Array[]|null }]
   let verts = 0, maxDev = 0;
@@ -95,23 +100,45 @@ export function addMidShapes(baseU8, formU8, midU8s, ks) {
     // （glTF は 1 つの形の組がみな同じ数の target を持つ決まり：ずれの無い組は 0 の target）
     mesh.primitives.forEach((p, pi) => {
       const a = list.find(x => x.prim === pi), cnt = J.accessors[p.attributes.POSITION].count;
+      // （opt.lean：番号は 1 度だけ。ずれのある頂点が 3/4 より多い組は番号無しで全部）
+      const dense = !!opt.lean && !!a && a.idx.length * 10 > cnt * 6, ivShared = opt.lean && a && !dense ? put(new Uint8Array(a.idx.buffer, a.idx.byteOffset, a.idx.byteLength)) : null;
+      const scales = [];   // （opt.lean：target ごとの位置の倍率）
       p.targets = ks.map((_, i) => {
         const t = {};
         for (const [name, arrs] of [['POSITION', a?.dp], ['NORMAL', a?.dn]]) {
           if (name === 'NORMAL' && p.attributes.NORMAL == null) continue;
-          if (!a || !arrs) { const z = zero(); J.accessors[z].count = cnt; t[name] = z; continue; }
+          if (!a || !arrs) { if (name === 'POSITION') scales[i] = 1; const z = zero(); J.accessors[z].count = cnt; t[name] = z; continue; }
+          if (opt.lean) {
+            // （整数で：位置は 16 bit の normalized に d / s（s：この target の |d| の一番大きい物）、面の向きは 8 bit の normalized に d / 2）
+            const isP = name === 'POSITION', src = arrs[i], vs = dense ? null : a.idx;
+            let s = 0; if (isP) { for (let v = 0; v < src.length; v++) s = Math.max(s, Math.abs(src[v])); s = s || 1; scales[i] = s; }
+            const m = dense ? cnt : a.idx.length, q = isP ? new Int16Array(m * 3) : new Int8Array(m * 3), lim = isP ? 32767 : 127, k = isP ? s : 2;
+            const mn = [lim, lim, lim], mx = [-lim, -lim, -lim];
+            for (let j = 0; j < m; j++) { const v = vs ? vs[j] : j; for (let c = 0; c < 3; c++) { const x = Math.max(-lim, Math.min(lim, Math.round(src[v * 3 + c] / k * lim))); q[j * 3 + c] = x; if (x < mn[c]) mn[c] = x; if (x > mx[c]) mx[c] = x; } }
+            const bytes = new Uint8Array(q.buffer), padded = bytes.length % 4 ? (() => { const u = new Uint8Array(bytes.length + 4 - (bytes.length % 4)); u.set(bytes); return u; })() : bytes;
+            const vv = put(padded), ct = isP ? 5122 : 5120;
+            // （byteStride：VEC3 の SHORT・BYTE は 4 の倍数に並ばないので、並びは詰めたまま：accessor は bufferView を詰めて読む）
+            if (dense) J.accessors.push({ bufferView: vv, componentType: ct, normalized: true, count: cnt, type: 'VEC3', min: mn, max: mx });
+            else J.accessors.push({ componentType: ct, normalized: true, count: cnt, type: 'VEC3', min: [0, 1, 2].map(c => Math.min(0, mn[c])), max: [0, 1, 2].map(c => Math.max(0, mx[c])), sparse: { count: a.idx.length, indices: { bufferView: ivShared, componentType: 5125 }, values: { bufferView: vv } } });
+            t[name] = J.accessors.length - 1;
+            continue;
+          }
           const vals = new Float32Array(a.idx.length * 3), mn = [0, 0, 0], mx = [0, 0, 0];
           a.idx.forEach((v, j) => { for (let c = 0; c < 3; c++) { const x = arrs[i][v * 3 + c]; vals[j * 3 + c] = x; if (x < mn[c]) mn[c] = x; if (x > mx[c]) mx[c] = x; } });
-          const iv = put(new Uint8Array(a.idx.buffer, a.idx.byteOffset, a.idx.byteLength)), vv = put(new Uint8Array(vals.buffer));
+          const iv = ivShared ?? put(new Uint8Array(a.idx.buffer, a.idx.byteOffset, a.idx.byteLength)), vv = put(new Uint8Array(vals.buffer));
           J.accessors.push({ componentType: 5126, count: cnt, type: 'VEC3', min: mn, max: mx, sparse: { count: a.idx.length, indices: { bufferView: iv, componentType: 5125 }, values: { bufferView: vv } } });
           t[name] = J.accessors.length - 1;
         }
         return t;
       });
-      p.extras = { ...(p.extras ?? {}), xsMidK: ks.map(k => Math.round(k * 1e6) / 1e6) };
+      p.extras = { ...(p.extras ?? {}), xsMidK: ks.map(k => Math.round(k * 1e6) / 1e6), ...(opt.lean ? { xsMidS: scales.map(x => x ?? 1), xsMidN: 2 } : {}) };
       prims++;
     });
     mesh.weights = ks.map(() => 0);
+  }
+  if (opt.lean) {
+    for (const mesh of J.meshes) for (const p of mesh.primitives) { delete p.attributes.COLOR_0; delete p.attributes._SKINQ; }
+    for (const k of ['extensionsUsed', 'extensionsRequired']) J[k] = [...new Set([...(J[k] ?? []), 'KHR_mesh_quantization'])];
   }
   const bin = new Uint8Array(buf()); let o = 0; for (const x of parts) { bin.set(x, o); o += x.length; }
   J.buffers[0].byteLength = bin.length;
