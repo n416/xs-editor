@@ -1924,12 +1924,12 @@ function placeHeadPart(def) {
   const raw = def.id.slice(HP.length), r4 = v => round(v, 4);
   if (def.cat === '頭蓋') {
     const old = headShell();   // 殻は 1 つ：置いてあれば、同じ置き方のまま入れ替える（新しく作るパーツは、同じ置き方で足すだけ）
-    if (old && addOnly) { addItems([{ part: def.id, mov: old.mov.slice(), rot: old.rot.slice(), scal: old.scal.slice() }]); return; }
-    if (old) { old.part = def.id; rebuild(); save(); return; }
+    if (old && (addOnly || addMore())) { addItems([{ part: def.id, mov: old.mov.slice(), rot: old.rot.slice(), scal: old.scal.slice() }]); return; }   // （「1 つだけの部位も足す」の時も、入れ替えずに同じ置き方で足す）
+    if (old) { old.part = def.id; const n = items.length; items = items.filter(it => it === old || !(isHead(it.part) && byId[it.part]?.cat === '頭蓋')); if (items.length !== n) selected = -1; rebuild(); save(); return; }   // （足して増やした殻も外す：ほかの部位の入れ替えと同じ）
     addItems([{ part: def.id, mov: [0, 0, -0.125], rot: [0, 0, 0], scal: [3, 3.1, 2.2] }]); return;
   }
   if (!headShell()) items.push({ part: HP + 'headshell', mov: [0, 0, -0.125], rot: [0, 0, 0], scal: [3, 3.1, 2.2] });
-  if (!isMulti(def) && !addOnly) dropSameCat(def);
+  if (!isMulti(def) && !addOnly && !addMore()) dropSameCat(def);   // （「1 つだけの部位も足す」の時は外さない：テスター Wijick さん 2026-12-06、頭のタブだけ入れ替わっていた）
   const placed = id => placementsFor(id, rawHead(headShell()), () => 0.5).map(it => asHead({ part: it.part, mov: it.mov.map(r4), rot: it.rot.map(v => round(v, 1)), scal: it.scal.map(v => round(v, 3)) }));
   // 首当ては首に足して付ける：首の無い頭に置いたら、標準の首も一緒に置く（首の無い頭にしない）
   if (def.cat === '首当て' && !addOnly && !items.some(it => isHead(it.part) && byId[it.part]?.cat === '首')) items.push(...placed('neck'));
@@ -1983,7 +1983,7 @@ function place(def) {
   const grp = BACK_GROUP[def.cat], base = def.cat === 'バックパック' || def.cat === '翼';
   if (grp) {
     const n = items.length;
-    if (!addOnly) items = items.filter(it => !(base && byId[it.part]?.cat === def.cat));
+    if (!addOnly && !addMore()) items = items.filter(it => !(base && byId[it.part]?.cat === def.cat));   // （「1 つだけの部位も足す」の時は、バックパック・翼も入れ替えずに足す：Wijick さん 2026-12-06）
     if (items.length !== n) selected = -1;
     // 装備だけを置こうとして、付ける相手（バックパック・翼）が無ければ、標準のものを先に置く
     const baseCat = grp === 'pack' ? 'バックパック' : '翼';
@@ -2011,7 +2011,7 @@ function place(def) {
   // 右側（鏡像）の肩の部品は、右の肩の寸法の所へ（左右で肩の寸法が違う時、issue 1383）
   if (pair && withUpper(def.id) && !based && followsShoulder(def)) add[1].mov = [round(add[1].mov[0] - (shR.sh - shL.sh), 4), round(add[1].mov[1] + shR.shY - shL.shY, 4), add[1].mov[2]];
   addItems(add);
-  if (base && !addOnly) reseatGear(def);
+  if (base && !addOnly && !addMore()) reseatGear(def);   // （足しただけなら、置いてある装備は前のバックパック・翼のまま）
   // ラック（ひれ付きの吊り柱）を置いたら、吊り柱の無い装備（タンク）をラックの下の端へ移す
   if (def.id === 'wgrack') { for (const it of items) { const g = byId[it.part]; if (!g?.bare) continue; const m = placementOfBack(g, items).mov; it.mov = [round(Math.sign(it.mov[0] || 1) * m[0], 4), round(m[1], 4), round(m[2], 4)]; } rebuild(); save(); }
   if (!addOnly && (def.cat === 'ひざ当て' || def.cat === '前スカート')) fitKneeGuards();   // ひざ当ての角度は、前スカートに合わせる
@@ -3966,7 +3966,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '2ec780b';
+const BUILD = 'a22719a';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
