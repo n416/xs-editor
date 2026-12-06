@@ -986,6 +986,7 @@ export function initPartEdit(ctx) {
     prof?.dispose(); prof = null; binds = {};
     const d = st.def, pc = block();
     let skirtRef = null;   // （付く骨「スカート（蝶番）」にする時に写す蝶番・骨）
+    let hingeRef = null;   // （蝶番の軸の位置を動かす蝶番）
     if (!pc) { E.right.innerHTML = '<h2>選んだブロック</h2><div class="hint">ブロックを 3D で押すか、左の一覧から選ぶ</div>'; return; }
     const nBlocks = blocksOf().length;
     if (nBlocks > 1) {
@@ -1219,10 +1220,20 @@ export function initPartEdit(ctx) {
       //   蝶番は、このパーツの板の物（無ければ（横スカート・板の無いパーツ）このブロックの上の縁の、体の側：前なら前へ、後ろなら後ろへ開く）。
       //   軸（スカートの回転の中心）は腰に固定なので出さない
       // ・すね：すね（足と一緒に動く）か、ひざの節（2 重関節の節。上の軸で曲がる）
-      const skirtCat = /スカート/.test(d.cat ?? '') || !!hingeOf(d, pc) || !!pc.hinge;
+      // ・後ろ腰（お尻の板・真ん中の板など）もスカートと同じに選べる（WonD さん 2026-12-06 #色々なツールへの要望「スカートと同様に後ろスカートについても
+      //   対応をお願いしたい」：部位「後ろスカート」は選べていて、名前に「スカート」の無い「後ろ腰」が選べなかった）
+      const skirtCat = /スカート|後ろ腰/.test(d.cat ?? '') || !!hingeOf(d, pc) || !!pc.hinge;
       const hr = pivotOfPart(pc) === 'skirt' || !skirtCat ? null : hingeOf(d, pc) ?? (pc.hinge ? pc : { hinge: ownHinge(pc), bone: 'skirt' });
       const kneeCat = d.cat === 'すね';
+      // 蝶番の軸の位置（WonD さん 2026-12-06「スカートの骨の軸の位置も調整できると大変助かります」）：蝶番で動くブロックと軸のブロックに出す。
+      // 変えると、このパーツの同じ蝶番のブロックすべての蝶番と、その蝶番の上の軸のブロック（回転の中心：スカート。ゲームはその形の真ん中で回す：
+      // xsengine.js jointPositions）を一緒に動かす。軸のブロックの無いパーツ（横スカート・後ろ腰）は、この画面の蝶番だけが動く
+      hingeRef = pc.hinge ?? (pivotOfPart(pc) === 'skirt' ? hingeOf(d)?.hinge ?? null : null);
+      const axisN = hingeRef ? axisBlocks(d, hingeRef).length : 0;
       html.push('<h2>ゲーム用</h2>',
+        ...(hingeRef ? [`<div class="row"><label>蝶番の軸</label>高さ y <input type="number" id="peHingeY" step="0.005" value="${fmt(hingeRef.y)}"> 前後 z <input type="number" id="peHingeZ" step="0.005" value="${fmt(hingeRef.z)}"></div>`,
+          `<div class="hint">${axisN ? `板と、軸のブロック（${axisN} 個）が一緒に動く。ゲームでは軸のブロックの形の真ん中を中心に回る`
+            : 'このパーツには軸のブロック（回転の中心：スカート）が無いので、動くのはこの画面の蝶番だけ。ゲームでは、同じ側の前・後ろスカートの軸のブロックの真ん中（無ければ板の上の縁）を中心に回る'}。数値はパーツの座標（y 上、z 前）</div>`] : []),
         ...(hr ? [`<div class="row"><label>付く骨</label><select id="peSkirtBone" title="外すと腰に固定（受けなど）">${[['', '既定の骨（腰に固定）'], ['skirt', 'スカート（蝶番：板と一緒に動く）']].map(([k, v]) => `<option value="${k}" ${(pc.hinge ? 'skirt' : '') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>`] : []),
         ...(kneeCat ? [`<div class="row"><label>付く骨</label><select id="peKneeBone">${[['shin', 'すね（足と一緒に動く）'], ['knee', 'ひざの節（2 重関節。上の軸で曲がる）']].map(([k, v]) => `<option value="${k}" ${((pc.bone ?? 'shin') === 'knee' ? 'knee' : 'shin') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>`] : []),
         check('当たり判定なし（関節チェックでめり込みを見ない。動力パイプ・光）', 'noHit'), purgeRow(check), sysPurgeRow(check), mouthRow(pc),
@@ -1256,6 +1267,11 @@ export function initPartEdit(ctx) {
       if (e.target.value && hr) { pc.hinge = structuredClone(hr.hinge); if (hr.bone !== undefined) pc.bone = structuredClone(hr.bone); }
       else { delete pc.hinge; if (pc.bone === 'skirt') delete pc.bone; }
       ctx.rebuild(); commit(); renderRight();
+    };
+    for (const id of ['#peHingeY', '#peHingeZ']) if ($(id)) $(id).onchange = () => {
+      const y = parseFloat($('#peHingeY').value), z = parseFloat($('#peHingeZ').value);
+      if (!hingeRef || !Number.isFinite(y) || !Number.isFinite(z)) return;
+      moveHinge(d, hingeRef, y, z); ctx.rebuild(); commit(); refresh();
     };
     if ($('#peKneeBone')) $('#peKneeBone').onchange = e => { pc.bone = e.target.value; ctx.rebuild(); commit(); renderRight(); };
     if ($('#peMouth')) { $('#peMouth').onchange = e => { if (e.target.value) pc.mouth = e.target.value; else delete pc.mouth; commit(); }; $('#peFire').onclick = () => ctx.testFire(pc); }
@@ -1456,6 +1472,16 @@ export function initPartEdit(ctx) {
   function ownHinge(pc) {
     const b = boxOf(pc), c = b.getCenter(new THREE.Vector3()), front = c.z >= 0;
     return { y: +b.max.y.toFixed(4), z: +(front ? b.min.z : b.max.z).toFixed(4), dir: front ? 1 : -1 };
+  }
+  /** 蝶番 h の上の軸のブロック（回転の中心：スカート。形の真ん中が蝶番から 3 cm 以内） */
+  function axisBlocks(def, h) {
+    return def.pieces.filter(p => !isSub(p) && pivotOfPart(p) === 'skirt' && (c => Math.abs(c.y - h.y) < 0.03 && Math.abs(c.z - h.z) < 0.03)(boxOf(p).getCenter(new THREE.Vector3())));
+  }
+  /** 蝶番 h を (y, z) へ：同じ蝶番のブロックすべての蝶番と、その上の軸のブロックを一緒に動かす */
+  function moveHinge(def, h, y, z) {
+    const key = JSON.stringify(h), dy = y - h.y, dz = z - h.z, axes = axisBlocks(def, h);
+    for (const p of def.pieces) if (p.hinge && JSON.stringify(p.hinge) === key) p.hinge = { ...p.hinge, y: r4(y), z: r4(z) };
+    for (const a of axes) { const q = posOf(a); a.pos = [q[0], r5(q[1] + dy), r5(q[2] + dz)]; }
   }
   /** スカートのパーツの、蝶番で動くブロック（板）のうち最初の物（but：除くブロック）。無ければ null（issue 1487） */
   function hingeOf(def, but = null) {
