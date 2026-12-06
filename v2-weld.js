@@ -36,6 +36,29 @@ function pushAcc(g, arr, meta, count, minmax, target) {
   return J.accessors.length - 1;
 }
 /** glb（Uint8Array）の使われていない accessor・bufferView を除いて詰め直す（v2-midform.js addMidShapes の opt.lean が外した属性の分） */
+/**
+ * 丸い面の頂点（間引きで動かさない物）：P は頂点の位置（xyz の並び）、tri は三角形の索引。同じ位置の頂点は 1 つと見て、隣り合う 2 つの面が
+ * CURVE_DEG の間の角で折れる辺の両端に 1 を付けた、頂点ごとの並び（Uint8Array）。tools/weldcurvetest.ts
+ */
+export function curvedVerts(P, tri) {
+  const m0 = P.length / 3, pk = new Map(), pid = new Int32Array(m0);
+  for (let i = 0; i < m0; i++) { const k = Math.round(P[i * 3] * 1e5) + ',' + Math.round(P[i * 3 + 1] * 1e5) + ',' + Math.round(P[i * 3 + 2] * 1e5); let id = pk.get(k); if (id === undefined) { id = pk.size; pk.set(k, id); } pid[i] = id; }
+  const curved = new Uint8Array(pk.size), edge = new Map(), [lo, hi] = CURVE_DEG.map(d => Math.cos(d * Math.PI / 180)), nt = tri.length / 3;
+  for (let t = 0; t < nt; t++) {
+    const a = tri[t * 3], b = tri[t * 3 + 1], c = tri[t * 3 + 2];
+    const ux = P[b * 3] - P[a * 3], uy = P[b * 3 + 1] - P[a * 3 + 1], uz = P[b * 3 + 2] - P[a * 3 + 2], vx = P[c * 3] - P[a * 3], vy = P[c * 3 + 1] - P[a * 3 + 1], vz = P[c * 3 + 2] - P[a * 3 + 2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const ln = Math.hypot(nx, ny, nz); if (ln < 1e-12) continue; nx /= ln; ny /= ln; nz /= ln;
+    for (const [p, q] of [[a, b], [b, c], [c, a]]) {
+      const x = pid[p], y = pid[q], k = x < y ? x * 4294967296 + y : y * 4294967296 + x, o = edge.get(k);
+      if (o === undefined) { edge.set(k, [nx, ny, nz]); continue; }
+      const d = o[0] * nx + o[1] * ny + o[2] * nz;
+      if (d < lo && d > hi) { curved[x] = 1; curved[y] = 1; }
+    }
+  }
+  const out = new Uint8Array(m0);
+  for (let i = 0; i < m0; i++) out[i] = curved[pid[i]];
+  return out;
+}
 export const repackGlb = u8 => repack(readGlb(u8));
 /** 使われていない accessor・bufferView を除き、bin を詰め直した glb（まとめた後に残る、まとめる前の並びを捨てる） */
 function repack(g) {
@@ -76,6 +99,8 @@ function repack(g) {
 }
 /** 頂点をまとめる細かさ（xsengine.js の mergeVertices(g, 1e-5) と同じ） */
 const WELD = 1e5;
+/** 間引きで動かさない丸い面の、隣り合う面の折れる角（度）の幅：回転体・円柱の分割（6〜60 分割で 6°〜60°の手前）。面取りの 45°・箱の 90° は入れない［独自］ */
+const CURVE_DEG = [2, 40];
 /**
  * まとめずに書き出した形態 1（base）・形態 2（form）・途中の形（mids）の glb を、どの形でも同じ所の頂点だけを 1 つの対応でまとめて返す
  * （{ base, form, mids, joined（一緒にまとめた形の数）}、glb はどれも Uint8Array）。並び（索引）の無い形どうしで、頂点の数がどの glb でも同じ形だけを
@@ -89,9 +114,15 @@ export function weldShapes(baseU8, formU8, midU8s = [], opt = {}) {   // （opt.
     const atts = list.map(({ g }, t) => Object.fromEntries(Object.entries(prims[t].attributes).map(([k, ai]) => [k, readAcc(g, ai)])));
     if (atts.some(a => !a.POSITION || Object.values(a).some(x => !x))) { if (globalThis.__weldDbg) console.log('[count] weld 属性 ' + atts.map(a => Object.keys(a).filter(k => !a[k]).join('+')).join(',')); return false; }
     const n = atts[0].POSITION.arr.length / 3, keyA = [...Object.values(atts[0]), ...atts.slice(1).flatMap(a => [a.POSITION, a.NORMAL].filter(Boolean))];
+    // （部品の表：ノードの extras.xsParts = [名前, 骨, 最初の三角形, 三角形の数, 印]（xsengine.js）。間引くと三角形の数と並びが変わり、表が別の部品の三角形を
+    //   指していた：可変機の頭の部品が脚・腕の頂点を指し、ロビーの絵が全身で小さく写った［6e56c314f、ハブ 2026-12-07］。間引く時は部品をまたいで頂点を
+    //   まとめず（辺を縮めても 1 つの部品の中に留まる）、間引いた後の三角形を部品の順に並べ直して表の範囲を書き直す）
+    const S0 = solo ? null : opt.simplify, nodesOf = list.map(({ g, e }) => (g.json.meshes[e.mesh].primitives.length === 1 ? (g.json.nodes ?? []).filter(x => x.mesh === e.mesh && Array.isArray(x.extras?.xsParts)) : []));
+    const table = S0 ? nodesOf[0][0]?.extras.xsParts : null, triPart = table ? new Int32Array(n / 3).fill(-1) : null;
+    if (table) table.forEach((p, k) => { for (let t = p[2]; t < p[2] + p[3] && t < n / 3; t++) triPart[t] = k; });
     const map = new Uint32Array(n), firsts = [], seen = new Map();
     for (let v = 0; v < n; v++) {
-      let key = '';
+      let key = triPart ? triPart[Math.floor(v / 3)] + '|' : '';
       for (const a of keyA) for (let c = 0; c < a.nc; c++) key += Math.round(a.arr[v * a.nc + c] * WELD) + ',';
       let id = seen.get(key);
       if (id === undefined) { id = firsts.length; firsts.push(v); seen.set(key, id); }
@@ -111,10 +142,24 @@ export function weldShapes(baseU8, formU8, midU8s = [], opt = {}) {   // （opt.
       { const g0 = list[0].g, node = (g0.json.nodes ?? []).find(x => x.mesh === list[0].e.mesh), sk = node?.skin != null ? g0.json.skins?.[node.skin] : null;
         const heads = new Set((sk?.joints ?? []).map((j, i) => (/^head/.test(g0.json.nodes[j]?.name ?? '') ? i : -1)).filter(i => i >= 0)), J = atts[0].JOINTS_0, Wt = atts[0].WEIGHTS_0;
         if (heads.size && J && Wt) { const w = unit(Wt); lock = new Uint8Array(m0); firsts.forEach((v, i) => { for (let c = 0; c < 4; c++) if (heads.has(J.arr[v * 4 + c]) && w(v, c) > 0) { lock[i] = 1; break; } }); } }
+      // （丸い面は間引かない：隣り合う面が CURVE_DEG の間の角で折れる辺（回転体・円柱・球の周り）の頂点を動かさない。間引くと丸い輪の分割が減って
+      //   角ばった輪・つぶれた輪になった：ドゥンケルデュレの前腕の輪・胸のカメラ［作者 WonD さん 2026-12-06「胸カメラや腕の謎機構の円形部位が悉くくちゃくちゃ」;
+      //   依頼主 2026-12-07「大問題でしょ」「エアラリーもそう」］。崩れの幅（err）を下げても輪の分割は減った。平らな板・箱の角（0°・90°・面取りの 45°）は今までどおり間引く。
+      //   opt.simplify.keepCurved === false で前の間引き）
+      if (S.keepCurved !== false) { const c = curvedVerts(P, map); lock ??= new Uint8Array(m0); for (let i = 0; i < m0; i++) if (c[i]) lock[i] = 1; }
       const want = Math.floor(n * (S.ratio ?? 0.5) / 3) * 3;
-      const [ix] = K
+      let [ix] = K
         ? S.simp.simplifyWithAttributes(Uint32Array.from(map), P, 3, A, K, W, lock, want, S.err ?? 0.002, S.flags ?? [])
         : S.simp.simplify(Uint32Array.from(map), P, 3, want, S.err ?? 0.002, S.flags ?? []);
+      if (table) {   // （三角形を部品の順に。部品は firsts（まとめた頂点の最初の元の頂点）の三角形から：部品をまたいでまとめていないので 1 つに決まる）
+        const nt = ix.length / 3, pt = new Int32Array(nt), cnt = new Array(table.length + 1).fill(0);
+        for (let i = 0; i < nt; i++) { const k = triPart[Math.floor(firsts[ix[i * 3]] / 3)]; pt[i] = k < 0 ? table.length : k; cnt[pt[i]]++; }
+        const at = []; { let s = 0; for (const c of cnt) { at.push(s); s += c; } }
+        const out = new Uint32Array(ix.length), put = at.slice();
+        for (let i = 0; i < nt; i++) { const o = put[pt[i]]++ * 3; out[o] = ix[i * 3]; out[o + 1] = ix[i * 3 + 1]; out[o + 2] = ix[i * 3 + 2]; }
+        ix = out;
+        for (const nodes of nodesOf) for (const nd of nodes) nd.extras.xsParts.forEach((p, k) => { if (k < table.length) { p[2] = at[k]; p[3] = cnt[k]; } });
+      }
       const re = new Map(), k2 = [];
       tri = new Uint32Array(ix.length);
       ix.forEach((v, i) => { let j = re.get(v); if (j === undefined) { j = k2.length; re.set(v, j); k2.push(firsts[v]); } tri[i] = j; });
