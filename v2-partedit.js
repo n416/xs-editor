@@ -920,7 +920,7 @@ export function initPartEdit(ctx) {
     // ゲームで形態 2 になる時の、ブロックだけの決まり（issue 1377）：形態が 2 つからの時に出す。いくつも選んでいる時は、選んだ全部にまとめて
     if (fAll > 1) html.push(ownWhenHtml('peFWhen', pcs, pc, '置いたパーツ'));
     // （形態 1 も「出さない」だけは選べる：issue 1544、v2-forms.js「形態 1 の決まり」。色・ずらす・回すは形態 2 から）
-    if (fN === 1) html.push(`<label class="chk"><input type="checkbox" id="peFHide" ${fv.hide ? 'checked' : ''}>形態 1 では出さない</label>`, `<div class="hint">形態 1 では出さないブロックは、ゲームでは形態 2 になる時に出てくる${many ? `（選んだ ${n} 個のブロックに、まとめて掛ける）` : ''}</div>`, `<div class="hint">形態 1 はいつもの形（ゲーム用に書き出す形）。形態 2 からを選ぶと、その形態での${many ? `選んだ ${n} 個のブロック` : 'このブロック'}の見た目（出す・消す、色、位置と向き）を決められる。戦場では、自分のスキンが機体の「形態」の「ゲームで形態 2 になる時」の間だけ形態 2 になる</div>`);
+    if (fN === 1) html.push(`<label class="chk"><input type="checkbox" id="peFHide" ${fv.hide ? 'checked' : ''}>形態 1 では出さない</label>`, `<div class="hint">形態 1 では出さないブロックは、ゲームでは形態 2 になる時に出てくる${many ? `（選んだ ${n} 個のブロックに、まとめて掛ける）` : ''}</div>`, `<div class="hint">形態 1 はいつもの形（ゲーム用に書き出す形）。形態 2 からを選ぶと、その形態での${many ? `選んだ ${n} 個のブロック` : 'このブロック'}の見た目（出す・消す、色、位置と向き）を決められる。戦場では、自分のスキンが機体の「形態」の「ゲームで形態 n になる時」（形態ごと）の間だけ、その形態になる</div>`);
     else {
       const p = fv.p ?? [0, 0, 0], r = fv.r ?? [0, 0, 0];
       if (many) html.push(`<div class="hint">選んだ ${n} 個のブロック（引くブロックは除く）に、まとめて掛ける。数字は「${esc(pc.name)}」の値。ずらす・回すは、変えた分だけどのブロックにも足す（ブロックどうしの違いはそのまま）</div>`);
@@ -955,7 +955,7 @@ export function initPartEdit(ctx) {
     };
     wireOwnWhen(E.right, 'peFWhen', list => {
       setOwnWhen(pcs, list); commit();
-      ctx.note(list ? `${pcs.length > 1 ? `選んだ ${pcs.length} 個のブロック` : 'このブロック'}だけの、ゲームで形態 2 になる時：${list.length ? list.map(k => FORM_WHEN[k]).join('・') : 'なし（ゲームでは形態 1 のまま）'}` : `${pcs.length > 1 ? `選んだ ${pcs.length} 個のブロック` : 'このブロック'}は、置いたパーツの決まりに従う`);
+      ctx.note(list ? `${pcs.length > 1 ? `選んだ ${pcs.length} 個のブロック` : 'このブロック'}だけの、ゲームで形を変える時：${list.length ? list.map(k => FORM_WHEN[k]).join('・') : 'なし（ゲームでは形態 1 のまま）'}` : `${pcs.length > 1 ? `選んだ ${pcs.length} 個のブロック` : 'このブロック'}は、置いたパーツの決まりに従う`);
     });
     if (!$('#peFHide')) return;
     if ($('#peFReset')) $('#peFReset').onclick = () => { apply(() => null); commit(); renderRight(); };

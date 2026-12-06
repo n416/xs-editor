@@ -7,6 +7,7 @@
 // 画面の形（v2.js が作るメッシュ。userData.pc がブロック）に重ねるだけで、ブロックの形・置き方のデータは変えない。
 import * as THREE from 'three';
 import { tfMatrix, tfFromMatrix, instFlip, isSub, formPerInst, drawn } from './partgeo.js';
+import { jointsOn } from './v2-joints.js';
 
 export const FORM_MAX = 4;
 export const FORM_MS = 700;
@@ -538,15 +539,91 @@ export const FORM_WHEN = {
 /** 機体の adj から、形態 2 になる時の並び（知らない物は除く。書いていなければ ['sys']） */
 export const formWhenOf = adj => (Array.isArray(adj?.formWhen) ? adj.formWhen.filter(k => k in FORM_WHEN) : ['sys']);
 
+// 形態ごとの「ゲームで形態 n になる時」（Wijick さん 2026-12-06 #色々なツールへの要望「形態2を選んでいるときは「ゲームで形態2になる時」形態３を選んでいるときは
+// 「ゲームで形態３になる時」というように…それぞれ個別に条件付けをできるようにしてほしい」）：形態 2 は今までどおり adj.formWhen、形態 3 からは
+//   adj.formWhenN = { [n]: [...FORM_WHEN の鍵] }（書いていない形態は、ゲームでは使わない：前に保存した機体は前のまま）。
+//   ゲームが読むのは形態 2 の模型 1 つなので、書き出しで、条件のある形態 3・4 の動きを形態 2 の模型へまとめ、その部分の頂点に形態 n の条件の印を付ける
+//   （下の mergeGameForms。印の組ごとに別の進みで動く作りは issue 1377 のまま：client/src/models.ts axisMorphOf）。1 つの部分が条件のある 2 つの形態で
+//   動く時は、番号の小さい形態の動きだけが入る（書き出しで知らせる：clash）
+/** 機体の adj から、形態 n になる時の並び（形態 2 は formWhenOf。形態 3 からは書いていなければ []：ゲームでは使わない） */
+export const formWhenNOf = (adj, n) => (n <= 2 ? formWhenOf(adj) : Array.isArray(adj?.formWhenN?.[n]) ? adj.formWhenN[n].filter(k => k in FORM_WHEN) : []);
+/** 形態 n になる時を list にする（形態 2 の ['sys'] は書かない、形態 3 からの [] は消す。どの形態にも無くなったら adj.formWhenN ごと消す） */
+export function setFormWhenN(adj, n, list) {
+  const now = Object.keys(FORM_WHEN).filter(k => list.includes(k));
+  if (n <= 2) { if (now.length === 1 && now[0] === 'sys') delete adj.formWhen; else adj.formWhen = now; return; }
+  const all = { ...(adj.formWhenN ?? {}) };
+  if (now.length) all[n] = now; else delete all[n];
+  if (Object.keys(all).length) adj.formWhenN = all; else delete adj.formWhenN;
+}
+/** ゲームで使う形態（2〜count のうち、条件が 1 つでもある物） */
+export const gameForms = (adj, count) => Array.from({ length: Math.max(0, Math.min(FORM_MAX, count) - 1) }, (_, i) => i + 2).filter(n => formWhenNOf(adj, n).length);
+/** 書き出しで形態 3 からを形態 2 へまとめるか（条件のある形態 3・4 があるか。無ければ書き出しは前と同じ） */
+export const needsFormMerge = (adj, count) => gameForms(adj, count).some(n => n >= 3);
+/** 形態 n で x（置いたパーツ・ブロック）が動くか（形態の値がある。ジョイントは別：jointForms） */
+const movesIn = (x, n) => { const f = x?.forms?.[n]; return !!f && Object.keys(f).length > 0; };
+/** ジョイント j が形態 n で 0 でない値を持つか */
+const jointMoves = (j, n) => j?.v?.[n] != null && +j.v[n] !== 0;
+/**
+ * 書き出しの前に、条件のある形態 3・4 の動きを形態 2 へまとめる（doc の置いたパーツ・自分のパーツのブロックを、その場で書き換える。v2.js exportGame0 が
+ * 書き出しの間だけ使い、undo() で元に戻す）。G：ゲームで使う形態（gameForms）。置いたパーツ・ブロックごとに、動く形態のうち G の一番小さい番号 k を選び、
+ * k が 3 からなら形態 k の値を形態 2 へ写し（ほかの形態の値は外す）、自分の決まり（formWhen）が無ければ形態 k の条件を付ける。
+ * ブロックの決まりは：ブロックの自分の決まり → 置いたパーツの自分の決まり → 形態 k の条件。
+ * 戻り：{ undo(), moved: 形態 3 からを写した数, clash: G の 2 つ以上の形態で動く物の名前（番号の小さい形態の動きだけが入る） }
+ */
+export function mergeGameForms(doc, count) {
+  const G = gameForms(doc.adj, count), cond = n => formWhenNOf(doc.adj, n);
+  const kept = [];
+  const keep = (o, k) => { if (!kept.some(([x, y]) => x === o && y === k)) kept.push([o, k, Object.prototype.hasOwnProperty.call(o, k), structuredClone(o[k])]); };
+  const undo = () => { for (const [o, k, had, v] of kept.reverse()) { if (had) o[k] = v; else delete o[k]; } };
+  const out = { undo, moved: 0, clash: [] };
+  if (!G.some(n => n >= 3)) return out;
+  const pick = ns => ns.length ? Math.min(...ns) : null;
+  // 形態 k の値を形態 2 へ（形態 1 の決まり forms[1] は残す）
+  const collapse = (x, k) => {
+    if (k == null || k === 2) return;
+    keep(x, 'forms');
+    const f1 = x.forms?.[1], fk = x.forms?.[k], nf = { ...(f1 ? { 1: f1 } : {}), ...(fk ? { 2: fk } : {}) };
+    if (Object.keys(nf).length) x.forms = nf; else delete x.forms;
+    out.moved++;
+  };
+  const joints = x => {
+    for (const j of jointsOn(x)) {
+      const kj = pick(G.filter(n => jointMoves(j, n)));
+      if (kj == null || kj === 2) continue;
+      keep(j, 'v'); j.v = { 2: j.v[kj] };
+    }
+  };
+  const putWhen = (x, list) => { keep(x, 'formWhen'); x.formWhen = list.slice(); };
+  const own = x => (Array.isArray(x?.formWhen) ? x.formWhen.filter(k => k in FORM_WHEN) : null);
+  const done = new Set();
+  for (const it of doc.items ?? []) {
+    const fi = G.filter(n => movesIn(it, n)), ki = pick(fi), def = doc.userParts?.[it.part];
+    if (fi.length > 1) out.clash.push(it.name ?? it.part);
+    const itOwn = own(it);
+    if (ki != null && ki >= 3 && !itOwn) putWhen(it, cond(ki));
+    collapse(it, ki); joints(it);
+    if (!def || done.has(def)) continue;
+    done.add(def);
+    for (const pc of Array.isArray(def.pieces) ? def.pieces : []) {
+      const fp = G.filter(n => movesIn(pc, n)), kp = pick(fp), all = [...new Set([...fp, ...fi])];
+      if (all.length > 1) out.clash.push(`${it.name ?? it.part}・${pc.name ?? 'ブロック'}`);
+      const k = pick(all);
+      if (k != null && k >= 3 && !own(pc) && !(kp == null && !itOwn && ki === k)) putWhen(pc, itOwn ?? cond(k));
+      collapse(pc, kp == null ? null : k); joints(pc);   // （置いたパーツが小さい番号の形態で動く時は、ブロックの大きい番号の動きは入れない：clash）
+    }
+  }
+  return out;
+}
+
 // 部品・ブロックごとの「ゲームで形態 2 になる時」（issue 1377、ポッチャさん 2026-11-30 #色々なツールへの要望「部品及びブロックごとに、形態の条件を個別に設定できるようにしてほしい
 // （一括で選択できる機能も一緒に）」）：置いたパーツ item.formWhen・ブロック pc.formWhen に、機体の adj.formWhen と同じ形の並びを持つ（空の並び＝ゲームでは形態 1 のまま）。
 //   書いていない物は今までどおり：ブロックは置いたパーツの決まり、置いたパーツは機体の決まりに従う（ブロック → 置いたパーツ → 機体の順に、先に決めてある物）。
 //   ゲームは模型ごと 1 つの進みでなく、頂点ごとの印（書き出しの頂点の属性 _FORMW：決まりの並びの印 formWhenCode、0 は機体の決まりに従う）の組ごとに別の進みで形態 2 へ動かす
-//   （client/src/models.ts axisMorphPrep・axisMorphOf、world.ts）。形態 3 からはゲームでは使わないので、決めるのは形態 2 になる時だけ（機体の決まりと同じ）
+//   （client/src/models.ts axisMorphPrep・axisMorphOf、world.ts）。形態 3 からの動きも、書き出しで形態 2 へまとめた物（mergeGameForms）にこの決まりが付く
 /** 置いたパーツ・ブロック x の自分の決まり（知らない物は除く。書いていなければ null：上の決まりに従う） */
 export const ownWhenOf = x => (Array.isArray(x?.formWhen) ? x.formWhen.filter(k => k in FORM_WHEN) : null);
-/** ブロック pc（置いたパーツ it の中）の決まり：ブロック → 置いたパーツ → 機体（adj）の順に、先に決めてある物 */
-export const effWhenOf = (adj, it, pc = null) => ownWhenOf(pc) ?? ownWhenOf(it) ?? formWhenOf(adj);
+/** ブロック pc（置いたパーツ it の中）の決まり：ブロック → 置いたパーツ → 機体（adj）の形態 n の条件の順に、先に決めてある物 */
+export const effWhenOf = (adj, it, pc = null, n = 2) => ownWhenOf(pc) ?? ownWhenOf(it) ?? formWhenNOf(adj, n);
 /** 決まりの並びの印（頂点の属性 _FORMW）：FORM_WHEN の並びの順のビット ＋ 1（0 は「機体の決まりに従う」に取ってある）。null は 0 */
 export const formWhenCode = list => (list ? 1 + Object.keys(FORM_WHEN).reduce((a, k, i) => a | (list.includes(k) ? 1 << i : 0), 0) : 0);
 /** 置いたパーツ・ブロックの並び xs に、決まり list（null で消す：上の決まりに従う）を付ける */
@@ -562,10 +639,10 @@ export const hasOwnWhen = doc => (doc.items ?? []).some(it => ownWhenOf(it)) || 
 export function ownWhenHtml(id, xs, shown, up) {
   const own = ownWhenOf(shown), on = new Set(own ?? []), many = xs.length > 1;
   const mixed = many && new Set(xs.map(x => JSON.stringify(ownWhenOf(x)))).size > 1;
-  return `<div class="hint" style="margin-top:6px"><b>ゲームで形態 2 になる時</b>（${many ? `選んだ ${xs.length} 個` : 'これ'}だけの決まり。形態 3 からはゲームでは使わない）${mixed ? '：選んだ物で違う（下は最後に選んだ物の値。変えると全部が同じになる）' : ''}</div>`
+  return `<div class="hint" style="margin-top:6px"><b>ゲームで形を変える時</b>（${many ? `選んだ ${xs.length} 個` : 'これ'}だけの決まり。形態 2〜4 のどの形態でも、機体の形態ごとの条件の代わりにこれを使う）${mixed ? '：選んだ物で違う（下は最後に選んだ物の値。変えると全部が同じになる）' : ''}</div>`
     + `<label class="chk"><input type="checkbox" id="${id}Own" ${own ? 'checked' : ''}>${up}の決まりでなく、${many ? 'これらだけ' : 'これだけ'}の決まりにする</label>`
     + `<div id="${id}Keys" ${own ? '' : 'hidden'}>${Object.entries(FORM_WHEN).map(([k, v]) => `<label class="chk"><input type="checkbox" data-owhen="${k}" ${on.has(k) ? 'checked' : ''}>${v}</label>`).join('')}`
-    + '<div class="hint">どれか 1 つでも当てはまる間、ゲームの自分のスキンでこの部分が形態 2 になる。何も選ばなければ、ゲームではこの部分は形態 1 のまま</div></div>';
+    + '<div class="hint">どれか 1 つでも当てはまる間、ゲームの自分のスキンでこの部分が形態 2 から（の動く形態）の形になる。何も選ばなければ、ゲームではこの部分は形態 1 のまま</div></div>';
 }
 /** ownWhenHtml の欄をつなぐ（root：欄のある要素）。onSet(list | null) */
 export function wireOwnWhen(root, id, onSet) {

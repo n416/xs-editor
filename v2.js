@@ -27,7 +27,7 @@ import { initShare, errWhere } from './v2-share.js';
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
-import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBase, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, hasSysPurgeBlock, sysPurgedDoc, SYS_KINDS, hasForm1, hasForm1Hide, HIDE_S, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
+import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBase, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, hasSysPurgeBlock, sysPurgedDoc, SYS_KINDS, hasForm1, hasForm1Hide, HIDE_S, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, formWhenNOf, setFormWhenN, gameForms, needsFormMerge, mergeGameForms, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes, repackGlb } from './v2-weld.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix } from './partgeo.js';
@@ -2247,7 +2247,9 @@ function makeUserCopy(src, fresh = false) {
 // 選んだ条件のどれも当てはまらない部分（ブロック → 置いたパーツ → 機体の決まり、v2-forms.js effWhenOf）は、形態を切り替えても形態 1 のまま
 let formTry = null;
 /** 置いたパーツ it（ブロック pc）が、選んだ条件では形態 1 のままか */
-const tryStill = (it, pc = null) => !!formTry && !whenMatches(effWhenOf(adj, it, pc), formTry);
+const tryStill = (it, pc = null) => !!formTry && !whenMatches(effWhenOf(adj, it, pc, whenForm()), formTry);
+/** 条件を見る・決める形態（今の形態。形態 1 の間・形態 1 へ戻る間は、移る元の形態か形態 2。形態ごとの条件：v2-forms.js formWhenNOf） */
+const whenForm = () => Math.max(2, formNow, formAnim?.from ?? 0);
 /** 自分の決まり（ゲームで形態 2 になる時）を持つ置いたパーツ・この機体のブロックの数 */
 const ownCount = () => kept().filter(it => ownWhenOf(it)).length + [...new Set(kept().map(it => byId[it.part]))].reduce((a, d) => a + (d?.pieces ?? []).filter(pc => ownWhenOf(pc)).length, 0);
 let formNow = 1, formAdded = 1, formAnim = null;   // formAdded：「＋」で足した数（ブロックに書くまでは数に入らないので）
@@ -2342,8 +2344,9 @@ function addForm() { if (formCount() >= FORM_MAX) return; formAdded = formCount(
 // 形態を消す（issue 1277、Wijick さん 2026-11-28 #色々なツールへの要望「使わない形態・間違って増やした形態を消せるようにしたい」）：
 // 今見ている形態 n（2 から。形態 1 はゲームに書き出す形なので消せない）を消し、後ろの形態を 1 つずつ前へ詰める（形態 3 が形態 2 に）。
 // 消す物：置いたパーツの形態（item.forms）・ジョイントの値（joint.v）・この機体で使っている自分のパーツのブロックの形態（pc.forms）と
-// 武器の点（def.wpts）・塗りの形態ごとの透明度（paint.formAlpha）・変形の種類（adj.formKind）。「ゲームで形態 2 になる時」（adj.formWhen）は
-// 形態の番号でなく「形態 2」の決まりなので、そのまま（詰めて形態 2 になった物に効く）。自分のパーツはカタログの物を書き換えるので、
+// 武器の点（def.wpts）・塗りの形態ごとの透明度（paint.formAlpha）・変形の種類（adj.formKind）・形態 3 からの「ゲームで形態 n になる時」（adj.formWhenN）。
+// 形態 2 を消して、形態 3 に条件があった時は、その条件が形態 2 の条件（adj.formWhen）になる。形態 3 に条件の無かった機体（前に保存した物も）は、
+// 形態 2 の条件をそのまま残す（詰めて形態 2 になった物に効く：前のとおり）。自分のパーツはカタログの物を書き換えるので、
 // ほかの機体でも同じパーツを使っていれば、その形態も消える（パーツエディタでブロックの形態を変えた時と同じ）
 function removeForm(n = formNow) {
   const N = formCount();
@@ -2363,6 +2366,8 @@ function removeForm(n = formNow) {
   }
   if (paint) dropFormIn(paint, 'formAlpha', n);
   dropFormIn(adj, 'formKind', n);
+  dropFormIn(adj, 'formWhenN', n);
+  if (adj.formWhenN?.[2]) { const { 2: w2, ...rest } = adj.formWhenN; if (Object.keys(rest).length) adj.formWhenN = rest; else delete adj.formWhenN; setFormWhenN(adj, 2, w2); }   // （形態 3 の条件が形態 2 へ詰まった）
   if (userTouched) persistUser();
   formAdded = Math.max(1, Math.min(formAdded, N - 1));
   formNow = n - 1; formAnim = null; formScrub = null; tiltMid = 0;
@@ -2431,17 +2436,21 @@ function renderForms() {
   fillItemForm();
   fillJoint();
 }
-// ゲームで形態 2 になる時（ポッチャさん 2026-11-20「形態変形状態をチャージ時、特殊システム発動、迫撃砲使用時などの条件が欲しい」、v2-forms.js FORM_WHEN）：
-// 形態が 2 つからの時に出す。選んだどれか 1 つでも当てはまる間、ゲームの自分のスキンが形態 2 になる。adj.formWhen に持つ
+// ゲームで形態 n になる時（ポッチャさん 2026-11-20「形態変形状態をチャージ時、特殊システム発動、迫撃砲使用時などの条件が欲しい」、v2-forms.js FORM_WHEN）：
+// 形態が 2 つからの時に出す。選んだどれか 1 つでも当てはまる間、ゲームの自分のスキンがその形態になる。形態ごとに別の条件（Wijick さん 2026-12-06、v2-forms.js formWhenNOf）：
+// 上の帯で選んでいる形態の条件を出す（形態 1 の間は形態 2）。形態 2 は adj.formWhen、形態 3 からは adj.formWhenN[n]（何も選ばなければ、ゲームではその形態を使わない）
 function fillFormWhen(n) {
   const box = $('#formWhen'); if (!box) return;
   if (n < 2) { box.innerHTML = ''; return; }
-  const on = new Set(formWhenOf(adj));
-  box.innerHTML = '<div class="hint" style="margin-top:6px"><b>ゲームで形態 2 になる時</b>（自分のスキンで。選んだどれか 1 つでも当てはまる間。何も選ばなければ、ゲームでは形態 1 のまま）</div>'
+  const f = Math.min(n, Math.max(2, formNow)), on = new Set(formWhenNOf(adj, f)), used = gameForms(adj, n);
+  const sum = n > 2 ? `<div class="hint">形態ごとの条件：${Array.from({ length: n - 1 }, (_, i) => i + 2).map(m => `形態 ${m} ${formWhenNOf(adj, m).length ? formWhenNOf(adj, m).map(k => FORM_WHEN[k].replace(/（.*$/, '')).join('・') : 'なし（ゲームでは使わない）'}`).join('、')}。`
+    + `${formNow === 1 ? '上で形態 3 から選ぶと、その形態の条件を決められる。' : ''}1 つの部分が条件のある 2 つの形態で動く時は、ゲームでは番号の小さい形態の動きだけになる（書き出しで知らせる）</div>` : '';
+  box.innerHTML = `<div class="hint" style="margin-top:6px"><b>ゲームで形態 ${f} になる時</b>（自分のスキンで。選んだどれか 1 つでも当てはまる間。何も選ばなければ、ゲームでは${f === 2 ? '形態 1 のまま' : `形態 ${f} を使わない`}）</div>`
     + Object.entries(FORM_WHEN).map(([k, v]) => `<label class="chk"><input type="checkbox" data-fwhen="${k}" ${on.has(k) ? 'checked' : ''}>${v}</label>`).join('')
+    + sum
     // （部品・ブロックごとの決まり：issue 1377。置いたパーツは上の「置いたパーツ」の「形態」、ブロックはパーツエディタの「形態」で）
-    + `<div class="hint">ここは機体の決まり。置いたパーツ・ブロックごとに別の決まりにもできる（置いたパーツは上の「置いたパーツ」の「形態」、ブロックはパーツエディタの「形態」。いくつも選ぶとまとめて付く）${ownCount() ? `。今、自分の決まりを持つ物：<span id="formOwnN">${ownCount()}</span> 個` : ''}</div>`
-    + '<div class="hint" style="margin-top:6px"><b>条件を選んで見る</b>（選んだ条件が当てはまった時の見た目。当てはまらない部分は、形態を切り替えても形態 1 のまま。何も選ばなければ全部の部分が動く）</div>'
+    + `<div class="hint">ここは機体の決まり。置いたパーツ・ブロックごとに別の決まりにもできる（置いたパーツは上の「置いたパーツ」の「形態」、ブロックはパーツエディタの「形態」。いくつも選ぶとまとめて付く。形態ごとの条件の代わりに使う）${ownCount() ? `。今、自分の決まりを持つ物：<span id="formOwnN">${ownCount()}</span> 個` : ''}</div>`
+    + `<div class="hint" style="margin-top:6px"><b>条件を選んで見る</b>（選んだ条件が当てはまった時の見た目。当てはまらない部分は、形態を切り替えても形態 1 のまま。何も選ばなければ全部の部分が動く${used.some(m => m > 2) ? '。形態ごとの条件は、切り替えた先の形態の物' : ''}）</div>`
     + Object.entries(FORM_WHEN).map(([k, v]) => `<label class="chk"><input type="checkbox" data-ftry="${k}" ${formTry?.has(k) ? 'checked' : ''}>${v}</label>`).join('');
   for (const el of box.querySelectorAll('[data-ftry]')) el.onchange = () => {
     const now = Object.keys(FORM_WHEN).filter(k => box.querySelector(`[data-ftry="${k}"]`).checked);
@@ -2449,9 +2458,9 @@ function fillFormWhen(n) {
   };
   for (const el of box.querySelectorAll('[data-fwhen]')) el.onchange = () => {
     const now = Object.keys(FORM_WHEN).filter(k => box.querySelector(`[data-fwhen="${k}"]`).checked);
-    if (now.length === 1 && now[0] === 'sys') delete adj.formWhen; else adj.formWhen = now;   // （今までどおりの ['sys'] は書かない）
-    save(); fillFormKind(formCount()); if (formTry) showFormNow();
-    note(now.length ? `ゲームで形態 2 になる時：${now.map(k => FORM_WHEN[k]).join('・')}。次に「ゲーム用に書き出す」・みんなの機体からスキンにすると入る` : 'ゲームでは形態 2 にならない（形態 1 のまま）');
+    setFormWhenN(adj, f, now);   // （形態 2 の今までどおりの ['sys'] は書かない、形態 3 からの [] は消す）
+    save(); fillFormKind(formCount()); fillFormWhen(formCount()); if (formTry) showFormNow();
+    note(now.length ? `ゲームで形態 ${f} になる時：${now.map(k => FORM_WHEN[k]).join('・')}。次に「ゲーム用に書き出す」・みんなの機体からスキンにすると入る` : f === 2 ? 'ゲームでは形態 2 にならない（形態 1 のまま）' : `ゲームでは形態 ${f} を使わない`);
   };
 }
 // ---- 置いたパーツ単体の形態（issue #810、テスター ポッチャさん「右枠のパーツ単体でも形態のエディットさせてほしい」）：
@@ -3090,7 +3099,14 @@ for (const id of ['fxYaw', 'fxPitch']) $('#' + id).oninput = () => {
 // （base64 ⇔ バイト：書き出しの glb は base64 で返る）
 const b64bytes = b64 => { const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return u8; };
 const bytesB64 = u8 => { let bin = ''; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(bin); };
-async function exportGame(id, onStep, opt = {}) { return onEngine(() => exportGame0(id, onStep, opt)); }
+async function exportGame(id, onStep, opt = {}) { return onEngine(() => exportGameMerged(id, onStep, opt)); }
+// 形態ごとの条件（v2-forms.js formWhenNOf）：条件のある形態 3・4 があれば、書き出しの間だけ、その動きを形態 2 へまとめ（mergeGameForms）、
+// 形態 2 の模型に入れる（その部分の頂点に形態 n の条件の印）。書き出した後で元に戻す（保存する機体は変えない）。無ければ前と同じ書き出し
+async function exportGameMerged(id, onStep, opt = {}) {
+  if (opt.form !== 2 || !needsFormMerge(adj, formCount())) return exportGame0(id, onStep, opt);
+  const mg = mergeGameForms(unitDoc(), formCount());
+  try { return { ...await exportGame0(id, onStep, opt), formMerged: mg.moved, formClash: mg.clash }; } finally { mg.undo(); }
+}
 async function exportGame0(id, onStep, opt = {}) {
   const X = await editorWorker();
   const w = await (await fetch(`./samples/weapons-${id[0] === 'b' ? 'b' : 'a'}.json`)).json();
@@ -3216,7 +3232,9 @@ $('#bGame').onclick = async () => {
       + `三角形 ${r.report.tris.map((t, i) => `${t.toLocaleString()} ${ok(t, GAME_LIMIT[i])}`).join(' / ')}（近く・中・遠く）、描画 ${r.report.calls[0]} 回 ${ok(r.report.calls[0], 5)}、骨 ${r.report.bones.length} 本<br>`
       + `炎の出る噴射口 ${r.report.jets} 個（${r.report.ownJets ? '置いた噴射口' : '部品の噴射口'}）、盾 ${r.report.shield ? `あり（三角形 ${r.report.shield.tris.toLocaleString()}）` : 'なし（ゲームのいつもの盾）'}<br>`
       + (r.purged ? `パージで外れた姿 ${id}_purged.glb も書き出しました（「パージで外れる」の部品 ${purgeCount().items} 個${purgeCount().blocks ? `・ブロック ${purgeCount().blocks} 個` : ''}を除いた姿。ゲームでパージできる機体で、外れた後の姿に使う）<br>` : '')
-      + (r.form ? `形態 2 の姿 ${id}_form2.glb も書き出しました（ゲームの自分のスキンで ${id}.glb と一緒に選ぶと、AXIS の間・飛行形態の間その姿になる）<br>` : '')
+      + (r.form ? `形態 2 の姿 ${id}_form2.glb も書き出しました（ゲームの自分のスキンで ${id}.glb と一緒に選ぶと、「ゲームで形態 n になる時」の間その姿になる）<br>` : '')
+      + (r.formMerged ? `条件のある形態 3 からの動き（${r.formMerged} か所）も ${id}_form2.glb に入れました（その部分は、その形態の条件の間だけ動く）<br>` : '')
+      + (r.formClash?.length ? `<span style="color:var(--warn)">条件のある 2 つの形態で動く部分 ${r.formClash.length} か所は、番号の小さい形態の動きだけが入りました：${r.formClash.slice(0, 6).map(esc).join('、')}${r.formClash.length > 6 ? ' ほか' : ''}</span><br>` : '')
       + (r.midInfo ? `ジョイントで回る部品の途中の形 ${r.midInfo.ks.length} つも ${id}_form2.glb に入れました（ゲームの変形でも、軸の点の回りを大回りに回る）<br>` : '')
       + skinStepsHtml(id, { purged: !!r.purged, form: !!r.form, bad: !noCheck && (r.floating.length > 0 || r.loose.length > 0) })
       + (noCheck ? [] : [...r.floating.slice(0, 4).map(f => '離れている：' + esc(f)), ...r.loose.slice(0, 4).map(esc)]).map(t => `<span style="color:var(--warn)">${t}</span><br>`).join('')
@@ -3966,7 +3984,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '2fa6538';
+const BUILD = '8b49406';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
