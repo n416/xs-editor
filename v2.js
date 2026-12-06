@@ -963,7 +963,7 @@ function sameSign(A, B, tol) {
   }
   return true;
 }
-const MX = new THREE.Matrix4().makeScale(-1, 1, 1);
+const MX = new THREE.Matrix4().makeScale(-1, 1, 1), MZ = new THREE.Matrix4().makeScale(1, 1, -1);
 /** ブロック pc を、行列 H（パーツの座標 → 統合したパーツの座標）で移したブロックの並び（ミラーは別のブロックに分ける）。表せない時は文字列（理由）。
  *  Hm：ミラーの写しを移す行列（写しが元と違う骨の入れ物にある時。既定は H） */
 function movedPieces(pc, H, free, Hm = H) {
@@ -975,7 +975,7 @@ function movedPieces(pc, H, free, Hm = H) {
   // カタログのパーツの pos（置く側が足すずれ）は、移す行列に入れて、ブロックからは外す（自由なパーツは pos を形に入れないので使わない）
   const P = !free && pc.pos ? new THREE.Matrix4().makeTranslation(...pc.pos) : new THREE.Matrix4();
   const one = M => {
-    const q = structuredClone(pc); delete q.pos; delete q.mirror;
+    const q = structuredClone(pc); delete q.pos; delete q.mirror; delete q.mirrorZ;
     const L = new THREE.Matrix3().setFromMatrix4(M);
     if ((q.arrayCount ?? 1) > 1) q.arrayStep = new THREE.Vector3(...(pc.arrayStep ?? [0, 0.05, 0])).applyMatrix3(L).toArray();
     if (kind === 'hull') {
@@ -991,6 +991,8 @@ function movedPieces(pc, H, free, Hm = H) {
   };
   const list = [one(H.clone().multiply(P))];
   if (pc.mirror) list.push(one(Hm.clone().multiply(MX).multiply(P)));
+  if (pc.mirrorZ) list.push(one(H.clone().multiply(MZ).multiply(P)));   // （前後ミラーの写しは元と同じ側：元の入れ物の行列で）
+  if (pc.mirror && pc.mirrorZ) list.push(one(Hm.clone().multiply(MX).multiply(MZ).multiply(P)));
   return list.find(x => typeof x === 'string') ?? list;
 }
 // ---- 1 番目に合わせて統合（issue 1488、Wijick さん 2026-12-03 #色々なツールへの要望「統合の際にエラーが出る場合には、１番目に選択したパーツを親とし、
@@ -3937,7 +3939,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '749622d';
+const BUILD = '3fa587d';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

@@ -26,6 +26,7 @@
 //   cg      削る相手の組（文字。「1 つに統合」が付ける、issue 1433）。組のある「引く」は、上に並ぶブロックのうち、同じ組か、その下の組
 //           （'2' なら '2'・'2.0'・'2.1.3' など）の物だけを削る。組の無い「引く」は今までどおり、上に並ぶブロックの全部を削る
 //   mirror  パーツの x = 0 で反転した写しも作る
+//   mirrorZ パーツの z = 0 で前後に反転した写しも作る（前後ミラー。mirror と両方なら、左右・前後・斜めの 3 つの写し。並びは instFlip）
 //   arrayCount・arrayStep  同じ形を間隔 arrayStep で arrayCount 個並べる
 //   tf      { p: 位置, r: 回転（度。x → y → z の順）, s: 拡大 }（押し出し・回転体の置き方。面で囲った形は面に焼き込むので持たない）
 //           pre：拡大の前に掛ける回転（度。x → y → z の順。省くと無し）。行列は 位置·回転·拡大·pre。縦横で違う倍率で置いたパーツの中のブロックを
@@ -73,13 +74,13 @@ function toCreasedNormals(geo, crease) {
 }
 export const KIND_LABEL = { hull: '面で囲った形', extrude: '押し出し', lathe: '回転体', loft: '断面をつなぐ形', bellows: '蛇腹' };
 /** ブロックの設定の既定値（持っていない項目はこれ） */
-export const BLOCK0 = { op: 'add', mirror: false, arrayCount: 1, arrayStep: [0, 0.05, 0], bevel: 0, bevelSegs: 1, corner: 0, cornerSegs: 1, taper: 1, tiltY: 0, ridge: 0, arc: 0, arcC: 0, depth: 0.1, segments: 24, steps: 4, side: null, top: null,
+export const BLOCK0 = { op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, arrayStep: [0, 0.05, 0], bevel: 0, bevelSegs: 1, corner: 0, cornerSegs: 1, taper: 1, tiltY: 0, ridge: 0, arc: 0, arcC: 0, depth: 0.1, segments: 24, steps: 4, side: null, top: null,
   rings: 10, rOut: 0.05, rIn: 0.04, len: 0.15, bend: 0, bendDir: 0, ringN: 2, ringSteps: 3, capA: 0, capB: 0, capR: 1.12, blendTo: null };
 const val = (pc, k) => pc[k] ?? BLOCK0[k];
 export const kindOf = pc => pc.kind ?? 'hull';
 export const isSub = pc => pc.op === 'sub';
 /** カタログのパーツと同じ、そのままの凸の形（引かれもしない）か */
-export const isPlain = pc => kindOf(pc) === 'hull' && !pc.mirror && !(pc.arrayCount > 1) && !isSub(pc) && !pc.tf;
+export const isPlain = pc => kindOf(pc) === 'hull' && !pc.mirror && !pc.mirrorZ && !(pc.arrayCount > 1) && !isSub(pc) && !pc.tf;
 /** ブロック pc を削るブロック：同じパーツの中で、pc より下に並ぶ「引く」（組 cg のある物は、pc がその組の時だけ） */
 /** 「引く」ブロック s が、ブロック pc を削る相手にするか（組 cg：組の無い s は全部、組のある s は同じ組かその下の組だけ。issue 1433） */
 export const cutsOf = (s, pc) => s.cg == null || pc.cg === s.cg || (typeof pc.cg === 'string' && pc.cg.startsWith(s.cg + '.'));
@@ -518,18 +519,23 @@ function bentCopies(pc, lod, n, step) {
 function instances(pc, lod = 0) {
   const n = Math.max(1, Math.round(val(pc, 'arrayCount'))), st = val(pc, 'arrayStep'), p = pc.pos ?? [0, 0, 0];
   const bentGs = bent(pc) ? bentCopies(pc, lod, n, st) : null, base = bentGs ? null : baseGeo(pc, lod);
-  if (n === 1 && !pc.mirror) return bentGs ?? [base];
-  const out = [];
+  if (n === 1 && !pc.mirror && !pc.mirrorZ) return bentGs ?? [base];
+  const out = [], flips = flipsOf(pc);
   for (let k = 0; k < n; k++) {
     const g = bentGs ? bentGs[k] : k ? base.clone().translate(st[0] * k, st[1] * k, st[2] * k) : base;
-    out.push(g);
-    if (pc.mirror) {   // パーツの x = 0 で反転（pos の分を戻してから）
-      const m = g.clone().translate(p[0], p[1], p[2]).scale(-1, 1, 1).translate(-p[0], -p[1], -p[2]);
-      flipWinding(m); out.push(m);
+    for (const f of flips) {   // パーツの x = 0（左右）・z = 0（前後）で反転（pos の分を戻してから）
+      if (!f.x && !f.z) { out.push(g); continue; }
+      const m = g.clone().translate(p[0], p[1], p[2]).scale(f.x ? -1 : 1, 1, f.z ? -1 : 1).translate(-p[0], -p[1], -p[2]);
+      if (f.x !== f.z) flipWinding(m);   // （左右と前後の両方で返すと、向きは元に戻る）
+      out.push(m);
     }
   }
   return out;
 }
+/** 1 個ずつの写しの並び（繰り返しの 1 個ごとに、この順）：元、左右ミラーの写し、前後ミラーの写し、左右・前後の両方の写し（持たない写しは抜く） */
+const flipsOf = pc => [{ x: false, z: false }, ...(pc.mirror ? [{ x: true, z: false }] : []), ...(pc.mirrorZ ? [{ x: false, z: true }] : []), ...(pc.mirror && pc.mirrorZ ? [{ x: true, z: true }] : [])];
+/** 1 個ずつの形の k 番め（instGeosOf・メッシュの userData.inst）が、左右・前後のどちらに返した写しか { x, z } */
+export function instFlip(pc, k) { const f = flipsOf(pc); return f[(k ?? 0) % f.length]; }
 function merge(geos, keep = false) {
   if (geos.length === 1) return geos[0];
   let n = 0; for (const g of geos) n += g.attributes.position.count;
@@ -543,7 +549,7 @@ function merge(geos, keep = false) {
 }
 
 // ---- できあがりの形（削った後）。ブロックごとに覚えておき、設定が変わったら作り直す ----
-const shapeKey = pc => JSON.stringify([kindOf(pc), pc.planes, pc.pts, pc.depth, pc.bevel, pc.bevelSegs, pc.corner, pc.cornerSegs, pc.taper, pc.tiltY, pc.ridge, pc.arc, pc.arcC, pc.segments, pc.secs, pc.steps, pc.rings, pc.rOut, pc.rIn, pc.len, pc.bend, pc.bendDir, pc.ringN, pc.ringSteps, pc.capA, pc.capB, pc.capR, pc.side, pc.top, pc.tf, pc.mirror, pc.arrayCount, pc.arrayStep, pc.pos]);
+const shapeKey = pc => JSON.stringify([kindOf(pc), pc.planes, pc.pts, pc.depth, pc.bevel, pc.bevelSegs, pc.corner, pc.cornerSegs, pc.taper, pc.tiltY, pc.ridge, pc.arc, pc.arcC, pc.segments, pc.secs, pc.steps, pc.rings, pc.rOut, pc.rIn, pc.len, pc.bend, pc.bendDir, pc.ringN, pc.ringSteps, pc.capA, pc.capB, pc.capR, pc.side, pc.top, pc.tf, pc.mirror, pc.mirrorZ, pc.arrayCount, pc.arrayStep, pc.pos]);
 const FINAL = new WeakMap();   // ブロック → { key, geo }
 const STALE = new Set();       // 作り直して要らなくなった形（画面が付け替えた後で捨てる）
 /** 作り直す前の形を捨てる（置いてあるメッシュを新しい形に付け替えた後で呼ぶ） */
@@ -635,7 +641,7 @@ export function shapesOf(def) {
     if (isPlain(pc) && !(pc.smooth > 0) && !cuttersOf(def, pc).length) return { pc, shape: { planes: pc.planes.map(p => p.slice()) } };   // smooth のある凸の形は、陰をつないだ面の向きごと三角形で渡す（面の式だと書き出しが面ごとに平らに作り直す）
     const g = geoOf(def, pc), low = merge(instances(pc, 1));
     const shape = { kind: 'tri', planes: null, tris: Array.from(g.attributes.position.array, r5), nors: Array.from(g.attributes.normal.array, r5), trisLow: Array.from(low.attributes.position.array, r5),
-      op: 'add', mirror: false, arrayCount: 1, bevel: 0, corner: 0, side: null, top: null, blend: blendOf(pc), precut: true };   // (precut：この部品の削る形でもう削った三角形。書き出し（xsengine.js rebuild）がもう一度削ると、削った面が削る形の面に重なって欠ける [テスター WonD さん 2026-11-23「まだニャーノの口が少し欠けてました」])
+      op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, bevel: 0, corner: 0, side: null, top: null, blend: blendOf(pc), precut: true };   // (precut：この部品の削る形でもう削った三角形。書き出し（xsengine.js rebuild）がもう一度削ると、削った面が削る形の面に重なって欠ける [テスター WonD さん 2026-11-23「まだニャーノの口が少し欠けてました」])
     low.dispose();
     return { pc, shape };
   });
@@ -645,7 +651,7 @@ export function freeShapes(def) {
   return def.pieces.filter(drawn).flatMap(pc => {
     const low = instances(pc, 1);
     const out = instGeosOf(def, pc).map((g, k) => ({ pc, shape: { kind: 'tri', tris: Array.from(g.attributes.position.array, r5), nors: Array.from(g.attributes.normal.array, r5), trisLow: Array.from((low[k] ?? g).attributes.position.array, r5),
-      op: 'add', mirror: false, arrayCount: 1, bevel: 0, corner: 0, blend: blendOf(pc), precut: true } }));   // (precut：上の shapesOf と同じ)
+      op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, bevel: 0, corner: 0, blend: blendOf(pc), precut: true } }));   // (precut：上の shapesOf と同じ)
     for (const g of low) g.dispose();
     return out;
   });

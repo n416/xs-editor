@@ -6,7 +6,7 @@
 // 切り替えは FORM_MS かけて、位置・向き・色を間でつなぎ、出す／出さないは大きさで（出さない側は 0 まで縮む）。
 // 画面の形（v2.js が作るメッシュ。userData.pc がブロック）に重ねるだけで、ブロックの形・置き方のデータは変えない。
 import * as THREE from 'three';
-import { tfMatrix, tfFromMatrix } from './partgeo.js';
+import { tfMatrix, tfFromMatrix, instFlip } from './partgeo.js';
 
 export const FORM_MAX = 4;
 export const FORM_MS = 700;
@@ -77,11 +77,12 @@ export function dropFormIn(obj, key, n) {
 export const ease = t => t * t * (3 - 2 * t);
 const _q = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _e = new THREE.Euler();
 const _c = new THREE.Vector3(), _mid = new THREE.Vector3(), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _col = new THREE.Color(), _cb = new THREE.Color();
-/** 形態 n の値（ミラーの写しは左右を返す）：{ p: Vector3, q: Quaternion, s: 0|1, color: string|null } */
-function look(pc, n, mirrored, q) {
-  const f = formOf(pc, n), p = f?.p ?? [0, 0, 0], r = f?.r ?? [0, 0, 0];
-  q.setFromEuler(_e.set(r[0] * D, (mirrored ? -r[1] : r[1]) * D, (mirrored ? -r[2] : r[2]) * D, 'XYZ'));
-  return { p: new THREE.Vector3(mirrored ? -p[0] : p[0], p[1], p[2]), s: f?.hide ? 0 : 1, color: f?.color ?? null, seen: !!f?.seen && r.some(v => v) };
+/** 形態 n の値（ミラーの写しは返す：flip.x 左右・flip.z 前後。false は返さない）：{ p: Vector3, q: Quaternion, s: 0|1, color: string|null } */
+function look(pc, n, flip, q) {
+  const f = formOf(pc, n), p = f?.p ?? [0, 0, 0], r = f?.r ?? [0, 0, 0], fx = !!flip?.x, fz = !!flip?.z;
+  // （x の面に写すと y・z の回りが返り、z の面に写すと x・y の回りが返る）
+  q.setFromEuler(_e.set((fz ? -r[0] : r[0]) * D, (fx !== fz ? -r[1] : r[1]) * D, (fx ? -r[2] : r[2]) * D, 'XYZ'));
+  return { p: new THREE.Vector3(fx ? -p[0] : p[0], p[1], fz ? -p[2] : p[2]), s: f?.hide ? 0 : 1, color: f?.color ?? null, seen: !!f?.seen && r.some(v => v) };
 }
 // 形態の「回す」を画面で見た回転にする印（issue 1493 の再オープン、しゃりんさん「形態の「回す」だけでなく…同じ形状を保ったままパーツを回転させられるように」）：
 //   pc.forms[n].seen = true。縦横で違う倍率に置いたパーツの中では、パーツの座標で回すと伸びが後から掛かって画面でゆがむ。印のある形態の回すは、
@@ -106,8 +107,8 @@ export function stretchOf(m) {
 }
 /** 回り W（パーツの座標、Matrix4）を、伸び S のパーツの中で画面で見た回りに直す：S⁻¹·W·S（W を書き換えて返す） */
 const seenTurn = (W, S) => W.premultiply(S.clone().invert()).multiply(S);
-/** ミラーの写しか（ミラーのブロックは、写しが 1 つおきに入る：partgeo.js instances） */
-const mirroredMesh = o => !!o.userData.pc?.mirror && (o.userData.inst ?? 0) % 2 === 1;
+/** ミラーの写しなら、どちらに返したか { x: 左右, z: 前後 }。元の形は false（写しの並び：partgeo.js instFlip） */
+const mirroredMesh = o => { const pc = o.userData.pc; if (!pc?.mirror && !pc?.mirrorZ) return false; const f = instFlip(pc, o.userData.inst); return f.x || f.z ? f : false; };
 
 // ---- 置いたパーツ 1 つごとの形態（issue #810：右の「置いたパーツ」で選んだパーツ単体の形態）----
 //   item.forms[n] = { hide?: true（この形態では出さない）, noFlame?: true（噴射口・炎の点：この形態では炎を出さない。下の itemFlame）, p?: [x, y, z]（ずらす。右の「位置」と同じ 左右・上下・前後）, r?: [x, y, z]（回す。度、パーツの原点で・パーツの向きの軸で） }
@@ -182,9 +183,9 @@ export function showForms(roots, from0, to0, t, baseMat, opAt = null, jointAt = 
     const mir = mirroredMesh(o), a = look(pc, from, mir, _qa), b = look(pc, to, mir, _qb);
     const sc = a.s + (b.s - a.s) * k;
     const jm = pc.jt && from !== to ? jointAt?.(o, pc, from, to, kOf) : null;
-    if (jm) {   // （ミラーの写しは左右を返す：look と同じ。回りは x の面に写すと y・z が返る）
-      _q.copy(jm.q); if (mir) { _q.y = -_q.y; _q.z = -_q.z; }
-      a.p.copy(jm.p); if (mir) a.p.x = -a.p.x; b.p.copy(a.p);
+    if (jm) {   // （ミラーの写しは返す：look と同じ。回りは x の面に写すと y・z が、z の面に写すと x・y が返る）
+      _q.copy(jm.q); if (mir?.x) { _q.y = -_q.y; _q.z = -_q.z; } if (mir?.z) { _q.x = -_q.x; _q.y = -_q.y; }
+      a.p.copy(jm.p); if (mir?.x) a.p.x = -a.p.x; if (mir?.z) a.p.z = -a.p.z; b.p.copy(a.p);
     } else _q.copy(_qa).slerp(_qb, k);
     // ブロックの真ん中（形の箱の中心）で回す：置き方 fb のまま真ん中 C へ、そこから回した・縮めた形を戻す
     if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();

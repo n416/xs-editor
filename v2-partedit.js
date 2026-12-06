@@ -1180,9 +1180,10 @@ export function initPartEdit(ctx) {
     }
     // ミラー・繰り返し
     bind('mirror', () => !!pc.mirror, v => { pc.mirror = v; });
+    bind('mirrorZ', () => !!pc.mirrorZ, v => { pc.mirrorZ = v; });   // 前後ミラー（パーツの z = 0 で返す。partgeo.js instances）[みらさん 2026-12-06 #色々なツールへの要望]
     bind('n', () => val(pc, 'arrayCount'), v => { pc.arrayCount = Math.max(1, Math.min(16, Math.round(v))); if (!pc.arrayStep) pc.arrayStep = [0, +(S * 1.2).toFixed(3), 0]; });
     [0, 1, 2].forEach(a => bind('a' + a, () => val(pc, 'arrayStep')[a], v => { pc.arrayStep = val(pc, 'arrayStep').slice(); pc.arrayStep[a] = v; }));
-    html.push('<h2>ミラー・繰り返し</h2>', check('左右ミラー（パーツの真ん中 x = 0 で反転した写しも作る）', 'mirror'), slider('個数', 'n', 1, 16, 1), row3('間隔', ['a0', 'a1', 'a2'], step));
+    html.push('<h2>ミラー・繰り返し</h2>', check('左右ミラー（パーツの真ん中 x = 0 で反転した写しも作る）', 'mirror'), check('前後ミラー（パーツの真ん中 z = 0 で前後に反転した写しも作る。左右ミラーと両方なら斜め向かいにも）', 'mirrorZ'), slider('個数', 'n', 1, 16, 1), row3('間隔', ['a0', 'a1', 'a2'], step));
     if (!sub && free) {
       // 自由な部品（機体エディタの形式）：付く骨・回転の中心・光る・当たり判定・全高
       // （「自動」で何になるか：大砲のブロックは付け根から先がまるごと砲なので、その部品を「自動」にしたブロックで決め直して見る。freeparts.js markTurret）
