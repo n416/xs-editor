@@ -51,7 +51,7 @@ export const DEFAULTS = {
   fromBones: null,         // ... imported with bones of its own: their weights are what is not given by hand (not the spheres)
   blend: null,             // a part that bends over a joint (機体エディタ Ver2's bellows, partgeo.js blendOf): { to: bone group, a, b, pivot }
                            //     in the part's frame: at a it is all its own bone's, at b all `to`'s, shared on the way; `to` turns at pivot
-  bendJoint: null,         // 関節で曲げる（機体エディタ Ver2 のブロックの欄、issue 1384）：{ to: 隣の骨の組（'arm' 上腕・'fore' 前腕・'leg' 太もも・'shin' すね・'foot' 足）, w: 幅 }。
+  bendJoint: null,         // 関節で曲げる（機体エディタ Ver2 のブロックの欄、issue 1384）：{ to: 隣の骨の組（'arm' 上腕・'fore' 前腕・'leg' 太もも・'shin' すね・'foot' 足・'torso' 胴・'hips' 腰）, w: 幅 }。
                            //     付く骨とその隣の骨の間の関節（書き出しの関節の位置）を中心に、幅 w の間で頂点の重みを付く骨から隣の骨へなめらかに移す（blendOfPiece）。
                            //     隣どうしでない骨の組なら何もしない（硬い部品のまま）
   mid: null,               // ... and the x of its centre line (left and right spheres mirror about it; none = 0)
@@ -556,8 +556,9 @@ function lodPieces(level) {
 
 // A part that bends over a joint (blend): where its root (a) and tip (b) are and where the tip's bone turns (pivot), in
 // editor space, and that bone's name on the part's side. A mirrored copy has them mirrored (they are written for one side).
-// 関節で曲げる（bendJoint、issue 1384）：骨の親子（子 → 親）。この 3 つの関節（ひじ・ひざ・足首）だけ。子の骨が回る点が関節
-const BEND_PARENT = { forearm: 'arm', shin: 'leg', foot: 'shin' };
+// 関節で曲げる（bendJoint、issue 1384）：骨の親子（子 → 親）。この 4 つの関節（ひじ・ひざ・足首・腹）だけ。子の骨が回る点が関節
+// (腹：胴（torso）と腰（hips）の間。ゲームの骨に腹の骨は無く、胴が回る点（胴の部品の下の端）がその関節。ポッチャさん 2026-12-07 #色々なツールへの要望「関節で曲げるの項目に腹の関節を追加してほしい」)
+const BEND_PARENT = { forearm: 'arm', shin: 'leg', foot: 'shin', torso: 'hips' };
 const BEND_W = 0.12;   // 幅の既定（エディタの長さ。機体の全高はおよそ 3）[独自]
 // 関節で曲げるブロック：付く骨とその隣の骨の間の関節 J（at、書き出しの関節の位置）を中心に、親の関節 → J の向きに幅 w の間で重みを移す。
 // at が無い時（関節の位置を決める途中）は { to } だけ（骨を書き出すかどうかの判断に使う）。隣どうしでない骨なら null
@@ -566,7 +567,8 @@ function bendOfPiece(pc, at) {
   if (!j?.to || typeof j.to !== 'string') return null;
   if (!pc.geo.boundingBox) pc.geo.computeBoundingBox();
   const c = pc.geo.boundingBox.getCenter(new THREE.Vector3()), to = sided(j.to, c.x, c.z), own = pc.bone, base = n => n.replace(/_[lr]$/, '');
-  const toIsChild = BEND_PARENT[base(to)] === base(own) && to.slice(-2) === own.slice(-2), ownIsChild = BEND_PARENT[base(own)] === base(to) && to.slice(-2) === own.slice(-2);
+  const side = n => /_[lr]$/.test(n) ? n.slice(-1) : '', same = side(to) === side(own);   // (胴・腰は左右の無い骨)
+  const toIsChild = BEND_PARENT[base(to)] === base(own) && same, ownIsChild = BEND_PARENT[base(own)] === base(to) && same;
   if (!toIsChild && !ownIsChild) return null;
   if (!at) return { to };
   const child = toIsChild ? to : own, parent = toIsChild ? own : to, J = at[child], Q = at[parent];

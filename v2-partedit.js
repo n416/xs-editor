@@ -1249,12 +1249,12 @@ export function initPartEdit(ctx) {
     // 蛇腹のほかのブロックも、付く骨とその隣の骨（上腕と前腕、太ももとすね、すねと足）に頂点の重みを分ける。分け方は関節からの距離で、
     // 幅の間をなめらかに移す（書き出し：xsengine.js bendOfPiece。ゲームはその重みのまま骨で曲げる）
     if (!sub && kind !== 'bellows') {
-      const BJ = { '': 'なし（付く骨 1 本の硬い部品）', arm: '上腕（ひじ）', fore: '前腕（ひじ）', leg: '太もも（ひざ）', shin: 'すね（ひざ・足首）', foot: '足（足首）' };
+      const BJ = { '': 'なし（付く骨 1 本の硬い部品）', arm: '上腕（ひじ）', fore: '前腕（ひじ）', leg: '太もも（ひざ）', shin: 'すね（ひざ・足首）', foot: '足（足首）', torso: '胴（腹）', hips: '腰（腹）' };
       bind('bendW', () => pc.bendJoint?.w ?? 0.12, v => { if (pc.bendJoint && Number.isFinite(v) && v > 0) pc.bendJoint = { ...pc.bendJoint, w: v }; });
       html.push('<h2>関節で曲げる</h2>',
         `<div class="row"><label>隣の骨</label><select id="peBendTo">${Object.entries(BJ).map(([k, v]) => `<option value="${k}" ${(pc.bendJoint?.to ?? '') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>`,
         ...(pc.bendJoint ? [slider('幅（重みを移す長さ）', 'bendW', 0.01, 0.6, 0.005)] : []),
-        '<div class="hint">関節をまたぐブロック（切れ目の無い腕・脚など）を、付く骨と隣の骨の間の関節で曲げる。関節を中心に、幅の間で頂点の重みを付く骨から隣の骨へなめらかに移す（真ん中で半分ずつ）。幅は機体の長さ（全高はおよそ 3）。隣の骨は、付く骨の隣（上腕と前腕、太ももとすね、すねと足）の時だけ効く。書き出しとゲームで曲がる（この画面の「動かして確かめる」は曲げない）</div>');
+        '<div class="hint">関節をまたぐブロック（切れ目の無い腕・脚など）を、付く骨と隣の骨の間の関節で曲げる。関節を中心に、幅の間で頂点の重みを付く骨から隣の骨へなめらかに移す（真ん中で半分ずつ）。幅は機体の長さ（全高はおよそ 3）。隣の骨は、付く骨の隣（上腕と前腕、太ももとすね、すねと足、胴と腰（腹の関節：胴の下の端））の時だけ効く。書き出しとゲームで曲がる（この画面の「動かして確かめる」は曲げない）</div>');
     }
     // 形態（変形の見た目、v2-forms.js）：形態 2 からの、このブロックの見た目
     if (!sub) html.push(jointHtml(pc), formsHtml(pc, 1));
@@ -1586,12 +1586,13 @@ export function initPartEdit(ctx) {
   }
   function copyBlock(mirror) {
     const pc = block(); if (!pc) return;
-    const c = structuredClone(pc), s = boxOf(pc).getSize(new THREE.Vector3()), off = [r5(Math.max(s.x, s.y) * 0.15), r5(Math.max(s.x, s.y) * 0.15), 0];
+    // （複製は元と同じ位置・向き・大きさに重ねて置く。前は大きさの 15 % だけ右上へずらしていた［しゃりんさん 2026-12-07 #色々なツールへの要望
+    //  「複製したブロックなどが元のブロックと位置がズレて配置されます」「位置をズレずに複製するようにしてほしい」］。選ばれるのは写しの方）
+    const c = structuredClone(pc);
     delete c.joint; delete c.jt;   // （写しはジョイントを外し、形態のずれだけ残す：issue 1293。機体の「反対側にも」と同じ）
     c.name = uniqueName(pc.name + (mirror ? '（反転）' : '（写し）'));
-    if (hullEdit(pc)) c.planes = mirror ? pc.planes.map(p => [-p[0], p[1], p[2], p[3]]) : movePlanes(pc.planes, off).map(p => p.map(r5));
+    if (hullEdit(pc)) { if (mirror) c.planes = pc.planes.map(p => [-p[0], p[1], p[2], p[3]]); }
     else if (mirror) c.tf = { p: [-pc.tf.p[0], pc.tf.p[1], pc.tf.p[2]], r: [pc.tf.r[0], -pc.tf.r[1], -pc.tf.r[2]], s: [-pc.tf.s[0], pc.tf.s[1], pc.tf.s[2]], ...(pc.tf.pre ? { pre: pc.tf.pre.slice() } : {}) };   // （左右の反転は左から掛かるので、pre はそのまま）
-    else c.tf.p = c.tf.p.map((v, i) => r5(v + off[i]));
     st.def.pieces.splice(st.sel + 1, 0, c); st.sel += 1; clearSel();
     changed(true); flashBlock();
   }
