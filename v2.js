@@ -3134,8 +3134,11 @@ async function exportGame0(id, onStep, opt = {}) {
   // 形態 2 も書き出す時は、形態 1・形態 2（・途中の形）をまとめずに書き出し、後でどの形でも同じ所の頂点だけを 1 つの対応でまとめる（issue 1360 の 2、v2-weld.js）：
   // 形ごとにまとめると、部品が動いた所でまとまる頂点が変わって頂点の数・並びがずれ、ゲームが頂点ごとに動かせなかった（window.__midFormOff = true で前のやり方）
   const joint = opt.form > 1 && !window.__midFormOff;
+  // （形態の無い機体も間引く時（opt.simplify）：形態のある機体と同じ道（weldShapes）を、形態 1 を形態 2 として通す。丸い所の頂点を動かさない・部品の表を書き直す決まりも同じ
+  //  [依頼主 2026-12-07「丸い部品は間引かないんじゃなくて『正しく間引け』」「全部の機体でそれをすべき」]）
+  const solo = !joint && !!opt.simplify && !hasForm1(unitDoc()) && !unitDoc().items?.some?.(it => it.purge);
   // opt.noCheck：つながり・関節のチェックをしない（「チェックせずに書き出す」、issue 1427）。.glb の中身は変わらない。floating・loose・depths は null で返す
-  const chk = opt.noCheck ? { floating: null, loose: null, depths: null } : await X.checkAsync(id, onStep), { frame, ...out } = await X.exportNow(id, true, { ...(opt.form > 1 ? { lodPlan: 'record' } : {}), height: !!body || opt.form > 1, body, noMerge: joint, axisGlow: axisGlowOf(paint) });   // （AXIS 発動中の発光の色：模型の xs 節の extras、issue 1533）
+  const chk = opt.noCheck ? { floating: null, loose: null, depths: null } : await X.checkAsync(id, onStep), { frame, ...out } = await X.exportNow(id, true, { ...(opt.form > 1 ? { lodPlan: 'record' } : {}), height: !!body || opt.form > 1, body, noMerge: joint || solo, axisGlow: axisGlowOf(paint) });   // （AXIS 発動中の発光の色：模型の xs 節の extras、issue 1533）
   // パージで外れる部品（item.purge、issue #745）があれば、それを除いた姿（外れた後）も、付けた姿と同じ骨・床・高さで書き出す。
   // ゲームでは増加装甲の 2 機（shared/data.ts PLATE）だけが、付けた姿（PLATE_MODEL）と外れた姿（modelOf）の 2 つの模型を使う
   if (has1) {
@@ -3183,6 +3186,11 @@ async function exportGame0(id, onStep, opt = {}) {
         form = bytesB64(opt.timeline ? repackGlb(m.glb) : m.glb); midInfo = { ks, prims: m.prims, verts: m.verts, maxDev: m.maxDev };
       }
     }
+  }
+  if (solo) {
+    const { MeshoptSimplifier: simp } = await import('https://cdn.jsdelivr.net/npm/meshoptimizer@1.1.1/meshopt_simplifier.js'); await simp.ready;
+    const wd = weldShapes(b64bytes(out.glb), b64bytes(out.glb), [], { simplify: { simp, ratio: opt.simplify, err: opt.simplifyErr ?? 0.002, flags: opt.simplifyFlags ?? [] } });
+    out.glb = bytesB64(wd.base);
   }
   return { ...out, purged, form, midInfo, floating: chk.floating, loose: chk.loose, depths: chk.depths, weapons: applied.weapons, own, frame: body ?? frame };   // （frame：関節の位置。検査が首の回る中心と比べる：tools/v2neckpivottest.ts）
 }
@@ -3994,7 +4002,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '5d12067';
+const BUILD = '8a5c7c2';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
