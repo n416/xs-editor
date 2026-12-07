@@ -77,6 +77,15 @@ export const KIND_LABEL = { hull: '面で囲った形', extrude: '押し出し',
 export const BLOCK0 = { op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, arrayStep: [0, 0.05, 0], bevel: 0, bevelSegs: 1, corner: 0, cornerSegs: 1, taper: 1, tiltY: 0, ridge: 0, arc: 0, arcC: 0, depth: 0.1, segments: 24, steps: 4, side: null, top: null,
   rings: 10, rOut: 0.05, rIn: 0.04, len: 0.15, bend: 0, bendDir: 0, ringN: 2, ringSteps: 3, capA: 0, capB: 0, capR: 1.12, blendTo: null };
 const val = (pc, k) => pc[k] ?? BLOCK0[k];
+// 丸い物（回転体・筒・輪・曲げ）の回りの分割の上限：ゲームへの書き出しで多角形にして頂点を減らす（tools/sharexs.ts --seg-cap が globalThis.__xsSegCap に入れる）。
+// エディタの画面では無し（作った人の分割のまま）[依頼主 2026-12-07「頂点を増やしたこと自体が元なら減らすしかないだろ。例えば円形は多角形にすればいいだろ？」]
+const segCap = () => globalThis.__xsSegCap ?? Infinity;
+const segsOf = (pc, lod, lodMax) => Math.min(lod ? Math.min(val(pc, 'segments'), lodMax) : val(pc, 'segments'), segCap());
+// 角の丸め（cornerSegs・bevelSegs）と蛇腹の輪の断面（ringSteps）も同じ上限から：回りの 12 分割（1 つの角 30°）なら、90° の角の丸めは 3 つまで、輪の断面は 6 つまで
+// ゲームへの書き出しでは、見えない細さの面取り・角の丸め（XS の部品の大きさ 1 に対して 0.012 未満：18 m の XS で数 cm）は付けない：
+// キャタピラの 1 枚ずつの帯・面取り箱がそれぞれ角ごとに面を足し、ネッカートは 1 機で 6 万三角形だった（ふつうの XS は 1.3〜1.5 万）[独自: 0.012]
+const fine = (pc, k) => { const x = val(pc, k); return segCap() < Infinity && x < 0.012 ? 0 : x; };
+const capOf = (pc, k, per) => Math.min(val(pc, k), Math.max(1, Math.round(segCap() / per)));
 export const kindOf = pc => pc.kind ?? 'hull';
 export const isSub = pc => pc.op === 'sub';
 /** カタログのパーツと同じ、そのままの凸の形（引かれもしない）か */
@@ -128,7 +137,7 @@ export function roundCorners(pts, r, segs, closed) {
 const signedArea = loop => { let a = 0; for (let i = 0; i < loop.length; i++) { const p = loop[i], q = loop[(i + 1) % loop.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
 /** 回転体の断面の閉じた輪郭（右半分。軸の上の点も含む） */
 export function latheLoop(pc, lod = 0) {
-  const pts = roundCorners(pc.pts.map(([x, y]) => [Math.max(0, x), y]), lod ? 0 : val(pc, 'corner'), val(pc, 'cornerSegs'), false);
+  const pts = roundCorners(pc.pts.map(([x, y]) => [Math.max(0, x), y]), lod ? 0 : fine(pc, 'corner'), capOf(pc, 'cornerSegs', 4), false);
   let loop = [[0, pts[0][1]], ...pts, [0, pts[pts.length - 1][1]]];
   loop = loop.filter((v, i) => i === 0 || Math.hypot(v[0] - loop[i - 1][0], v[1] - loop[i - 1][1]) > 1e-6);
   if (signedArea(loop) < 0) loop.reverse();
@@ -176,7 +185,7 @@ function polyRing(sec) {
 export const loftPoly = pc => (pc.secs ?? []).length >= 2 && pc.secs.every(s => Array.isArray(s.pts) && s.pts.length === pc.secs[0].pts.length && s.pts.length >= 2);
 function loftGeo(pc, lod) {
   const poly = loftPoly(pc);
-  const rings = poly ? pc.secs.slice().sort((a, b) => a.y - b.y) : loftRings(pc, lod), seg0 = Math.max(3, Math.round(lod ? Math.min(val(pc, 'segments'), 8) : val(pc, 'segments')));
+  const rings = poly ? pc.secs.slice().sort((a, b) => a.y - b.y) : loftRings(pc, lod), seg0 = Math.max(3, Math.round(segsOf(pc, lod, 8)));
   const P = poly ? rings.map(polyRing) : rings.map(r => Array.from({ length: seg0 }, (_, k) => {
     const t = (k + 0.5) / seg0 * Math.PI * 2, c = Math.cos(t), s = Math.sin(t), e = 2 / r.n;
     return [r.x + r.w * Math.sign(c) * Math.abs(c) ** e, r.y, r.z + (s >= 0 ? r.f : r.b) * Math.sign(s) * Math.abs(s) ** e];
@@ -219,7 +228,9 @@ function bellowsGeo(pc, lod) {
   const L = Math.max(1e-4, val(pc, 'len')), rOut = Math.max(1e-4, val(pc, 'rOut')), rIn = Math.min(rOut, Math.max(1e-4, val(pc, 'rIn')));
   const capA = Math.max(0, Math.min(val(pc, 'capA'), L * 0.45)), capB = Math.max(0, Math.min(val(pc, 'capB'), L * 0.45)), capR = rOut * Math.max(1, val(pc, 'capR'));
   const n = Math.max(1, Math.round(val(pc, 'rings'))), q = Math.max(0.6, val(pc, 'ringN'));
-  const seg = Math.max(6, Math.round(lod ? Math.min(val(pc, 'segments'), 6) : val(pc, 'segments'))), steps = Math.max(2, Math.round(lod ? 2 : val(pc, 'ringSteps')));
+  // (書き出しでは、細い蛇腹（太さ 0.05 未満：18 m の XS で太さ数十 cm の管）は 6 角・輪の断面 2 つ：ネッカートの管 12 本で 1.2 万三角形だった [独自: 0.05])
+  const thin = segCap() < Infinity && rOut * Math.max(...(pc.tf?.s ?? [1, 1, 1]).map(Math.abs)) < 0.05;
+  const seg = Math.max(6, Math.round(thin ? 6 : segsOf(pc, lod, 6))), steps = Math.max(2, Math.round(lod || thin ? 2 : capOf(pc, 'ringSteps', 2)));
   const at = bellowsFrame(pc), p = (L - capA - capB) / n;
   // 受け：外の端は角を落とし、輪の側は谷の太さまで段で下りる
   const cap = (h0, dir, len) => { const c = Math.min(len * 0.25, capR * 0.15); return [[capR * 0.86, h0], [capR, h0 + dir * c], [capR, h0 + dir * (len - c * 0.5)], [Math.max(rIn, capR * 0.9), h0 + dir * len]]; };
@@ -266,7 +277,7 @@ function carve(g, pc) {
   let brush = brushOf(g);
   for (const [pts, turn] of [[pc.side, SIDE_TURN], [pc.top, TOP_TURN]]) {
     if (!Array.isArray(pts) || pts.length < 3) continue;
-    const loop = roundCorners(pts, val(pc, 'corner'), val(pc, 'cornerSegs'), true);
+    const loop = roundCorners(pts, fine(pc, 'corner'), capOf(pc, 'cornerSegs', 4), true);
     const prism = new THREE.ExtrudeGeometry(new THREE.Shape(loop.map(([a, b]) => new THREE.Vector2(a, b))), { depth: 2 * reach, bevelEnabled: false, curveSegments: 1 });
     prism.translate(0, 0, -reach).applyMatrix4(turn);
     prism.deleteAttribute('uv'); prism.clearGroups();
@@ -372,7 +383,7 @@ function baseGeo(pc, lod = 0, { raw = false, dx = 0 } = {}) {
     return g;
   }
   if (kind === 'hull') {
-    const h = buildHull(pc.planes ?? [], { bevel: lod ? 0 : val(pc, 'bevel'), bevelSegs: val(pc, 'bevelSegs'), reach: hullReach(pc.planes ?? []) });
+    const h = buildHull(pc.planes ?? [], { bevel: lod ? 0 : fine(pc, 'bevel'), bevelSegs: capOf(pc, 'bevelSegs', 4), reach: hullReach(pc.planes ?? []) });
     g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(h.positions, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(h.normals, 3));
@@ -380,11 +391,11 @@ function baseGeo(pc, lod = 0, { raw = false, dx = 0 } = {}) {
     if (!lod && pc.smooth > 0) g = toCreasedNormals(g, pc.smooth * D);
   } else if (kind === 'extrude') {
     const depth = Math.max(0.002, val(pc, 'depth'));
-    let pts = roundCorners(pc.pts, lod ? 0 : val(pc, 'corner'), val(pc, 'cornerSegs'), true);
+    let pts = roundCorners(pc.pts, lod ? 0 : fine(pc, 'corner'), capOf(pc, 'cornerSegs', 4), true);
     if (signedArea(pts) < 0) pts.reverse();
     if (dx > 0) pts = splitX(pts, dx);
-    const b = lod ? 0 : Math.min(val(pc, 'bevel'), depth * 0.45), inner = Math.max(0.001, depth - 2 * b);
-    g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))), { depth: inner, curveSegments: 1, bevelEnabled: b > 0.0002, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: val(pc, 'bevelSegs') });
+    const b = lod ? 0 : Math.min(fine(pc, 'bevel'), depth * 0.45), inner = Math.max(0.001, depth - 2 * b);
+    g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))), { depth: inner, curveSegments: 1, bevelEnabled: b > 0.0002, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: capOf(pc, 'bevelSegs', 4) });
     g.translate(0, 0, -inner / 2);
     const taper = val(pc, 'taper'), tiltY = val(pc, 'tiltY'), ridge = val(pc, 'ridge'), pos = g.attributes.position, half = depth / 2;
     if (taper !== 1) for (let i = 0; i < pos.count; i++) { const s = 1 + (taper - 1) * (pos.getZ(i) + half) / depth; pos.setXY(i, pos.getX(i) * s, pos.getY(i) * s); }
@@ -397,7 +408,7 @@ function baseGeo(pc, lod = 0, { raw = false, dx = 0 } = {}) {
   } else if (kind === 'bellows') {
     g = bellowsGeo(pc, lod);
   } else {
-    g = new THREE.LatheGeometry(latheLoop(pc, lod).map(([x, y]) => new THREE.Vector2(x, y)), Math.max(3, Math.round(lod ? Math.min(val(pc, 'segments'), 8) : val(pc, 'segments'))));
+    g = new THREE.LatheGeometry(latheLoop(pc, lod).map(([x, y]) => new THREE.Vector2(x, y)), Math.max(3, Math.round(segsOf(pc, lod, 8))));
     g.deleteAttribute('uv');
     g = toCreasedNormals(g, 35 * D);
   }
@@ -512,7 +523,7 @@ function bentCopies(pc, lod, n, step) {
   const m = tfMatrix(pc.tf), back = new THREE.Matrix3().setFromMatrix4(m).invert(), s = new THREE.Vector3(...step).applyMatrix3(back);
   const arc = Math.min(1, val(pc, 'arc')), xs = pc.pts.map(q => q[0]);
   const span = (Math.max(...xs) - Math.min(...xs)) * Math.max(1, val(pc, 'taper')) + Math.abs(s.x) * (n - 1);
-  const segs = lod ? Math.max(6, Math.ceil(arc * 24)) : Math.max(12, Math.ceil(arc * 64));   // 全体の横の長さを分ける数（弧の滑らかさ。円で 64：1 つの角が 5.6 度）
+  const segs = lod ? Math.max(6, Math.ceil(arc * 24)) : Math.max(Math.min(12, segCap()), Math.ceil(arc * Math.min(64, segCap())));   // 全体の横の長さを分ける数（弧の滑らかさ。円で 64：1 つの角が 5.6 度）
   const dx = Math.max(1e-4, span / segs);
   let base = baseGeo(pc, lod, { raw: true, dx });
   if (base.index) base = base.toNonIndexed();
