@@ -601,6 +601,10 @@ function blendWeights(pc, bl) {
 
 // joint positions (editor space) from the bounding boxes of what each bone carries
 function jointPositions(pieces) {
+  // (形の無いブロック（面を削りきった凸包など、頂点 0）は関節の位置を決めない：箱が空で中心が NaN になり、左右の判定（sided）で
+  //  どちらの腕の物も右へ数えられ、左腕のそのブロックの切り口の点（joint）が右肩の骨の位置になった。右腕が左肩の所で回り、
+  //  左右の腕の高さがずれた [テスター オランゲさん 2026-12-09 #ちょこふれーくbotに質問「左肩が無くなっている」、issue 1637])
+  pieces = pieces.filter(pc => !(pc.geo.boundingBox ?? (pc.geo.computeBoundingBox(), pc.geo.boundingBox)).isEmpty());
   const boxes = {};
   // (関節で曲げるブロック（bendJoint、issue 1384）は隣の骨の所まで伸びるので、その骨にほかの部品があれば関節の位置の見積もりに数えない：
   // 肩から手首までの 1 本の袖を上腕に付けると、上腕の箱が手首まで伸びて肩が下がった)
