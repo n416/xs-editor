@@ -296,6 +296,28 @@ function flipWinding(g) {
     for (let i = 0; i < a.length; i += 9) for (let k = 0; k < 3; k++) { const t = a[i + 3 + k]; a[i + 3 + k] = a[i + 6 + k]; a[i + 6 + k] = t; }
   }
 }
+/**
+ * つぶれた三角形（面積 0：回転体の軸の上の蓋の三角形など、2 つの頂点が同じ所にある物）を抜いた形。抜く物が無ければ g そのまま（抜いた時は g を捨てる）。
+ * 削る計算（three-bvh-csg）は、つぶれた三角形が混ざると、三角形の中の頂点の並びによって、その隣の面（回転体の蓋 = 削った穴の底）を落とす事がある。
+ * ミラーの写しは巻きを返す（flipWinding）ので頂点の並びが変わり、ミラーの側だけ穴の底が抜けて向こうが透けた
+ * [テスター WonD さん 2026-12-09 #不具合報告用「ミラー化した引くはたらきブロックで削った先の奥側のポリゴンが抜けてしまう」、issue 1676]。
+ * 面積 0 の三角形は絵にも陰（toCreasedNormals：向き 0 で足されない）にも出ないので、削る計算に渡す形（削られる側・削る側）からだけ抜く
+ */
+function dropFlat(g) {
+  const a = g.attributes.position.array, n = g.attributes.normal.array, keep = [];
+  for (let i = 0; i < a.length; i += 9) {
+    const ux = a[i + 3] - a[i], uy = a[i + 4] - a[i + 1], uz = a[i + 5] - a[i + 2], vx = a[i + 6] - a[i], vy = a[i + 7] - a[i + 1], vz = a[i + 8] - a[i + 2];
+    if (Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) > 1e-12) keep.push(i);
+  }
+  if (keep.length * 9 === a.length) return g;
+  const pos = new Float32Array(keep.length * 9), nor = new Float32Array(keep.length * 9);
+  keep.forEach((i, k) => { pos.set(a.subarray(i, i + 9), k * 9); nor.set(n.subarray(i, i + 9), k * 9); });
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.dispose();
+  return out;
+}
 /** 置き方 tf の行列（位置·回転·拡大·pre） */
 export function tfMatrix(tf) {
   if (!tf) return new THREE.Matrix4();
@@ -590,7 +612,7 @@ function cutterOf(pc) {
   if (c?.key === key) return c;
   const p = pc.pos ?? [0, 0, 0];
   // 円状に曲げた写しは 1 つの形にまとめて 1 回で削る（写しごとに続けて削ると、前に削った細い三角形をまた割って三角形の数が膨らみ、4 本のスリットで終わらなかった）
-  const geos = (bent(pc) ? [merge(instances(pc))] : instances(pc)).map(g => { g.translate(p[0], p[1], p[2]); g.computeBoundingBox(); return g; });
+  const geos = (bent(pc) ? [merge(instances(pc))] : instances(pc)).map(g => { g = dropFlat(g); g.translate(p[0], p[1], p[2]); g.computeBoundingBox(); return g; });   // (dropFlat：つぶれた三角形を抜く。issue 1676)
   for (const g of c?.geos ?? []) g.dispose();
   const out = { key, geos }; CUT.set(pc, out);
   return out;
@@ -610,6 +632,7 @@ function finalOf(def, pc) {
   else {
     const p = pc.pos ?? [0, 0, 0], subs = cutters.flatMap(s => cutterOf(s).geos);
     insts = instances(pc).map(g => {
+      g = dropFlat(g);   // （削られる側のつぶれた三角形も抜く。issue 1676）
       g.translate(p[0], p[1], p[2]); g.computeBoundingBox();
       let brush = brushOf(g);
       for (const s of subs) {
