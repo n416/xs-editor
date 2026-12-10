@@ -1119,6 +1119,9 @@ function fitKneel(moves, pieces, at, H) {
     }
     if (hips - low < bestH) { bestH = hips - low; best = L; }
   }
+  // （どの角度でも腰の高さが数にならない時（部品の頂点や骨の位置に NaN）は合わせずに、元の動きのまま。best が null のまま
+  //  withLegs で止まり、チェック全体が「調べられませんでした：… reading 'legL'」になった [テスター しゃりんさん 2026-12-10、issue 1708]）
+  if (!best) return moves;
   const out = { ...moves };
   for (const [k, frames] of kneels) {
     const end = frames[frames.length - 1].leg_l?.x || 1;
@@ -1141,14 +1144,17 @@ function reportText(rid, { total, floating }, rep) {
   const bad = Object.entries(rep).filter(([k, r]) => !k.startsWith('__') && (r.off.length || r.cut.length));
   const role = rid.replace(/^[ab]_/, '');
   const skipped = rep.__skipped ? `（用途が${ROLES[role]}なので、起こらない動き ${rep.__skipped} 個（${rep.__skippedKinds}）は調べていません。格闘は${MELEE_NAMES[XS_INFO[rid]?.melee] ?? 'ありません'}）` : '';
-  const joint = !bad.length ? `✓ ${Object.keys(rep).filter(k => !k.startsWith('__')).length} 個の姿勢・動きで、外れる部品・めり込む部品はありません。${skipped}`
+  // 形の壊れた部品（jointSteps の __broken）：関節は残りの部品で調べ、壊れた部品の名前を先に出す（issue 1708）
+  const broken = rep.__broken ?? [];
+  const brokenText = broken.length ? `形が壊れている部品が ${broken.length} 個あり、関節では調べていません（大きさ・位置・回転の数を入れ直してください）：${broken.slice(0, 5).join('、')}${broken.length > 5 ? ` ほか${broken.length - 5}` : ''}\n` : '';
+  const joint = brokenText + (!bad.length ? `✓ ${Object.keys(rep).filter(k => !k.startsWith('__')).length} 個の姿勢・動きで、外れる部品・めり込む部品はありません。${skipped}`
     : [`関節で問題が出る姿勢が ${bad.length} 個あります。${skipped}`, ...bad.map(([name, r]) => {
       const bits = [];
       if (r.off.length) bits.push(`外れる: ${r.off.slice(0, 4).join('、')}${r.off.length > 4 ? ` ほか${r.off.length - 4}` : ''}`);
       if (r.cut.length) bits.push(`めり込む: ${r.cut.slice(0, 3).join('、')}${r.cut.length > 3 ? ` ほか${r.cut.length - 3}` : ''}`);
       return `・${name}${r.frames.length ? `（フレーム ${r.frames.join(',')}）` : ''} — ${bits.join(' ／ ')}`;
-    })].join('\n');
-  return { ok: !floating.length && !bad.length, connOk: !floating.length, jointOk: !bad.length, conn, joint, depths: rep.__depths ?? {},
+    })].join('\n'));
+  return { ok: !floating.length && !bad.length && !broken.length, connOk: !floating.length, jointOk: !bad.length && !broken.length, conn, joint, depths: rep.__depths ?? {},
     detail: { pairs: rep.__pairs ?? [], offs: rep.__offs ?? [], boxes: rep.__boxes ?? {}, H: rep.__H, floating: floating.length } };   // （機体エディタ Ver2 の自動の直し：v2-autofix.js）   // depths：めり込む組ごとの、いちばん深い所（ゲームの m、全高 18 m）
 }
 
@@ -1179,7 +1185,11 @@ async function jointCheckAsync(id = roleId(), onStep, only = null) {
 // measures how deep those pieces sit in others at rest (a change must not hide a cut by starting inside the other)
 function* jointSteps(id, only = null) {
   rebuild();
-  const pieces = currentPieces();
+  // 形の壊れた部品（頂点の位置に数でない値：保存した機体の大きさ・位置・回転の数が壊れた時など）は調べない。箱が NaN になり、全高・
+  // 関節の位置・どの姿勢の高さも NaN になって、片膝立ちの合わせ（fitKneel）で止まっていた。名前は結果の文に出す（reportText の __broken）
+  // [テスター しゃりんさん 2026-12-10 「調べられませんでした：Cannot read properties of null (reading 'legL')」、issue 1708]
+  const all = currentPieces(), finite = pc => pc.geo.attributes.position.array.every(Number.isFinite);
+  const pieces = all.filter(finite), broken = [...new Set(all.filter(pc => !finite(pc)).map(pieceLabel))];
   const { at, whole } = jointPositions(pieces);
   const H = whole.max.y - whole.min.y;
   const I = new THREE.Matrix4(), v = new THREE.Vector3(), hit = { point: new THREE.Vector3() };
@@ -1339,6 +1349,7 @@ function* jointSteps(id, only = null) {
   for (const pc of pieces) if (pc.part.src !== null) (boxes[pc.part.src] ??= new THREE.Box3()).union(pc.geo.boundingBox);
   report.__boxes = Object.fromEntries(Object.entries(boxes).map(([k, b]) => [k, [b.min.toArray(), b.max.toArray()]]));
   report.__H = H;
+  report.__broken = broken;
   const skipped = Object.keys(MOVES).filter(k => !/^look_/.test(k) && !movePlayed(k, id));
   report.__skipped = skipped.length;
   report.__skippedKinds = [...new Set(skipped.map(k => (/^kneel_/.test(k) ? '迫撃のひざつき' : /^sit_/.test(k) ? '緊急帰投の片膝' : 'ほかの格闘')))].join('・');
