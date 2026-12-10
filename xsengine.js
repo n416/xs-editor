@@ -451,7 +451,12 @@ const isGlow = p => p.glow ?? GLOW_RE.test(p.name);
 const isLight = p => !!p && !!p.noHit && p.glow === true;
 // editor +X is the XS's left (it faces +Z), so after the 180° turn it lands on the game's -X = left
 // a skirt plate goes on skirt_front_* in front of the hips (+Z) and skirt_back_* behind them
+// the barrels (issue 1722): what rides on the cannon mount goes on a bone of its own side, cannon_l / cannon_r (children of
+// cannon, so the game's raise and shove carry them; the motion editor turns them as 砲身1 / 砲身2). What sits in the middle
+// (within CANNON_MID of the XS's middle: a crossbar, a single back gun) stays on the mount itself [独自]
+const CANNON_MID = 0.05;   // (editor units, 1 = 6 m: 30 cm)
 const sided = (group, cx, cz = 0) => group === 'skirt' ? `skirt_${cz >= 0 ? 'front' : 'back'}_${cx >= 0 ? 'l' : 'r'}`
+  : group === 'cannon' ? (cx > CANNON_MID ? 'cannon_l' : cx < -CANNON_MID ? 'cannon_r' : 'cannon')
   : ['arm', 'shoulder', 'elbow', 'leg', 'knee', 'shin', 'foot', 'fore', 'wing'].includes(group) ? `${group === 'fore' ? 'forearm' : group}_${cx >= 0 ? 'l' : 'r'}` : group;
 const GAME_BONES = [['hips', null], ['torso', 'hips'], ['head', 'torso'], ['arm_l', 'torso'], ['arm_r', 'torso'],
   ['shoulder_l', 'torso'], ['shoulder_r', 'torso'],   // shoulder armour on its own bone (issue 1376): at the shoulder joint, turned with the upper arm unless a motion turns it (only exported when used)
@@ -460,6 +465,7 @@ const GAME_BONES = [['hips', null], ['torso', 'hips'], ['head', 'torso'], ['arm_
   ['elbow_l', 'arm_l'], ['elbow_r', 'arm_r'],       // the link of a double elbow (only exported when a part is on it)
   ['forearm_l', 'arm_l'], ['forearm_r', 'arm_r'],   // elbows: extra bones the spec allows
   ['cannon', 'torso'],                                // tracked XS: the cannon mount (only exported when it carries barrels)
+  ['cannon_l', 'cannon'], ['cannon_r', 'cannon'],     // the barrels on the mount's left / right (issue 1722; only exported when used)
   ['wing_l', 'torso'], ['wing_r', 'torso'],           // wings the game opens with the thrust (only exported when used)
   ['skirt_front_l', 'hips'], ['skirt_front_r', 'hips'], ['skirt_back_l', 'hips'], ['skirt_back_r', 'hips']];   // skirts the legs push open (docs/models.md「スカート」)
 const SKIRT_BONES = ['skirt_front_l', 'skirt_front_r', 'skirt_back_l', 'skirt_back_r'];
@@ -467,7 +473,7 @@ const SKIRT_BONES = ['skirt_front_l', 'skirt_front_r', 'skirt_back_l', 'skirt_ba
 // waist band and goes into it whenever it leans (the user: hitting the band is fine; avoiding it would take a spine).
 // Arms and legs against the hips are counted as before.
 const atWaist = (a, b) => (a === 'torso' && (b === 'hips' || b.startsWith('skirt_'))) || (b === 'torso' && (a === 'hips' || a.startsWith('skirt_')));
-const OPTIONAL_BONES = new Set(['shoulder_l', 'shoulder_r', 'foot_l', 'foot_r', 'elbow_l', 'elbow_r', 'knee_l', 'knee_r', 'cannon', 'wing_l', 'wing_r', ...SKIRT_BONES]);
+const OPTIONAL_BONES = new Set(['shoulder_l', 'shoulder_r', 'foot_l', 'foot_r', 'elbow_l', 'elbow_r', 'knee_l', 'knee_r', 'cannon', 'cannon_l', 'cannon_r', 'wing_l', 'wing_r', ...SKIRT_BONES]);
 // Double joints (doublejoint.js, docs/models.md「2 重関節」): a link (elbow_* / knee_*) between the upper and the lower
 // part. The link turns about its own bone (the upper axis), the lower part (forearm_* / shin_*) about its bone (the
 // lower axis). The game turns the lower bone as ever; up to `first` only the lower axis bends, past it the link turns
@@ -642,9 +648,11 @@ function jointPositions(pieces) {
     at['forearm_' + s] = f ? new THREE.Vector3(f.getCenter(new THREE.Vector3()).x, f.max.y, f.getCenter(new THREE.Vector3()).z)
       : at['arm_' + s].clone().add(new THREE.Vector3(0, -0.18 * H, 0));
   }
-  // the cannon turns about the back end of its barrels (unless a mount part says where)
-  const cb = B('cannon');
+  // the cannon turns about the back end of its barrels (unless a mount part says where); the barrels' bones (issue 1722) count
+  // with it, so splitting them off does not move the mount. Each barrel turns about the back end of its own side's
+  const cs = ['cannon', 'cannon_l', 'cannon_r'].map(B).filter(Boolean), cb = cs.length ? cs.reduce((a, b) => a.clone().union(b)) : null;
   at.cannon = cb ? new THREE.Vector3(0, cb.getCenter(new THREE.Vector3()).y, cb.min.z) : at.torso.clone();
+  for (const n of ['cannon_l', 'cannon_r']) { const b = B(n); at[n] = b ? new THREE.Vector3(b.getCenter(new THREE.Vector3()).x, b.getCenter(new THREE.Vector3()).y, b.min.z) : at.cannon.clone(); }
   // a wing turns at its root: the inner, upper, front corner of what it carries
   for (const s of ['l', 'r']) {
     const w = B('wing_' + s), sign = s === 'l' ? 1 : -1;
@@ -664,6 +672,8 @@ function jointPositions(pieces) {
     const name = sided(g, c.x, c.z);
     (found[name] ||= []).push(c);
   }
+  // (a mount part on a side (a pair of 砲架): its own barrel turns there, and the mount where they all are, as before the split, issue 1722)
+  if (found.cannon_l || found.cannon_r) found.cannon = [...(found.cannon ?? []), ...(found.cannon_l ?? []), ...(found.cannon_r ?? [])];
   for (const [name, list] of Object.entries(found)) at[name] = list.reduce((a, b) => a.add(b), new THREE.Vector3()).multiplyScalar(1 / list.length);
   if (found.leg_l && found.leg_r) at.hips = new THREE.Vector3(0, (at.leg_l.y + at.leg_r.y) / 2, (at.leg_l.z + at.leg_r.z) / 2);
   // a part bending over a joint (a bellows): the tip's bone turns in its middle, unless a joint part says where
@@ -675,6 +685,7 @@ function jointPositions(pieces) {
     if (!Array.isArray(p.joint) || p.mirror || cut[pc.bone]) continue;
     p.proxy.updateMatrixWorld();
     at[pc.bone] = cut[pc.bone] = new THREE.Vector3(...p.joint).applyMatrix4(p.proxy.matrixWorld);
+    if (/^cannon_[lr]$/.test(pc.bone) && !cut.cannon) at.cannon = cut.cannon = at[pc.bone].clone();   // (a barrel's cut: the mount's too, as before the split, issue 1722)
   }
   if (cut.leg_l && cut.leg_r) at.hips = new THREE.Vector3(0, (cut.leg_l.y + cut.leg_r.y) / 2, (cut.leg_l.z + cut.leg_r.z) / 2);
   // a link (double joint) without a point of its own: a little above its lower bone
@@ -1511,7 +1522,7 @@ function buildGameModel(opt = {}) {
   if (typeof opt.axisGlow === 'string' && /^#[0-9a-f]{6}$/i.test(opt.axisGlow)) root.userData.axisGlow = opt.axisGlow.toLowerCase();   // (AXIS 発動中の発光の色 — Ver2's paint.axisGlow, issue 1533; the game reads it: client/src/models.ts XsInstance.axisGlow, axisfx.ts)
   if (Array.isArray(opt.formWhen)) root.userData.formWhen = opt.formWhen.slice();   // (形態 2's model: when the game wears it — Ver2's adj.formWhen, v2-forms.js FORM_WHEN; client/src/models.ts reads it)   // (opt.body: the soles are y = 0 though parts hang lower; the game stands the model there, client/src/models.ts fromGltf)
   // skeleton: a tracked XS has no leg bones; the cannon mount only when barrels ride on it
-  const gameBones = GAME_BONES.filter(([n]) => !(tracked && /^(leg|shin|foot)_/.test(n)) && (!OPTIONAL_BONES.has(n) || lods[0].some(pc => pc.bone === n || pc.part.rig?.[n] || ((pc.part.blend || pc.part.bendJoint) && blendOfPiece(pc)?.to === n))));
+  const gameBones = GAME_BONES.filter(([n]) => !(tracked && /^(leg|shin|foot)_/.test(n)) && (!OPTIONAL_BONES.has(n) || lods[0].some(pc => pc.bone === n || (n === 'cannon' && (pc.bone === 'cannon_l' || pc.bone === 'cannon_r')) || pc.part.rig?.[n] || ((pc.part.blend || pc.part.bendJoint) && blendOfPiece(pc)?.to === n))));
   const bones = {};
   for (const [name, parent] of gameBones) {
     const b = new THREE.Bone(); b.name = name;
