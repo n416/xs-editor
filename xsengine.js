@@ -605,6 +605,8 @@ function blendWeights(pc, bl) {
   return w;
 }
 
+// 取り込んだメッシュの切り口の点（part.joint = [x, y, z]）か。ブロックのジョイントの並び（v2-joints.js）は違う（issue 1727）
+const isCutPivot = j => Array.isArray(j) && j.length === 3 && j.every(x => typeof x === 'number' && Number.isFinite(x));
 // joint positions (editor space) from the bounding boxes of what each bone carries
 function jointPositions(pieces) {
   // (形の無いブロック（面を削りきった凸包など、頂点 0）は関節の位置を決めない：箱が空で中心が NaN になり、左右の判定（sided）で
@@ -682,7 +684,10 @@ function jointPositions(pieces) {
   const cut = {};
   for (const pc of pieces) {
     const p = pc.part;
-    if (!Array.isArray(p.joint) || p.mirror || cut[pc.bone]) continue;
+    // （切り口の点は数 3 つの並びだけ。機体エディタ Ver2 のブロックのジョイント（v2-joints.js、2 つからは [{ id, type, … }, …] の並び）も
+    //  同じ joint の名前で来るので、それを点として読むと骨の位置が NaN になり、関節のチェックが 1 姿勢ごとに NaN の形を作って遅くなり、
+    //  ゲームの .glb の骨も NaN（透明）になった [テスター LaiNoise さん 2026-12-11 #不具合報告用、issue 1727])
+    if (!isCutPivot(p.joint) || p.mirror || cut[pc.bone]) continue;
     p.proxy.updateMatrixWorld();
     at[pc.bone] = cut[pc.bone] = new THREE.Vector3(...p.joint).applyMatrix4(p.proxy.matrixWorld);
     if (/^cannon_[lr]$/.test(pc.bone) && !cut.cannon) at.cannon = cut.cannon = at[pc.bone].clone();   // (a barrel's cut: the mount's too, as before the split, issue 1722)
