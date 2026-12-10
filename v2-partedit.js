@@ -21,7 +21,7 @@ import { FORM_DELAY_MAX, FORM_MAX, formDelayOf, formOf, setForm, ownWhenHtml, wi
 import { JOINT_KIND, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointCycle, makeJoint, clampJoint, jointValue, setJointType, syncBlockJoints, makeAxisMark, makeJointLinks, jointRowMarks } from './v2-joints.js';
 
 /** 「武器の口」（issue #144）：その武器の弾・ビームが、このブロックの真ん中から出る（ゲーム用に書き出した形で。xsengine.js MOUTH_NODE）。武器の種類と強さは機体の種別で決まる */
-export const MOUTH_CHOICES = { '': 'なし（名前に「銃口」「ビームの口」があればそこ）', muzzle: '手に持つ武器の銃口', arm: '腕の武器の口（ビーム・腕の銃）', head: '頭の機関砲の口', chest: '胸の武器の口', belly: '腹の武器の口', shoulder: '肩の砲・ロケットの口', back: 'ミサイルの発射口（背中・肩当て）', shield: '盾の武器の口', leg: '脚の武器の口（左右）' };
+export const MOUTH_CHOICES = { '': 'なし（名前に「銃口」「ビームの口」があればそこ）', muzzle: '手に持つ武器の銃口', arm: '腕の武器の口（ビーム・腕の銃）', head: '頭の機関砲の口', chest: '胸の武器の口', belly: '腹の武器の口', shoulder: '肩の砲・ロケットの口', back: 'ミサイルの発射口（背中・肩当て）', shield: '盾の武器の口', leg: '脚の武器の口（左右）', anchor: 'ハンドアンカー・ヒート・ロッドを出す口（左右。右から出す）' };
 const mouthRow = pc => `<div class="row"><label>武器の口</label><select id="peMouth">${Object.entries(MOUTH_CHOICES).map(([k, v]) => `<option value="${k}" ${(pc.mouth ?? '') === k ? 'selected' : ''}>${v}</option>`).join('')}</select><button id="peFire" class="small" title="選んだ口から、試しにビームを撃って見せる（このブロックの真ん中から機体の前へ）">試し撃ち</button></div>
   <div class="hint">その種類の武器を撃つと、弾やビームがこのブロックの真ん中から出る（ゲーム用に書き出した形で）。決まるのは出る場所だけで、武器の種類と強さは機体の種別で決まる。左右のある口（腕・頭・肩・ミサイル）は、ブロックが機体のどちら側にあるかで左右が決まる</div>`;
 /** 「パージで外れる」（ブロックの印 pc.purge。v2-forms.js purgedDoc）：check は右の欄のチェックの作り方 */

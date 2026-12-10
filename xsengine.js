@@ -789,9 +789,11 @@ function autoNozzles(pieces) {
 }
 
 // 「武器の口」 (a block's mouth) → the node the game reads; the sided ones get _l / _r by the side the block is on
-export const MOUTH_NODE = { muzzle: 'muzzle', arm: 'arm_muzzle', head: 'mouth_head', chest: 'mouth_chest', belly: 'mouth_belly', shoulder: 'mouth_shoulder', back: 'mouth_back', shield: 'mouth_shield', leg: 'mouth_leg' };
+export const MOUTH_NODE = { muzzle: 'muzzle', arm: 'arm_muzzle', head: 'mouth_head', chest: 'mouth_chest', belly: 'mouth_belly', shoulder: 'mouth_shoulder', back: 'mouth_back', shield: 'mouth_shield', leg: 'mouth_leg', anchor: 'mouth_anchor' };
+// （アンカー anchor：ハンドアンカー・ヒート・ロッドのワイヤーを出す口、左右 1 つずつ。ゲームは右（無ければ左）から線を出す。当たりはサーバーのまま、見た目だけ。
+//  ポッチャさん 2026-12-10 #色々なツールへの要望「機体エディタにて、ハンドアンカーなどを出す口を指定できるようにしてほしい」、issue 1709）
 // （脚 leg：脚の武器の口、左右 1 つずつ。節はほかの口と同じくそのブロックの骨（すね shin_l / shin_r など）の子で、脚の動きと一緒に動く。issue 1435）
-const MOUTH_SIDED = new Set(['arm', 'head', 'shoulder', 'back', 'leg']);
+const MOUTH_SIDED = new Set(['arm', 'head', 'shoulder', 'back', 'leg', 'anchor']);
 /** where the game turns side s's wrist (editor space; client/src/wristbone.ts): the middle of the corners of the parts 「腕・前腕（…）・手首」 on
  *  that forearm, else the corner of its 「腕・手（…）」 parts nearest the elbow (corners shared as the export welds them); with neither (a hand
  *  of another shape: the game has no wrist bone and turns what is held about the hand), the hand's point (the left one mirrored) */
@@ -848,7 +850,8 @@ function attachPoints(pieces) {
     let halves = [[pc.geo.boundingBox, null]];
     // (脚の口は、ブロックが左右のある骨（shin_l など）に付いていれば、その骨の側だけ：すねのブロックは 1 本の脚の中で左右の組になっている物が多く、
     // 2 つの塊に分けると片脚の口が左右両方になった。issue 1435)
-    if (MOUTH_SIDED.has(k) && !(k === 'leg' && /_[lr]$/.test(pc.bone))) {
+    // (アンカーの口も同じ：前腕のブロックは左右の組の 1 つの形の物があり、分けると右の塊の口が左の骨 forearm_l に付いた。issue 1709)
+    if (MOUTH_SIDED.has(k) && !((k === 'leg' || k === 'anchor') && /_[lr]$/.test(pc.bone))) {
       pc.part.proxy.updateMatrixWorld();
       const mid = new THREE.Vector3().setFromMatrixPosition(pc.part.proxy.matrixWorld).x, pos = pc.geo.attributes.position, L = new THREE.Box3(), R = new THREE.Box3(), v = new THREE.Vector3();
       for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i); (v.x >= mid ? L : R).expandByPoint(v); }
