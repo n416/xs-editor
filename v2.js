@@ -31,7 +31,7 @@ import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBa
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes, repackGlb } from './v2-weld.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix } from './partgeo.js';
-import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, hasTrackSet, setLegsDrive, anyLegsDrive, driveOf, setDrive, DRIVES, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret } from './freeparts.js';
+import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, hasTrackSet, setLegsDrive, anyLegsDrive, driveOf, setDrive, DRIVES, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret, BARREL_OTHER } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
 import { AXIS_GLOW, axisGlowOf, DEFAULT_PAINT, ROLE_LABEL, GLOW_ROLES, colorOf, opacityOf, opacityAt, roleAlphaAt, setFormAlpha, paintFormsUsed, loadPaint, randomPalette, randomVivid, hexToHsl } from './paint.js';
 import { buildHull, hullReach } from './hull.js';
@@ -386,13 +386,28 @@ function groupOf(item, index) {
 }
 /** 部品ごとに選べる付ける骨（item.bone。issue #185、テスター vault さん 2026-11-05）：無ければ部位の決まり（boneOf）。腕・脚は置いた x の向きの側。
  *  頭は、首の付け根で回る体の座標の入れ物（自由な部品の頭と同じ）。ひじ・ひざの節（2 重関節）は、節の部品のある時だけ骨があるので選ばせない */
-const BONE_PICK = [['hips', '腰'], ['torso', '胴'], ['head', '頭'], ['arm', '上腕'], ['shoulder', '肩アーマー'], ['fore', '前腕'], ['leg', '太もも'], ['shin', 'すね'], ['foot', '足'], ['shield', '盾（左手に持つ）']];
-const BONE_HOLDER = { head: 'headw' };
+const BONE_PICK = [['hips', '腰'], ['torso', '胴'], ['head', '頭'], ['arm', '上腕'], ['shoulder', '肩アーマー'], ['fore', '前腕'], ['leg', '太もも'], ['shin', 'すね'], ['foot', '足'], ['cannon_l', '砲身1（左）'], ['cannon_r', '砲身2（右）'], ['shield', '盾（左手に持つ）']];
+// 砲身1（左）・砲身2（右）（issue 1743 [テスター 赤味噌さん 2026-12-11 #色々なツールへの要望「砲身は自分で置いたパーツから選択し、つける骨から砲身1.砲身2を選択する方法は可能ですか？」]）：
+// 大砲の付け根の子の骨 cannon_l / cannon_r（issue 1722。モーションエディタの「砲身1（左）」「砲身2（右）」）。選ばなければ今までどおり、真ん中から 30 cm より左・右で
+// 自動に分ける（xsengine.js CANNON_MID）。画面では胴と一緒に動く（大砲の付け根と同じ。エディタの動きに大砲の関節は無い）
+const BONE_HOLDER = { head: 'headw', cannon_l: 'torso', cannon_r: 'torso' };
 const canPickBone = it => !!it && !isHead(it.part) && !byId[it.part]?.free;
+/** 自分のパーツ（自由なパーツ）で、大砲の骨に付くブロック（砲身）があるもの：付ける骨は 自動・砲身1・砲身2 だけ選べる。
+ *  選ぶと、そのパーツの大砲のブロックがその骨に付く（付け根の部品は胴の側のまま。左右ミラーの写しは反対の砲身。freeparts.js barrelFix）（issue 1743） */
+const hasBarrel = it => {
+  const d = it && !isHead(it.part) ? byId[it.part] : null;
+  if (!d?.free || !Array.isArray(d.pieces)) return false;
+  markTurret(d);
+  const t = isTrackedSet(d.pieces);
+  return d.pieces.some(pc => !pc.blockout && (pc.op ?? 'add') === 'add' && /^cannon(_[lr])?$/.test(groupOfPart(pc, t)));
+};
+/** その置いたパーツで選べる付ける骨（[骨, 名前] の並び。選べなければ空） */
+const bonePicks = it => (canPickBone(it) ? BONE_PICK : hasBarrel(it) ? BONE_PICK.filter(([b]) => BARREL_OTHER[b]) : []);
 /** 置いた部品を入れる骨の入れ物（腕・脚の骨は置いた x の向きで左右） */
 const holderFor = (b, item) => itemsIn[b] ?? (SIDED.includes(b) ? itemsIn[`${b}_${sideOf(item)}`] : root);
 const isNeckItem = item => isHead(item.part) && byId[item.part]?.cat === '首';
-const holderOf = item => (isNeckItem(item) ? neckHolder : holderFor(item.bone ? BONE_HOLDER[item.bone] ?? item.bone : boneOf(byId[item.part]), item));
+// （自分のパーツの砲身1・砲身2 は、ブロックごとの入れ物のまま：大砲のブロックは胴に入っている。issue 1743）
+const holderOf = item => (isNeckItem(item) ? neckHolder : holderFor(item.bone && !(BARREL_OTHER[item.bone] && byId[item.part]?.free) ? BONE_HOLDER[item.bone] ?? item.bone : boneOf(byId[item.part]), item));
 /** 置いたパーツを Group に写す。腕・脚のパーツは、寸法の調整（関節の間の長さ）を掛けた置き方で（fitItem） */
 // 置いたパーツの形態（issue #810、v2-forms.js itemFormDelta）：今見せている形態 { from, to, el }（showFormNow が入れる。null は形態 1）。
 // el は切り替えてからのミリ秒（切り替え中でなければ Infinity）。パーツごとの途中 t は、その遅れ（issue #813 formDelayOf）を引いて出す
@@ -1257,9 +1272,10 @@ function fillFields() {
   if (selected < 0) return;
   const it = items[selected];
   $('#fName').value = it.name ?? byId[it.part]?.name ?? it.part;
-  const b0 = canPickBone(it) ? boneOf(byId[it.part]) : '', auto = BONE_PICK.find(([b]) => b === b0)?.[1] ?? '部位の決まり';
-  $('#fBone').innerHTML = `<option value="">自動（${auto}）</option>` + BONE_PICK.map(([b, l]) => `<option value="${b}">${l}${['arm', 'shoulder', 'fore', 'leg', 'shin', 'foot'].includes(b) ? `（${sideOf(it) === 'l' ? '+x' : '−x'} の側）` : ''}</option>`).join('');
-  $('#fBone').value = it.bone ?? ''; $('#fBone').disabled = !canPickBone(it);
+  const picks = bonePicks(it), b0 = canPickBone(it) ? boneOf(byId[it.part]) : '';
+  const auto = BONE_PICK.find(([b]) => b === b0)?.[1] ?? (picks.length && !canPickBone(it) ? '真ん中から左・右で分ける' : '部位の決まり');
+  $('#fBone').innerHTML = `<option value="">自動（${auto}）</option>` + picks.map(([b, l]) => `<option value="${b}">${l}${['arm', 'shoulder', 'fore', 'leg', 'shin', 'foot'].includes(b) ? `（${sideOf(it) === 'l' ? '+x' : '−x'} の側）` : ''}</option>`).join('');
+  $('#fBone').value = it.bone ?? ''; $('#fBone').disabled = !picks.length;
   $('#fPurge').checked = pickedList().every(i => items[i].purge);
   $('#fSysPurge').checked = pickedList().every(i => items[i].sysPurge);
   sysPurgeWarn();
@@ -1278,7 +1294,7 @@ for (const [id, [k, j]] of Object.entries(FIELDS)) $('#' + id).oninput = () => {
 };
 $('#fName').oninput = () => { if (selected >= 0) { items[selected].name = $('#fName').value; renderList(); save(); } };
 // 付ける骨：立った姿勢の位置はそのまま（骨の入れ物は、どれも立った姿勢の世界の座標）、動かす時にその骨と一緒に動く
-$('#fBone').onchange = () => { const it = items[selected]; if (!canPickBone(it)) return; const b = $('#fBone').value; if (b) it.bone = b; else delete it.bone; rebuild(); save(); };
+$('#fBone').onchange = () => { const it = items[selected], b = $('#fBone').value, picks = bonePicks(it); if (!picks.length || (b && !picks.some(([x]) => x === b))) return; if (b) it.bone = b; else delete it.bone; rebuild(); save(); };
 // パージで外れる（issue #745）：選んでいる部品（いくつか選んでいれば全部）に印 item.purge を付ける・外す。左右の対の部品は、反対側（同じパーツで x だけが逆）にも同じ印
 const twinOf = i => { const it = items[i]; if (!it || Math.abs(it.mov[0]) < 1e-4) return -1; return items.findIndex((o, j) => j !== i && o.part === it.part && Math.abs(o.mov[0] + it.mov[0]) < 1e-3 && Math.abs(o.mov[1] - it.mov[1]) < 1e-3 && Math.abs(o.mov[2] - it.mov[2]) < 1e-3); };
 $('#fPurge').onchange = () => {
@@ -1795,14 +1811,48 @@ function wristRest(s) {
 /** 骨の原点の手首の点（ずらしを足した、前腕の入れ物の中の座標）。決められなければ null */
 const wristPivot = s => { const w = wristRest(s), d = pivotOf('wrist_' + s); return w ? w.map((v, i) => round(v + d[i], 5)) : null; };
 const pivotOf = key => { const d = adj.pivot?.[key]; return Array.isArray(d) ? d.map(v => +v || 0) : [0, 0, 0]; };
-/** その骨の原点を、今の機体で動かせるか：2 重関節の節（issue 1390）は、その側に節の部品がある時だけ */
-const pivotUsable = b => !b.link || hasLink(b.link, b.s);
-/** 骨の欄の選び肢：節は、節の部品がある側だけ出す（選んでいた節が消えたら、その下の骨（ひじ・ひざ）を選ぶ） */
+// ---- 骨の原点の砲身1・砲身2（issue 1743）：書き出しで cannon_l / cannon_r に付く部品の形の範囲（胴の入れ物の座標）----
+// 書き出しと同じ決め方（xsengine.js boneOfPart・barrelSide、freeparts.js barrelFix）：付ける骨・付く骨が砲身1・砲身2ならその骨（左右ミラーの写しは反対）、
+// 大砲の骨（自動）なら真ん中から 30 cm（CANNON_MID）より左・右。組み直す（groups が替わる）たびに数え直す
+const CANNON_MID = 0.05;
+let barrelCache = null;
+function barrelBoxes() {
+  if (barrelCache?.groups === groups) return barrelCache.boxes;
+  const boxes = {}, bb = new THREE.Box3(), inv = new THREE.Matrix4();
+  root.updateMatrixWorld(true); inv.copy(torsoJ.inner.matrixWorld).invert();
+  for (const g of groups ?? []) {
+    if (!g) continue;
+    const it = items[g.userData.index], def = it && byId[it.part];
+    if (!def || isJet(it) || isFx(it) || isStow(it)) continue;
+    const t = def.free && Array.isArray(def.pieces) ? isTrackedSet(def.pieces) : false;
+    const each = o => {
+      const pc = o.userData.pc;
+      if (!o.isMesh || !pc || pc.blockout || !o.visible) return;
+      const grp = def.free ? groupOfPart(pc, t) : it.bone ?? pc.bone ?? '';
+      if (!/^cannon(_[lr])?$/.test(grp)) return;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      let b = def.free && BARREL_OTHER[it.bone] ? it.bone : BARREL_OTHER[grp] ? grp : null;
+      if (b && def.free && pc.mirror) { const lb = o.geometry.boundingBox; if ((lb.min.x + lb.max.x) / 2 * (pc.tf?.p?.[0] ?? 0) < 0) b = BARREL_OTHER[b]; }
+      bb.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld).applyMatrix4(inv);
+      if (!b) { const cx = (bb.min.x + bb.max.x) / 2; b = cx > CANNON_MID ? 'cannon_l' : cx < -CANNON_MID ? 'cannon_r' : null; }
+      if (b) (boxes[b] ??= new THREE.Box3()).union(bb);
+    };
+    g.traverse(each);
+    for (const e of g.userData.extra?.values() ?? []) e.traverse(each);
+  }
+  barrelCache = { groups, boxes };
+  return boxes;
+}
+/** その骨の原点を、今の機体で動かせるか：2 重関節の節（issue 1390）は、その側に節の部品がある時だけ。砲身1・砲身2（issue 1743）は、その骨に付く部品がある時だけ */
+const pivotUsable = b => (b.barrel ? !!barrelBoxes()[b.key] : !b.link || hasLink(b.link, b.s));
+/** 骨の原点の欄の名前（左右のある骨は 左・右 を頭に。砲身は名前に入っている） */
+const pivotLabel = b => (b.s && !b.barrel ? (b.s === 'l' ? '左' : '右') : '') + b.label;
+/** 骨の欄の選び肢：節は、節の部品がある側だけ出す（選んでいた節が消えたら、その下の骨（ひじ・ひざ）を選ぶ）。砲身も、その骨に付く部品がある時だけ（消えたら腹） */
 function showPivotChoices() {
   const sel = $('#pivotBone');
   for (const b of PIVOTS) { const o = sel.querySelector(`option[value="${b.key}"]`); if (o) o.hidden = o.disabled = !pivotUsable(b); }
   const now = PIVOTS.find(b => b.key === sel.value);
-  if (now && !pivotUsable(now)) { sel.value = (now.link === 'elbow' ? 'fore_' : 'shin_') + now.s; showPivot(); }
+  if (now && !pivotUsable(now)) { sel.value = now.barrel ? 'torso' : (now.link === 'elbow' ? 'fore_' : 'shin_') + now.s; showPivot(); }
 }
 /** 寸法の調整で決まった関節の位置（rebuildMain の placeArmJoints … placeHeadJoint）に、骨ごとのずらしを足す。毎回、元の位置から置き直した後に呼ぶ */
 function placePivots() {
@@ -1823,12 +1873,12 @@ function setPivot(key, d, mirror = $('#pivotMirror').checked) {
   adj = { ...adj };
   if (Object.keys(P).length) adj.pivot = P; else delete adj.pivot;
 }
-$('#pivotBone').innerHTML = PIVOTS.map(b => `<option value="${b.key}">${b.s ? (b.s === 'l' ? '左' : '右') : ''}${b.label}</option>`).join('');
+$('#pivotBone').innerHTML = PIVOTS.map(b => `<option value="${b.key}">${pivotLabel(b)}</option>`).join('');
 const PIV_AX = ['pivX', 'pivY', 'pivZ'];
 function showPivot() {
   const key = $('#pivotBone').value, d = pivotOf(key);
   PIV_AX.forEach((id, i) => { const c = Math.round(d[i] * 1000) / 10; $('#' + id).value = c; $('#' + id + 'n').value = c; });
-  const moved = PIVOTS.filter(b => pivotUsable(b) && pivotOf(b.key).some(v => Math.abs(v) > 1e-9)).map(b => (b.s ? (b.s === 'l' ? '左' : '右') : '') + b.label);
+  const moved = PIVOTS.filter(b => pivotUsable(b) && pivotOf(b.key).some(v => Math.abs(v) > 1e-9)).map(pivotLabel);
   $('#pivotNow').textContent = moved.length ? `動かしている骨：${moved.join('・')}` : '動かしている骨はありません';
   showPivotMark();
 }
@@ -1847,12 +1897,21 @@ pivotMark.renderOrder = 999; pivotMark.raycast = () => {};
 function showPivotMark() {
   const key = $('#pivotBone').value, [b, s] = key.split('_');
   // （手首は関節の入れ物が無いので、前腕の入れ物の中に、ゲームが手首の骨を置く所へ）
+  // （砲身1・砲身2（issue 1743）は関節の入れ物が無いので、胴の入れ物の中に、書き出しが骨を置く所（その骨の部品の後ろの端。付け根の部品は数えない目安）へ）
+  const bx = b === 'cannon' ? barrelBoxes()[key] : null;
+  if (bx) { const d = pivotOf(key); return showMarkAt(torsoJ.inner, [(bx.min.x + bx.max.x) / 2 + d[0], (bx.min.y + bx.max.y) / 2 + d[1], bx.min.z + d[2]]); }
   const w = b === 'wrist' ? wristPivot(s) : null, j = b === 'wrist' ? (w ? foreJ[s] : null) : pivotJoints(key)[0];
   const on = $('#pivotMark').checked && $('#pivotBox').open && !!j;
   if (!on) { pivotMark.parent?.remove(pivotMark); return; }
   const at = w ? j.inner : j.outer;
   if (pivotMark.parent !== at) at.add(pivotMark);
   if (w) pivotMark.position.set(...w); else pivotMark.position.set(0, 0, 0);
+}
+/** 印を入れ物 at の中の p に（印を出さない設定・欄を閉じている時は外す） */
+function showMarkAt(at, p) {
+  if (!($('#pivotMark').checked && $('#pivotBox').open)) { pivotMark.parent?.remove(pivotMark); return; }
+  if (pivotMark.parent !== at) at.add(pivotMark);
+  pivotMark.position.set(...p);
 }
 $('#pivotMark').onchange = showPivotMark;
 $('#pivotBox').addEventListener('toggle', showPivotMark);
@@ -2492,7 +2551,7 @@ function fillFormWhen(n) {
 // ---- 置いたパーツ単体の形態（issue #810、テスター ポッチャさん「右枠のパーツ単体でも形態のエディットさせてほしい」）：
 // 右の「置いたパーツ」で選んだパーツ（最後に選んだ 1 つ）の、今の形態でのパーツ全体の見た目（出す・消す、ずらす、回す）。item.forms（v2-forms.js itemFormDelta）
 /** 左右反転の写し：形態も左右を返す */
-function mirrorItem(it) { const m = mirrorOf(it); if (it.forms) m.forms = mirrorForms(it.forms); return dropJoint(m); }   // （写しはジョイントを外し、形態のずれだけ残す：issue 1225）
+function mirrorItem(it) { const m = mirrorOf(it); if (it.forms) m.forms = mirrorForms(it.forms); if (BARREL_OTHER[m.bone]) m.bone = BARREL_OTHER[m.bone]; return dropJoint(m); }   // （砲身1・砲身2 は、反対側の写しでは入れ替わる：issue 1743）   // （写しはジョイントを外し、形態のずれだけ残す：issue 1225）
 function fillItemForm() {
   const box = $('#itemForm'); if (!box) return;
   const it = selected >= 0 ? items[selected] : null;
@@ -4028,7 +4087,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '293d9ec';
+const BUILD = 'a1c3b88';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

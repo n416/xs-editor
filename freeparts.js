@@ -15,7 +15,8 @@ export const E1 = { kind: 'extrude', op: 'add', color: '#c3c9d2', mirror: false,
   segments: 24, arrayCount: 1, arrayStep: [0, 0.15, 0], metal: 0.55, rough: 0.38, blockout: false, bone: 'auto', team: false, glow: null, pivot: 'auto', noHit: false, noHeight: false, gun: null, opacity: null, side: null, top: null, planes: null };
 
 // ---- 付く骨・回転の中心（機体エディタと同じ決まり） ----
-export const BONE_CHOICES = { auto: '自動（名前から）', head: '頭', torso: '胴', hips: '腰', arm: '腕（肩〜ひじ）', shoulder: '肩アーマー（肩関節で回る。動きの指定が無ければ上腕と一緒）', elbow: 'ひじの節（2 重関節）', fore: '前腕・手', leg: '太もも', knee: 'ひざの節（2 重関節）', shin: 'すね', foot: '足（足首から下）', cannon: '大砲の砲身', track: '履帯（その履帯の骨。モーションで回せる）', wing: '翼（背中・ゲームが開く）', skirt: 'スカート（腰の蝶番・脚に押されて開く）' };
+// （cannon_l・cannon_r：砲身1（左）・砲身2（右）の骨を、真ん中から左右の自動の分け方によらず選ぶ。issue 1743。書き出しは xsengine.js barrelSide）
+export const BONE_CHOICES = { auto: '自動（名前から）', head: '頭', torso: '胴', hips: '腰', arm: '腕（肩〜ひじ）', shoulder: '肩アーマー（肩関節で回る。動きの指定が無ければ上腕と一緒）', elbow: 'ひじの節（2 重関節）', fore: '前腕・手', leg: '太もも', knee: 'ひざの節（2 重関節）', shin: 'すね', foot: '足（足首から下）', cannon: '大砲の砲身', cannon_l: '砲身1（左。モーションで回せる。左右ミラーの写しは砲身2）', cannon_r: '砲身2（右。モーションで回せる。左右ミラーの写しは砲身1）', track: '履帯（その履帯の骨。モーションで回せる）', wing: '翼（背中・ゲームが開く）', skirt: 'スカート（腰の蝶番・脚に押されて開く）' };
 export const PIVOT_CHOICES = { auto: '自動（名前から）', none: 'なし', head: '頭', torso: '胴', arm: '腕（肩）', fore: '前腕（ひじ）', leg: '太もも（股関節）', shin: 'すね（ひざ）', cannon: '大砲（付け根）', skirt: 'スカート（蝶番）' };
 const BONE_RULES = [
   ['hips', /キャタピラ|履帯|車体|転輪|起動輪|誘導輪/],
@@ -167,6 +168,24 @@ export function freeParts(def, it, shapes) {
   if (def.tab !== 'weapon') return out;
   return out.map(p => ({ ...p, gun: true, ...(!p.bone || p.bone === 'auto' ? { bone: 'fore' } : {}) }));
 }
+// ---- 砲身の骨（issue 1743 [テスター 赤味噌さん 2026-12-11 #色々なツールへの要望「砲身は自分で置いたパーツから選択し、つける骨から砲身1.砲身2を選択する方法は可能ですか？」]）----
+export const BARREL_OTHER = { cannon_l: 'cannon_r', cannon_r: 'cannon_l' };
+/** 書き出す部品 part の砲身の骨を決める。置いたパーツの「付ける骨」が砲身1・砲身2（it.bone）なら、大砲の骨に付くブロック（自動の大砲・砲身1・砲身2。
+ *  付け根の部品は胴の側のまま）をその骨へ（ブロックの付く骨より先：カタログのパーツの「付ける骨」と同じ）。
+ *  三角形にした左右ミラーの写し（shape：写し 1 個の三角形。ブロックその物と x = 0 の反対側）は、反対の砲身の骨へ。
+ *  ミラーのまま渡す部品は、書き出しが写しを反対の骨へ分ける（xsengine.js barrelSide）。砲身の骨でなければ part のまま */
+function barrelFix(pc, part, it, tracked, shape = null) {
+  const g = groupOfPart(pc, tracked);
+  let b = BARREL_OTHER[it?.bone] && /^cannon(_[lr])?$/.test(g) ? it.bone : BARREL_OTHER[g] ? g : null;
+  if (!b) return part;
+  if (shape?.tris && pc.mirror) {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < shape.tris.length; i += 3) { lo = Math.min(lo, shape.tris[i]); hi = Math.max(hi, shape.tris[i]); }
+    if ((lo + hi) / 2 * (pc.tf?.p?.[0] ?? 0) < 0) b = BARREL_OTHER[b];
+  }
+  part.bone = b;
+  return part;
+}
 function freePartsOf(def, it, shapes) {
   markTurret(def);
   const tracked = isTrackedSet(def.pieces);
@@ -176,12 +195,12 @@ function freePartsOf(def, it, shapes) {
   // 拡大の前の回転 pre（issue 1493）を持つブロックも三角形で：機体エディタの部品の置き方（位置・回転・拡大）では表せない
   // 前後ミラー（mirrorZ）のブロックも三角形で：機体エディタの部品には左右のミラーしか無い（写しを焼き込んだ三角形にする）
   const native = pc => ['hull', 'extrude', 'lathe', 'mesh', 'tri'].includes(pc.kind ?? 'hull') && !smoothHull(pc) && !Array.isArray(pc.tf?.pre) && !pc.mirrorZ;
-  if (atRest(it) && def.pieces.every(native)) return def.pieces.map(pc => turretFix(pc, partOf(pc)));
+  if (atRest(it) && def.pieces.every(native)) return def.pieces.map(pc => barrelFix(pc, turretFix(pc, partOf(pc)), it, tracked));
   // 機体エディタに無い形を三角形にして渡す（mov：置いた位置。写しごとに 1 個）
   const asTris = (mov) => {
     const tri = new Map(); for (const s of shapes(def)) if (!native(s.pc)) (tri.get(s.pc) ?? tri.set(s.pc, []).get(s.pc)).push(s.shape);
-    return def.pieces.flatMap(pc => (native(pc) ? [(p => { p.pos = p.pos.map((v, k) => v + mov[k]); return turretFix(pc, p); })(partOf(pc))]
-      : (tri.get(pc) ?? []).map(shape => { const { tf, pos, pts, planes, side, top, secs, ...rest } = pc; return turretFix(pc, { ...structuredClone(rest), ...shape, pos: mov.slice(), rot: [0, 0, 0], scl: [1, 1, 1] }); })));
+    return def.pieces.flatMap(pc => (native(pc) ? [(p => { p.pos = p.pos.map((v, k) => v + mov[k]); return barrelFix(pc, turretFix(pc, p), it, tracked); })(partOf(pc))]
+      : (tri.get(pc) ?? []).map(shape => { const { tf, pos, pts, planes, side, top, secs, ...rest } = pc; return barrelFix(pc, turretFix(pc, { ...structuredClone(rest), ...shape, pos: mov.slice(), rot: [0, 0, 0], scl: [1, 1, 1] }), it, tracked, shape); })));
   };
   if (atRest(it)) return asTris([0, 0, 0]);
   // 動かしただけ（回していない・拡大していない）：元の部品の並びのまま、位置だけ足す（手に持たせた武器。形の作り方・遠くの形の簡略化が元のまま残る）。
@@ -193,7 +212,7 @@ function freePartsOf(def, it, shapes) {
   const R = rotMatrix(it.rot), e = new THREE.Euler().setFromRotationMatrix(R, 'XYZ');
   return shapes(def).map(({ pc, shape }) => {
     const { tf, pos, pts, planes, side, top, ...rest } = pc;
-    return { ...structuredClone(rest), ...shape, bone: groupOfPart(pc, tracked), pivot: pivotOfPart(pc) ?? 'none', glow: !!isGlowPart(pc), gun: !!isGunPart(pc), pos: it.mov.slice(), rot: [e.x, e.y, e.z], scl: it.scal.slice() };
+    return barrelFix(pc, { ...structuredClone(rest), ...shape, bone: groupOfPart(pc, tracked), pivot: pivotOfPart(pc) ?? 'none', glow: !!isGlowPart(pc), gun: !!isGunPart(pc), pos: it.mov.slice(), rot: [e.x, e.y, e.z], scl: it.scal.slice() }, it, tracked, shape);
   });
 }
 

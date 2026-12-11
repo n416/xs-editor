@@ -68,6 +68,11 @@ export const PIVOTS = [
     { key: 'knee_' + s, label: 'ひざの節', s, link: 'knee', game: ['knee_' + s] },
     { key: 'foot_' + s, label: '足首', s, game: ['foot_' + s] },
   ]),
+  // 砲身1・砲身2（issue 1743 [テスター 赤味噌さん 2026-12-11 #色々なツールへの要望「骨の原点に砲身が存在する場合、リストに表示されるようにお願いします」]）：
+  // 大砲の付け根の子の骨 cannon_l / cannon_r（issue 1722）の回る点（書き出しの決め方では、その側の砲身の後ろの端か付け根の部品の真ん中）。
+  // その骨に付く部品がある時だけ欄に出す（v2.js barrelBoxes）。名前に左・右を足さない（barrel）。鏡は砲身1 ⇔ 砲身2
+  { key: 'cannon_l', label: '砲身1（左）', s: 'l', barrel: true, game: ['cannon_l'] },
+  { key: 'cannon_r', label: '砲身2（右）', s: 'r', barrel: true, game: ['cannon_r'] },
 ];
 /**
  * ゲームの手首の骨の決め方（client/src/wristbone.ts と同じ）：書き出す部品の名前（xsengine.js pieceLabel）で、「腕・前腕（…）・手首」の部品の

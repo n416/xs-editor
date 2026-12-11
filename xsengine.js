@@ -483,9 +483,15 @@ function trackRankOf(p) {
   }
   return trackRanks.map.get(p.src ?? -1) ?? -1;
 }
+// 砲身の骨を選んだ部品（Ver2 の「付ける骨」・パーツエディタの「付く骨」の 砲身1（左）／砲身2（右）、issue 1743 [テスター 赤味噌さん 2026-12-11
+// #色々なツールへの要望「砲身は自分で置いたパーツから選択し、つける骨から砲身1.砲身2を選択する方法は可能ですか？」]）：真ん中から 30 cm の自動の分け方
+// （CANNON_MID）によらず、その骨に付く。左右ミラーの部品の写し（部品その物と x = 0 の反対側）は、反対の砲身の骨へ（選んだ方が部品その物の側）[独自]
+const BARREL_OTHER = { cannon_l: 'cannon_r', cannon_r: 'cannon_l' };
+const barrelSide = (p, g, cx) => { const own = p.proxy?.position.x ?? p.pos?.[0] ?? 0; return p.mirror && own * cx < 0 ? BARREL_OTHER[g] : g; };
 /** the bone a part goes on, sided (sided below) and, for a track, numbered by its placed part */
 const boneOfPart = (p, cx, cz = 0) => {
   const g = boneGroupOf(p);
+  if (BARREL_OTHER[g]) return barrelSide(p, g, cx);
   if (g !== 'track') return sided(g, cx, cz);
   const k = trackRankOf(p);
   return k >= 0 && k < TRACK_MAX ? `track${k + 1}_${cx >= 0 ? 'l' : 'r'}` : 'hips';

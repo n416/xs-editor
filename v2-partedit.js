@@ -1193,7 +1193,7 @@ export function initPartEdit(ctx) {
       // 大砲のブロック（大砲の骨に付く・回転の中心が大砲の付け根）：砲がどこを中心に回るかの案内（issue 1246、Wijick さん 2026-11-27
       // 「付け根と砲身の位置によっては、武器を選んだ時に砲身が前へ行ってしまう」）。砲は付け根の部品の形の真ん中を中心に回るので、
       // 付け根が砲身の後ろの端に無いと、砲を上げた時に砲身が付け根から離れて前へずれ、後ろの端が体へ沈む（xsengine.js の at.cannon）
-      const turretHint = (groupOfPart(pc, tracked) === 'cannon' || pivotOfPart(pc) === 'cannon')
+      const turretHint = (/^cannon(_[lr])?$/.test(groupOfPart(pc, tracked)) || pivotOfPart(pc) === 'cannon')   // （砲身1・砲身2 の骨も、issue 1743）
         ? '<div class="hint">大砲：砲は「回転の中心：大砲（付け根）」の部品の形の真ん中（2 つ以上ならその平均）を中心に上下に回る（無ければ砲身の後ろの端）。付け根は砲身の後ろの端に、砲身の真ん中と同じ高さか少し下に置く。砲身の真ん中の下・前の端・上に置くと、砲を選んだ時や迫撃で砲身が付け根から離れて前へずれたり、後ろの端が体へ沈んだりする。右の「動かして確かめる」の「片膝（迫撃）」（キャタピラの機体は「迫撃」）で見られる</div>'
         : '';
       bind('glow', () => !!isGlowPart(pc), v => { pc.glow = v; });
