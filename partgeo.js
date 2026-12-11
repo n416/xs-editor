@@ -35,7 +35,7 @@
 // カタログのパーツの hull だけ・引くなしのブロックの形は、前と同じもの（buildHull の三角形そのまま）。
 import * as THREE from 'three';
 import { Brush, Evaluator, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
-import { buildHull, hullReach } from './hull.js';
+import { buildHull, hullReach, hasSmoothMarks } from './hull.js';
 
 const D = Math.PI / 180;
 /**
@@ -405,7 +405,8 @@ function baseGeo(pc, lod = 0, { raw = false, dx = 0 } = {}) {
     return g;
   }
   if (kind === 'hull') {
-    const h = buildHull(pc.planes ?? [], { bevel: lod ? 0 : fine(pc, 'bevel'), bevelSegs: capOf(pc, 'bevelSegs', 4), reach: hullReach(pc.planes ?? []) });
+    // 滑らかな陰の印（smoothF・smoothE、issue 1750）：選んだ面・辺だけ法線をならす（角度でつなぐ smooth がある時はそちら）
+    const h = buildHull(pc.planes ?? [], { bevel: lod ? 0 : fine(pc, 'bevel'), bevelSegs: capOf(pc, 'bevelSegs', 4), reach: hullReach(pc.planes ?? []), marks: !lod && !(pc.smooth > 0) && hasSmoothMarks(pc) ? pc : null });
     g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(h.positions, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(h.normals, 3));
@@ -601,7 +602,7 @@ function merge(geos, keep = false) {
 }
 
 // ---- できあがりの形（削った後）。ブロックごとに覚えておき、設定が変わったら作り直す ----
-const shapeKey = pc => JSON.stringify([kindOf(pc), pc.planes, pc.pts, pc.depth, pc.bevel, pc.bevelSegs, pc.corner, pc.cornerSegs, pc.taper, pc.tiltY, pc.ridge, pc.arc, pc.arcC, pc.segments, pc.secs, pc.steps, pc.rings, pc.rOut, pc.rIn, pc.len, pc.bend, pc.bendDir, pc.ringN, pc.ringSteps, pc.capA, pc.capB, pc.capR, pc.side, pc.top, pc.tf, pc.mirror, pc.mirrorZ, pc.arrayCount, pc.arrayStep, pc.pos]);
+const shapeKey = pc => JSON.stringify([kindOf(pc), pc.planes, pc.pts, pc.depth, pc.bevel, pc.bevelSegs, pc.corner, pc.cornerSegs, pc.taper, pc.tiltY, pc.ridge, pc.arc, pc.arcC, pc.segments, pc.secs, pc.steps, pc.rings, pc.rOut, pc.rIn, pc.len, pc.bend, pc.bendDir, pc.ringN, pc.ringSteps, pc.capA, pc.capB, pc.capR, pc.side, pc.top, pc.tf, pc.mirror, pc.mirrorZ, pc.arrayCount, pc.arrayStep, pc.pos, pc.smooth, pc.smoothF, pc.smoothE]);   // （smooth・smoothF・smoothE：陰の付け方も形のうち。issue 1750）
 const FINAL = new WeakMap();   // ブロック → { key, geo }
 const STALE = new Set();       // 作り直して要らなくなった形（画面が付け替えた後で捨てる）
 /** 作り直す前の形を捨てる（置いてあるメッシュを新しい形に付け替えた後で呼ぶ） */
@@ -694,7 +695,7 @@ const r5 = v => Math.round(v * 1e5) / 1e5;
  */
 export function shapesOf(def) {
   return def.pieces.filter(drawn).map(pc => {
-    if (isPlain(pc) && !(pc.smooth > 0) && !cuttersOf(def, pc).length && !pc.formAt) return { pc, shape: { planes: pc.planes.map(p => p.slice()) } };   // smooth のある凸の形は、陰をつないだ面の向きごと三角形で渡す（面の式だと書き出しが面ごとに平らに作り直す）
+    if (isPlain(pc) && !(pc.smooth > 0) && !hasSmoothMarks(pc) && !cuttersOf(def, pc).length && !pc.formAt) return { pc, shape: { planes: pc.planes.map(p => p.slice()) } };   // smooth のある凸の形は、陰をつないだ面の向きごと三角形で渡す（面の式だと書き出しが面ごとに平らに作り直す）
     const g = geoOf(def, pc), xf = finalOf(def, pc).xf, low = merge(instances(pc, 1).map((q, k) => (xf ? q.applyMatrix4(xf[k]) : q)));
     const shape = { kind: 'tri', planes: null, tris: Array.from(g.attributes.position.array, r5), nors: Array.from(g.attributes.normal.array, r5), trisLow: Array.from(low.attributes.position.array, r5),
       op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, bevel: 0, corner: 0, side: null, top: null, blend: blendOf(pc), precut: true };   // (precut：この部品の削る形でもう削った三角形。書き出し（xsengine.js rebuild）がもう一度削ると、削った面が削る形の面に重なって欠ける [テスター WonD さん 2026-11-23「まだニャーノの口が少し欠けてました」])

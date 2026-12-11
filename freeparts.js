@@ -191,7 +191,7 @@ function freePartsOf(def, it, shapes) {
   const tracked = isTrackedSet(def.pieces);
   // 機体エディタに無い形（断面をつなぐ形・蛇腹）は、置いたままでも三角形で渡す（写しごとに 1 個）
   // 陰をつなぐ凸の形（smooth のある hull）も三角形で渡す：面の式のまま渡すと、書き出しが面ごとに平らに作り直す
-  const smoothHull = pc => (pc.kind ?? 'hull') === 'hull' && pc.smooth > 0;
+  const smoothHull = pc => (pc.kind ?? 'hull') === 'hull' && (pc.smooth > 0 || !!pc.smoothF?.length || !!pc.smoothE?.length);   // （選んだ面・辺だけ滑らかな陰の印も：issue 1750）
   // 拡大の前の回転 pre（issue 1493）を持つブロックも三角形で：機体エディタの部品の置き方（位置・回転・拡大）では表せない
   // 前後ミラー（mirrorZ）のブロックも三角形で：機体エディタの部品には左右のミラーしか無い（写しを焼き込んだ三角形にする）
   const native = pc => ['hull', 'extrude', 'lathe', 'mesh', 'tri'].includes(pc.kind ?? 'hull') && !smoothHull(pc) && !Array.isArray(pc.tf?.pre) && !pc.mirrorZ;

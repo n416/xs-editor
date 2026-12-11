@@ -66,7 +66,7 @@ function clip(faces, n, d) {
  * 平面の一覧から凸多面体を作る。戻り値は { faces: [{ n, pts }], positions: Float32Array（三角形の頂点）, normals }。
  * bevel: 既定の面取り幅、bevelSegs: 面取りの段数、reach: 最初に切り出す箱の半径（部品の大きさより大きければよい）
  */
-export function buildHull(planes, { bevel = 0, bevelSegs = 1, reach = 4 } = {}) {
+export function buildHull(planes, { bevel = 0, bevelSegs = 1, reach = 4, marks = null } = {}) {
   const R = reach;
   let faces = [
     { n: [1, 0, 0], pts: [[R, -R, -R], [R, R, -R], [R, R, R], [R, -R, R]] }, { n: [-1, 0, 0], pts: [[-R, -R, R], [-R, R, R], [-R, R, -R], [-R, -R, -R]] },
@@ -114,6 +114,8 @@ export function buildHull(planes, { bevel = 0, bevelSegs = 1, reach = 4 } = {}) 
     }
     for (const c of cuts) faces = clip(faces, [c[0], c[1], c[2]], c[3]);
   }
+  // 滑らかな陰の印（marks：{ smoothF, smoothE }）がある時は、印の面・辺だけ法線をならす（角・面の数は変えない。issue 1750）
+  if (marks && (marks.smoothF?.length || marks.smoothE?.length)) return { faces, ...smoothShade(faces, marks) };
   // 三角形へ（面ごとに平らな法線）
   const pos = [], nor = [];
   for (const f of faces) {
@@ -125,6 +127,86 @@ export function buildHull(planes, { bevel = 0, bevelSegs = 1, reach = 4 } = {}) 
     for (let i = 1; i < P.length - 1; i++) { pos.push(...P[0], ...P[i], ...P[i + 1]); nor.push(...n, ...n, ...n); }
   }
   return { faces, positions: new Float32Array(pos), normals: new Float32Array(nor) };
+}
+
+// ---- 滑らかな陰（issue 1750、temu さん 2026-12-11「指定した辺もしくは面を形を変えずに(辺や面を増やさずに)滑らかにできるように」）----
+// 角と面を動かせる形（凸）の、選んだ面・辺だけ法線をならす（スムーズシェーディング）。角・面・三角形の数は変えない。
+// 印はブロックに持つ：smoothF = [[nx, ny, nz], ...]（滑らかにする面の外向き）、smoothE = [[[面 A の向き], [面 B の向き]], ...]（滑らかにする辺：となり合う 2 枚の面の向き）。
+// 面の向きで持つのは、角・面を直すたびに平面の並びが作り直されて番号が変わるため（直した後は smoothFollow で付いてこさせる）。
+// つなぐ決まり：辺は、印が付いているか、両側の面がどちらも滑らかな面なら滑らか。角ごとに、滑らかな辺でつながった面の向きを、角の開きで重みを付けて足す
+// （箱の 6 面を全部滑らかにすると、角は 3 面の真ん中を向く）。印の無いブロックは今までどおり面ごとに平ら
+
+const MARK_COS = 0.95;   // 印の向きと面の向きがこれより近ければ、その面（約 18° まで）
+/** ブロックに滑らかな陰の印があるか */
+export function hasSmoothMarks(pc) { return !!(pc && (pc.smoothF?.length || pc.smoothE?.length)); }
+/** 向きの並び ns（単位）のうち、印の向き m にいちばん近い物の番号（MARK_COS より遠ければ −1） */
+function nearestDir(ns, m) {
+  const ml = len(m) || 1; let bi = -1, bd = MARK_COS;
+  ns.forEach((n, i) => { const d = dot(n, m) / ml; if (d > bd) { bd = d; bi = i; } });
+  return bi;
+}
+function polyNormal(P, fallback) {
+  let n = [0, 0, 0];
+  for (let i = 0; i < P.length; i++) n = add(n, cross(P[i], P[(i + 1) % P.length]));
+  return len(n) > 1e-12 ? norm(n) : fallback;
+}
+/** 面の並び（buildHull の faces）を三角形にし、印の面・辺だけ法線をならす。{ positions, normals } */
+export function smoothShade(faces, { smoothF = [], smoothE = [] } = {}) {
+  const fn = faces.map(f => polyNormal(f.pts, f.n));
+  const sf = new Set(); for (const m of smoothF) { const i = nearestDir(fn, m); if (i >= 0) sf.add(i); }
+  const se = new Set();
+  for (const [a, b] of smoothE) { const i = nearestDir(fn, a), j = nearestDir(fn, b); if (i >= 0 && j >= 0 && i !== j) se.add(Math.min(i, j) + ':' + Math.max(i, j)); }
+  const vk = p => p.map(v => Math.round(v * 1e5)).join(',');
+  // 角ごとに、そこに集まる面の角（面の番号 f、角の番号 i、となりの角 2 つの鍵）
+  const at = new Map();
+  faces.forEach((f, fi) => { const P = f.pts, m = P.length; for (let i = 0; i < m; i++) { const k = vk(P[i]); const e = { f: fi, i, nb: [vk(P[(i + m - 1) % m]), vk(P[(i + 1) % m])] }; (at.get(k) ?? at.set(k, []).get(k)).push(e); } });
+  const smoothEdge = (f, g) => (sf.has(f) && sf.has(g)) || se.has(Math.min(f, g) + ':' + Math.max(f, g));
+  const cornerN = faces.map(f => f.pts.map(() => null));
+  for (const list of at.values()) {
+    const par = list.map((_, i) => i), root = i => (par[i] === i ? i : (par[i] = root(par[i])));
+    for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
+      const A = list[x], B = list[y];
+      if (A.f !== B.f && A.nb.some(k => B.nb.includes(k)) && smoothEdge(A.f, B.f)) par[root(x)] = root(y);
+    }
+    const sum = new Map();
+    list.forEach((e, x) => {
+      const P = faces[e.f].pts, m = P.length, p = P[e.i], u = norm(sub(P[(e.i + m - 1) % m], p)), v = norm(sub(P[(e.i + 1) % m], p));
+      const w = Math.acos(Math.max(-1, Math.min(1, dot(u, v))));   // 角の開き
+      const r = root(x); sum.set(r, add(sum.get(r) ?? [0, 0, 0], mul(fn[e.f], w)));
+    });
+    list.forEach((e, x) => { const s = sum.get(root(x)); cornerN[e.f][e.i] = len(s) > 1e-12 ? norm(s) : fn[e.f]; });
+  }
+  const pos = [], nor = [];
+  faces.forEach((f, fi) => { const P = f.pts, N = cornerN[fi]; for (let i = 1; i < P.length - 1; i++) { pos.push(...P[0], ...P[i], ...P[i + 1]); nor.push(...N[0], ...N[i], ...N[i + 1]); } });
+  return { positions: new Float32Array(pos), normals: new Float32Array(nor) };
+}
+/** 平面の並び → 単位の向き */
+const unitDirs = planes => planes.map(p => norm([p[0], p[1], p[2]]));
+/** 印の向き m が指す平面の番号（形を作る時と同じ決まり。無ければ −1） */
+export function markPlane(planes, m) { return nearestDir(unitDirs(planes), m); }
+/** 印の面の、角の番号の集まり（pts：今の角の並び）。形を直す前に取っておき、直した後に smoothFollow へ渡す。印が無ければ null */
+export function smoothSets(pc, pts) {
+  if (!hasSmoothMarks(pc)) return null;
+  const ns = unitDirs(pc.planes), on = k => { const q = pc.planes[k], l = len(q) || 1; return pts.map((_, i) => i).filter(i => Math.abs(dot(pts[i], q) / l - q[3] / l) < 1e-3); };
+  const face = m => { const k = nearestDir(ns, m); return k >= 0 ? { on: on(k), n: ns[k] } : null; };
+  return { F: (pc.smoothF ?? []).map(face).filter(Boolean), E: (pc.smoothE ?? []).map(([a, b]) => [face(a), face(b)]).filter(([a, b]) => a && b) };
+}
+/** 形を直した後、印を直した後の面の向きに付け替える。pts は直す前の角と同じ番号で、直した後の位置（消えた角は、どの面にも乗らないだけ）。
+ *  角が 3 つ以上乗る面を探す（無ければ、その印は落とす） */
+export function smoothFollow(pc, sets, pts) {
+  if (!sets) return;
+  const ns = unitDirs(pc.planes), r6 = v => Math.round(v * 1e6) / 1e6;
+  const find = g => {
+    let bi = -1, bn = Math.min(3, g.on.length) - 1, bd = -2;
+    pc.planes.forEach((q, k) => {
+      const l = len(q) || 1, c = g.on.filter(i => pts[i] && Math.abs(dot(pts[i], q) / l - q[3] / l) < 1e-3).length, d = dot(ns[k], g.n);
+      if (c > bn || (c === bn && bi >= 0 && d > bd)) { bn = c; bi = k; bd = d; }
+    });
+    return bi >= 0 ? ns[bi].map(r6) : null;
+  };
+  const F = sets.F.map(find).filter(Boolean), E = sets.E.map(([a, b]) => [find(a), find(b)]).filter(([a, b]) => a && b && dot(a, b) < 0.9999);
+  if (F.length) pc.smoothF = F; else delete pc.smoothF;
+  if (E.length) pc.smoothE = E; else delete pc.smoothE;
 }
 
 /** 平面の一覧の範囲（大きさの目安）：各平面の距離の最大 */

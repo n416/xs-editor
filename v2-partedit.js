@@ -11,7 +11,7 @@
 // 直すのはいつも「自分のパーツ」（id が u· で始まる。カタログのパーツを開くと、写しを作ってそれを直す。元は変わらない）。
 // v2.js が ctx（3D の画面・つまみ・置いたパーツ・保存の出入り口）を渡す。
 import * as THREE from 'three';
-import { buildHull, hullReach, movePlanes } from './hull.js';
+import { buildHull, hullReach, movePlanes, hasSmoothMarks, smoothSets, smoothFollow, markPlane } from './hull.js';
 import { planesFromPoints } from './xsasm-lib.js';
 import { ROLE_LABEL, ROLE_COLOR, GLOW_ROLES, roleOf } from './paint.js';
 import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs } from './partgeo.js';
@@ -399,7 +399,7 @@ export function initPartEdit(ctx) {
   function refresh(panel = true) {
     if (!st) return;
     clearHelpers();
-    { const pc = block(); if (pc && !hullEdit(pc)) st.mode = 'block'; st.pts = hullEdit(pc) ? cornersOf(pc.planes) : null; }   // 角の並び（右の欄の「角の位置」も使う）
+    { const pc = block(); if (pc && !hullEdit(pc)) st.mode = 'block'; st.pts = hullEdit(pc) ? cornersOf(pc.planes) : null; st.mk = st.pts ? smoothSets(pc, st.pts) : null; }   // （st.mk：滑らかな陰の印の面の角。つまみで動かす間、印を付いてこさせる。issue 1750）   // 角の並び（右の欄の「角の位置」も使う）
     renderHead(); renderLeft(); renderTools();
     if (panel) renderRight();   // （数値を打ち終えたときは右の欄を作り直さない：次の欄へ移った入力が消えないように）
     if (!seat()) return;
@@ -418,7 +418,7 @@ export function initPartEdit(ctx) {
       // 軸が「パーツ」の時（issue 1465）：つまみの向きは、最後に選んだブロック（block()）の向き
       const h = new THREE.Object3D(); h.position.copy(b.getCenter(new THREE.Vector3())); if (axis === 'part') h.quaternion.copy(blockQ(pc)); holder.add(h); h.updateMatrix();
       st.helper = h; st.H0i = h.matrix.clone().invert();
-      st.multi = pcs.map(p => (hullEdit(p) ? { pc: p, pts: cornersOf(p.planes) } : { pc: p, M: tfMatrix(p.tf), tf0: structuredClone(p.tf ?? null) }));
+      st.multi = pcs.map(p => (hullEdit(p) ? (q => ({ pc: p, pts: q, mk: smoothSets(p, q) }))(cornersOf(p.planes)) : { pc: p, M: tfMatrix(p.tf), tf0: structuredClone(p.tf ?? null) }));
       gizmo.setSpace(axis === 'part' ? 'local' : 'world'); gizmo.attach(h);
     } else if (st.mode === 'corner' && selOf().length < 2) {
       const twin = symOn() && st.corner >= 0 ? mirrorIndex(st.pts, st.corner) : -1;
@@ -786,8 +786,9 @@ export function initPartEdit(ctx) {
   const check = (label, id, title = '') => `<label class="chk" title="${title}"><input type="checkbox" data-c="${id}" ${binds[id].get() ? 'checked' : ''}>${label}</label>`;
   /** 面で囲った形：角を中心 c のまわりに k 倍して、中心を to へ */
   function hullTo(pc, c, k, to) {
-    const pl = planesOf(cornersOf(pc.planes).map(p => [0, 1, 2].map(a => to[a] + (p[a] - c[a]) * k[a])));
-    if (pl) pc.planes = pl;
+    const old = cornersOf(pc.planes), mk = smoothSets(pc, old), pts = old.map(p => [0, 1, 2].map(a => to[a] + (p[a] - c[a]) * k[a]));
+    const pl = planesOf(pts);
+    if (pl) { pc.planes = pl; smoothFollow(pc, mk, pts); }
     return !!pl;
   }
   // ---- ジョイント（issue 1293 の 1、テスター ポッチャさん 2026-11-28 #色々なツールへの要望「パーツエディタの方でもジョイントを足せるように」）：
@@ -1070,8 +1071,9 @@ export function initPartEdit(ctx) {
         // （issue 1493 の再オープン、しゃりんさん「数値入力でも歪ませず、同じ形状を保ったままパーツを回転させられるように」。つまみは issue 1407 で直っていた）
         const c2 = boxOf(pc).getCenter(new THREE.Vector3());
         const M = seenMove(new THREE.Matrix4().makeTranslation(c2.x, c2.y, c2.z).multiply(Rn.multiply(Ro.invert())).multiply(new THREE.Matrix4().makeTranslation(-c2.x, -c2.y, -c2.z)), c2);   // （真ん中 c2 のまわりに）
-        const pl = planesOf(cornersOf(pc.planes).map(p => new THREE.Vector3(...p).applyMatrix4(M).toArray()));
-        if (pl) { pc.planes = pl; rot[a] = v; }
+        const old = cornersOf(pc.planes), mk = smoothSets(pc, old), pts = old.map(p => new THREE.Vector3(...p).applyMatrix4(M).toArray());
+        const pl = planesOf(pts);
+        if (pl) { pc.planes = pl; smoothFollow(pc, mk, pts); rot[a] = v; }
       }));
       html.push(row3('中心', ['c0', 'c1', 'c2'], step), row3('大きさ', ['z0', 'z1', 'z2'], step), row3('回転', ['t0', 't1', 't2'], 5),
         '<div class="hint">3 つの欄は 左右・上下・前後（パーツの座標）。回転は度で、x・y・z の軸の回りに、ブロックの真ん中で回す。この形は向きを角に焼き込んで持つので、回転の欄は今の向きからの角度（ほかのブロックを選ぶ・つまみで動かすと 0 に戻る）。3D のつまみ（E）でも回せる</div>');
@@ -1114,6 +1116,12 @@ export function initPartEdit(ctx) {
         html.push(row3('角の位置', ['k0', 'k1', 'k2'], step), '<div class="pebar"><button id="peCornerDel" title="この角をなくす（残りの角で形を作り直す）">この角を消す</button></div>');
       }
       if (st.mode === 'edge' && st.edge >= 0) html.push(`<div class="pebar"><button id="peEdgeMid" title="${nSel > 1 ? '選んだ辺それぞれ' : 'この辺'}の真ん中に角を 1 つ足す（左右対称なら反対側の辺にも）。形はいつも凸なので、角は辺から少し外へ出して置く：引き出すと、とがった形・屋根の形になる">辺の真ん中に角を足す</button>${nSel === 1 ? '<button id="peEdgeJoin" title="この辺の両端の角を、辺の真ん中の 1 つの角にまとめる（とがった形・屋根の形になる）">辺を 1 つの角にまとめる</button>' : ''}</div>`);
+      // 滑らかな陰（issue 1750）：選んだ面・辺だけ陰をならす（角・面は増やさない）
+      if ((st.mode === 'face' && st.face >= 0) || (st.mode === 'edge' && st.edge >= 0)) {
+        const all = smoothTargets(pc).every(t => t.on), what = st.mode === 'face' ? (nSel > 1 ? '選んだ面' : 'この面') : (nSel > 1 ? '選んだ辺' : 'この辺');
+        html.push(`<div class="pebar"><button id="peSmooth" data-on="${all ? 0 : 1}" title="${all ? `${what}の陰を、面ごとに平らな角ばった陰に戻す` : `${what}の陰を滑らかにする（角・面の数は変えず、陰だけをとなりの面となめらかにつなぐ${st.mode === 'face' ? '。となり合う滑らかな面どうしの辺がつながる' : '。その辺の両側の面の陰がつながる'}）`}${symOn() ? '。左右対称なら反対側も' : ''}">${all ? '角ばった陰に戻す' : '滑らかな陰にする'}</button></div>`);
+      }
+      if (hasSmoothMarks(pc) && st.mode !== 'block') html.push(`<div class="pebar"><span class="hint">滑らかな陰：面 ${pc.smoothF?.length ?? 0} 枚・辺 ${pc.smoothE?.length ?? 0} 本</span><button id="peSmoothOff" title="このブロックの滑らかな陰をぜんぶやめて、面ごとに平らな陰に戻す">ぜんぶ角ばった陰に戻す</button></div>`);
       if (st.mode === 'face' && st.face >= 0 && nSel === 1) html.push('<div class="pebar"><button id="peFaceCorner" title="この面の真ん中に角を 1 つ足す（引き出すと、とがった形・屋根の形になる）">面の真ん中に角を足す</button><button id="peFaceDel" title="この面をなくす（となりの面が伸びてふさぐ）">この面をなくす</button></div>');
       html.push('<h2>辺の面取り</h2>', slider('面取り幅', 'bevel', 0, +(S * 0.25).toFixed(4), +(S / 400).toPrecision(1)), slider('段数', 'bevelSegs', 1, 6, 1), '<div class="hint">段数 1 は斜めに落とす、2 以上は丸める</div>');
     } else if (kind === 'bellows') {
@@ -1304,6 +1312,8 @@ export function initPartEdit(ctx) {
     if ($('#peEdgeMid')) $('#peEdgeMid').onclick = edgeMid;
     if ($('#peFaceCorner')) $('#peFaceCorner').onclick = addCornerOnFace;
     if ($('#peFaceDel')) $('#peFaceDel').onclick = removeFace;
+    if ($('#peSmooth')) $('#peSmooth').onclick = () => setSmooth($('#peSmooth').dataset.on === '1');
+    if ($('#peSmoothOff')) $('#peSmoothOff').onclick = () => { delete pc.smoothF; delete pc.smoothE; changed(false); };
     if ($('#peToHull')) $('#peToHull').onclick = toHull;
     for (const el of E.right.querySelectorAll('[data-sechard]')) el.onchange = () => { const sec = pc.secs[+el.dataset.sechard]; if (el.checked) sec.hard = true; else delete sec.hard; changed(false); };
     for (const el of E.right.querySelectorAll('[data-secadd]')) el.onclick = () => {
@@ -1591,7 +1601,7 @@ export function initPartEdit(ctx) {
     const c = structuredClone(pc);
     delete c.joint; delete c.jt;   // （写しはジョイントを外し、形態のずれだけ残す：issue 1293。機体の「反対側にも」と同じ）
     c.name = uniqueName(pc.name + (mirror ? '（反転）' : '（写し）'));
-    if (hullEdit(pc)) { if (mirror) c.planes = pc.planes.map(p => [-p[0], p[1], p[2], p[3]]); }
+    if (hullEdit(pc)) { if (mirror) { c.planes = pc.planes.map(p => [-p[0], p[1], p[2], p[3]]); if (c.smoothF) c.smoothF = c.smoothF.map(n => [-n[0], n[1], n[2]]); if (c.smoothE) c.smoothE = c.smoothE.map(e => e.map(n => [-n[0], n[1], n[2]])); } }
     else if (mirror) c.tf = { p: [-pc.tf.p[0], pc.tf.p[1], pc.tf.p[2]], r: [pc.tf.r[0], -pc.tf.r[1], -pc.tf.r[2]], s: [-pc.tf.s[0], pc.tf.s[1], pc.tf.s[2]], ...(pc.tf.pre ? { pre: pc.tf.pre.slice() } : {}) };   // （左右の反転は左から掛かるので、pre はそのまま）
     st.def.pieces.splice(st.sel + 1, 0, c); st.sel += 1; clearSel();
     changed(true); flashBlock();
@@ -1616,8 +1626,8 @@ export function initPartEdit(ctx) {
     const pc = block(), pts = st.pts.map(p => p.slice());
     pts[st.corner][axis] = v;
     if (st.twin >= 0) pts[st.twin] = st.twin === st.corner ? [0, pts[st.corner][1], pts[st.corner][2]] : [-pts[st.corner][0], pts[st.corner][1], pts[st.corner][2]];
-    const pl = planesOf(pts);
-    if (pl) { pc.planes = pl; st.pts = pts; st.keepCorner = pts[st.corner]; }
+    const pl = planesOf(pts), mk = smoothSets(pc, st.pts);
+    if (pl) { pc.planes = pl; smoothFollow(pc, mk, pts); st.pts = pts; st.keepCorner = pts[st.corner]; }
   }
   /** 角の並びが作り直された後、動かした角（位置 at）を選び直す */
   function reselectCorner(at) {
@@ -1629,10 +1639,10 @@ export function initPartEdit(ctx) {
     // 選んだ角ぜんぶ（左右対称なら反対側の角も）
     const pc = block(), all = cornersOf(pc.planes), drop = new Set(selOf());
     if (symOn()) for (const i of [...drop]) { const t = mirrorIndex(all, i); if (t >= 0) drop.add(t); }
-    const pts = all.filter((_, i) => !drop.has(i));
+    const pts = all.filter((_, i) => !drop.has(i)), mk = smoothSets(pc, all);
     const pl = planesOf(pts);
     if (!pl) { ctx.note('これ以上角を消すと、形がなくなります', true); return; }
-    pc.planes = pl; clearSel(); changed(false);
+    pc.planes = pl; smoothFollow(pc, mk, all.map((p, i) => (drop.has(i) ? null : p))); clearSel(); changed(false);
   }
   function addCornerOnFace() {
     const pc = block(), f = faceInfo(pc, st.face); if (!f) return;
@@ -1640,7 +1650,8 @@ export function initPartEdit(ctx) {
     const pts = [...f.all, at];
     if (symOn() && Math.abs(at[0]) > 1e-3) pts.push([-at[0], at[1], at[2]]);
     const pl = planesOf(pts); if (!pl) return;
-    pc.planes = pl; st.mode = 'corner'; st.face = -1; reselectCorner(at); changed(false);
+    const mk = smoothSets(pc, st.pts);
+    pc.planes = pl; smoothFollow(pc, mk, st.pts); st.mode = 'corner'; st.face = -1; reselectCorner(at); changed(false);
   }
   /** 選んだ辺の両端の角を、辺の真ん中の 1 つの角にまとめる（左右対称なら反対側の辺も） */
   function joinEdge() {
@@ -1649,7 +1660,8 @@ export function initPartEdit(ctx) {
     if (symOn()) { const ta = mirrorIndex(pts, e.a), tb = mirrorIndex(pts, e.b); if (ta >= 0 && tb >= 0 && !drop.has(ta)) { drop.add(ta); drop.add(tb); add.push([-m[0], m[1], m[2]]); } }
     const pl = planesOf([...pts.filter((_, i) => !drop.has(i)), ...add]);
     if (!pl) { ctx.note('この辺をまとめると、形がなくなります', true); return; }
-    pc.planes = pl; st.mode = 'corner'; st.edge = -1; reselectCorner(m); changed(false);
+    const mk = smoothSets(pc, pts);
+    pc.planes = pl; smoothFollow(pc, mk, pts.map((p, i) => (drop.has(i) ? null : p))); st.mode = 'corner'; st.edge = -1; reselectCorner(m); changed(false);
   }
   /** 選んだ辺（いくつでも）の真ん中に角を 1 つずつ足す（左右対称なら反対側の辺にも。issue #313）。面で囲った形はいつも凸で、辺の上にちょうど置いた角は
    *  形の角にならずに消えるので、となり合う 2 枚の面の向きの真ん中（辺の n）へ、ブロックの大きさの 4 % だけ外へ出して置く。足した角を選んだまま「角」へ */
@@ -1664,9 +1676,49 @@ export function initPartEdit(ctx) {
     }
     const pl = planesOf([...st.pts, ...add]);
     if (!pl) return;
-    pc.planes = pl; st.mode = 'corner';
+    const mk = smoothSets(pc, st.pts);
+    pc.planes = pl; smoothFollow(pc, mk, st.pts); st.mode = 'corner';
     const pts = cornersOf(pl), ks = add.map(a => pts.findIndex(p => Math.hypot(p[0] - a[0], p[1] - a[1], p[2] - a[2]) < 1e-3)).filter(k => k >= 0);
     st.edge = -1; st.corner = ks.length ? ks[ks.length - 1] : -1; st.more = ks.slice(0, -1);
+    changed(false);
+  }
+  // ---- 滑らかな陰（issue 1750、temu さん 2026-12-11「指定した辺もしくは面を形を変えずに(辺や面を増やさずに)滑らかにできるように」）----
+  /** 平面 k の外向き（単位） */
+  const planeDir = (pc, k) => { const q = pc.planes[k], l = Math.hypot(q[0], q[1], q[2]) || 1; return [q[0] / l, q[1] / l, q[2] / l].map(r => Math.round(r * 1e6) / 1e6); };
+  const flipX = n => [-n[0], n[1], n[2]];
+  /** 辺 e のとなり合う 2 枚の面の番号（角 a・b の両方が乗る面。2 枚無ければ null） */
+  function edgePlanes(pc, e) {
+    const on = (q, p) => { const l = Math.hypot(q[0], q[1], q[2]) || 1; return Math.abs((p[0] * q[0] + p[1] * q[1] + p[2] * q[2] - q[3]) / l) < 1e-3; };
+    const ks = pc.planes.map((q, k) => k).filter(k => on(pc.planes[k], st.pts[e.a]) && on(pc.planes[k], st.pts[e.b]));
+    return ks.length >= 2 ? ks.slice(0, 2) : null;
+  }
+  /** 選んだ面・辺ごとの { dirs：印の向き（面は 1 つ、辺は 2 つ）, on：もう滑らかの印があるか }。左右対称なら反対側も入れる */
+  function smoothTargets(pc) {
+    const out = [], face = st.mode === 'face';
+    const has = dirs => (face ? (pc.smoothF ?? []).some(m => markPlane(pc.planes, m) === markPlane(pc.planes, dirs[0]))
+      : (pc.smoothE ?? []).some(([a, b]) => { const x = [markPlane(pc.planes, a), markPlane(pc.planes, b)].sort(), y = [markPlane(pc.planes, dirs[0]), markPlane(pc.planes, dirs[1])].sort(); return x[0] === y[0] && x[1] === y[1]; }));
+    const keyOf = dirs => dirs.map(d => markPlane(pc.planes, d)).sort((a, b) => a - b).join(':');   // （同じ面・同じ辺は 1 つ。x = 0 をまたぐ辺は、左右を返すと同じ辺）
+    const push = dirs => { if (dirs.some(d => markPlane(pc.planes, d) < 0)) return; const k = keyOf(dirs); if (!out.some(o => o.key === k)) out.push({ dirs, key: k, on: has(dirs) }); };
+    for (const k of selOf()) {
+      let dirs = null;
+      if (face && pc.planes[k]) dirs = [planeDir(pc, k)];
+      else if (!face && st.edges?.[k]) { const ks = edgePlanes(pc, st.edges[k]); if (ks) dirs = ks.map(j => planeDir(pc, j)); }
+      if (!dirs) continue;
+      push(dirs);
+      if (symOn() && dirs.some(d => Math.abs(d[0]) > 1e-4)) push(dirs.map(flipX));
+    }
+    return out;
+  }
+  /** 選んだ面・辺を滑らかな陰にする（on）／角ばった陰に戻す */
+  function setSmooth(on) {
+    const pc = block(), ts = smoothTargets(pc); if (!ts.length) return;
+    const face = st.mode === 'face', key = face ? 'smoothF' : 'smoothE';
+    const same = (m, t) => (face ? markPlane(pc.planes, m) === markPlane(pc.planes, t.dirs[0])
+      : (x => x[0] === x[2] && x[1] === x[3])([...[m[0], m[1]].map(d => markPlane(pc.planes, d)).sort(), ...t.dirs.map(d => markPlane(pc.planes, d)).sort()]));
+    let list = (pc[key] ?? []).filter(m => !ts.some(t => same(m, t)));   // （同じ面・辺の印は 1 つだけ）
+    if (on) list = list.concat(ts.map(t => (face ? t.dirs[0] : t.dirs)));
+    if (list.length) pc[key] = list; else delete pc[key];
+    ctx.note(on ? `${ts.length} ${face ? '枚の面' : '本の辺'}を滑らかな陰にしました（角・面の数は同じ）` : `${ts.length} ${face ? '枚の面' : '本の辺'}を角ばった陰に戻しました`);
     changed(false);
   }
   function removeFace() {
@@ -1674,14 +1726,16 @@ export function initPartEdit(ctx) {
     // 面をなくして形が開いてしまわないか（角が遠くへ飛ばないか）を確かめる
     const pts = pl.length >= 4 ? cornersOf(pl) : [];
     if (pts.length < 4 || pts.some(p => Math.max(Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2])) > reach * 0.9)) { ctx.note('この面をなくすと、形が閉じなくなります', true); return; }
-    pc.planes = pl; clearSel(); changed(false);
+    const mk = smoothSets(pc, st.pts);
+    pc.planes = pl; smoothFollow(pc, mk, st.pts); clearSel(); changed(false);
   }
   /** 面で囲った形の置き方（位置・回転・拡大）を、形に焼き込む（角・面を直せるようになる） */
   function bakeTf() {
     const pc = block(); if (!pc?.tf) return;
-    const M = tfMatrix(pc.tf), pl = planesOf(cornersOf(pc.planes).map(p => new THREE.Vector3(...p).applyMatrix4(M).toArray()));
+    const old = cornersOf(pc.planes), M = tfMatrix(pc.tf), pts = old.map(p => new THREE.Vector3(...p).applyMatrix4(M).toArray()), pl = planesOf(pts);
     if (!pl) { ctx.note('この形は焼き込めません', true); return; }
-    pc.planes = pl; delete pc.tf;
+    const mk = smoothSets(pc, old);
+    pc.planes = pl; smoothFollow(pc, mk, pts); delete pc.tf;
     changed(false);
   }
   /** 押し出し・回転体を、面で囲った形（凸）に変える */
@@ -1806,7 +1860,7 @@ export function initPartEdit(ctx) {
       // 置き方を持つ形も、縦横で違う倍率のパーツの中で回す時は画面で見た動き（Mh）を掛け、表せないつぶれは pre に持つ（issue 1493。取り込んだ形 mesh は前のまま）
       const seen = gizmo.mode === 'rotate' && !seatEven();
       for (const b of st.multi) {
-        if (b.pts) { const pl = planesOf(b.pts.map(p => V(p).applyMatrix4(Mh).toArray())); if (pl) b.pc.planes = pl; continue; }
+        if (b.pts) { const pts = b.pts.map(p => V(p).applyMatrix4(Mh).toArray()), pl = planesOf(pts); if (pl) { b.pc.planes = pl; smoothFollow(b.pc, b.mk, pts); } continue; }
         const mesh = kindOf(b.pc) === 'mesh';
         b.pc.tf = roundTf(tfFromMatrix((seen && !mesh ? Mh : M).clone().multiply(b.M), b.tf0, { pre: !mesh }));
       }
@@ -1816,7 +1870,7 @@ export function initPartEdit(ctx) {
       const pts = st.pts.map((p, i) => (i === st.corner ? at : p));
       if (st.twin >= 0) { if (st.twin === st.corner) pts[st.corner] = [0, at[1], at[2]]; else pts[st.twin] = [-at[0], at[1], at[2]]; }
       const pl = planesOf(pts);
-      if (pl) { pc.planes = pl; st.ptsNow = pts; live(); }
+      if (pl) { pc.planes = pl; smoothFollow(pc, st.mk, pts); st.ptsNow = pts; live(); }
     } else if (st.mode !== 'block' && st.helper) {
       // 辺・面：つまみの動き（つかんだ時からの移動・回転・拡大）を、その辺・面の角にだけ掛けて、凸の立体を作り直す（となりの面が傾く）。
       // 平面だけを動かすと、丸めた形ではとなりの面にすぐ閉じられて、面が出てこない。反対側の角には左右を返した動きを掛ける。
@@ -1828,14 +1882,14 @@ export function initPartEdit(ctx) {
         return st.twinIx.has(i) ? V(p).applyMatrix4(Ms).toArray() : p;
       });
       const pl = planesOf(pts);
-      if (pl) { pc.planes = pl; st.ptsNow = pts; live(); }
+      if (pl) { pc.planes = pl; smoothFollow(pc, st.mk, pts); st.ptsNow = pts; live(); }
     } else if (st.helper && hullEdit(pc)) {
       const h = st.helper; h.updateMatrix();
       // 画面で見た回転・拡大に直して角に掛ける：置いた 1 個を縦横で違う倍率に拡大していても、回した形がゆがまない（issue 1407）
       // （H0⁻¹：つかんだ時のつまみの置き方の逆。軸が世界なら c0 へ動かすだけ、パーツならその向きの回転も入る。issue 1465）
       const M = seenMove(h.matrix.clone().multiply(st.H0i), st.c0);
-      const pl = planesOf(st.pts0.map(p => new THREE.Vector3(...p).applyMatrix4(M).toArray()));
-      if (pl) { pc.planes = pl; live(); }
+      const pts = st.pts0.map(p => new THREE.Vector3(...p).applyMatrix4(M).toArray()), pl = planesOf(pts);
+      if (pl) { pc.planes = pl; smoothFollow(pc, st.mk, pts); live(); }
     } else if (st.helper) {
       const h = st.helper, D = 180 / Math.PI;
       if (gizmo.mode === 'rotate' && st.T0 && kindOf(pc) !== 'mesh' && !seatEven()) {
