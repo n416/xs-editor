@@ -63,6 +63,11 @@
   .items { display: flex; flex-direction: column; gap: 1px; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 4px; padding: 2px; }
   .items > div { display: flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; cursor: pointer; }
   .items > div.sel { background: #2b4a6f; }
+  .decal { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 4px; }
+  .decal .items { max-height: 120px; margin: 3px 0; }
+  .decal .row label { width: auto; }
+  .decal input[type=number] { width: 58px; }
+  .decal .row input[type=text] { flex: 1; }
   .items > div span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row { display: flex; gap: 4px; align-items: center; margin: 3px 0; }
   .row label { width: 34px; color: var(--dim); flex: none; }
@@ -277,6 +282,17 @@
       <label class="chk" title="ゲームで特殊システムを発動した時（AXIS の発動・飛行形態に入った時）に、今の姿勢のまま外れて落ちる部品にする。その出撃の間は戻らない（AXIS が終わっても・人型に戻っても）。出直すと元の姿。AXIS も飛行形態も無い XS では何も起きない。左右の対の部品は、反対側にも同じ印が付く。外れた後の姿は 3D の上の「発動後を見る」で見られる。見た目だけ（当たり判定・性能は変わらない）"><input type="checkbox" id="fSysPurge">特殊システムの発動で外れる</label>
       <div class="hint" id="fSysPurgeNote" hidden></div>
       <div class="row one"><label>ロマン砲変形</label><select id="fRoman" title="ゲームでその武器を撃ち切った時（弾倉も予備も 0）に見た目が変わる部品にする。「外れる」部品は腕などから外れて落ち、「出る」部品はそれまで隠れていて撃ち切ると現れる。弾が戻れば元の姿に戻る。スロットは武器スロットの番号（1・2・3）。当たり判定・性能は変わらない。撃ち切った後の姿は 3D の上の「撃ち切り後を見る」で見られる"><option value="">なし</option><option value="1d">スロット 1 を撃ち切ると外れる</option><option value="2d">スロット 2 を撃ち切ると外れる</option><option value="3d">スロット 3 を撃ち切ると外れる</option><option value="1s">スロット 1 を撃ち切ると出る</option><option value="2s">スロット 2 を撃ち切ると出る</option><option value="3s">スロット 3 を撃ち切ると出る</option></select></div>
+      <div id="decalBox" class="decal">
+        <div class="bar"><b style="color:var(--dim);font-weight:400" title="文字・画像を、このパーツの面に貼る（issue 1751）">デカール</b><button id="bDecalText" class="small" title="文字を貼る：押してから、3D の機体の貼りたい面を押す（Esc でやめる）">文字を貼る</button><button id="bDecalImg" class="small" title="PNG 画像（透けもそのまま）を貼る：画像を選んでから、3D の機体の貼りたい面を押す。長い辺は 256 px まで縮める">画像を貼る</button><input type="file" id="fDecalFile" accept="image/png,image/webp,image/jpeg" hidden></div>
+        <div id="decalList" class="items"></div>
+        <div id="decalEdit" hidden>
+          <div class="row" id="decalTextRow"><label>文字</label><input type="text" id="fDecalText" maxlength="24"></div>
+          <div class="row" id="decalFontRow"><label>書体</label><select id="fDecalFont"></select><label class="chk"><input type="checkbox" id="fDecalBold">太字</label><input type="color" id="fDecalColor" title="文字の色"></div>
+          <div class="row"><label>大きさ</label><input type="number" step="0.01" min="0.01" max="2" id="fDecalSize" title="幅（エディタの単位。機体の高さが 3）"><label>角度</label><input type="number" step="5" id="fDecalRot" title="面の上で回す角度（度）"></div>
+          <div class="bar"><button id="bDecalMove" class="small" title="押してから、3D で新しく貼りたい面を押す（ほかのパーツの面でもよい）">貼り直す</button><button id="bDecalDup" class="small" title="同じデカールを、次に 3D で押した面にもう 1 枚貼る">複製</button><button id="bDecalDel" class="small" title="このデカールを消す">消す</button></div>
+        </div>
+        <div class="hint">今はエディタの中だけの見た目です（ゲーム用の書き出し・みんなの機体の投稿には入りません）</div>
+      </div>
       <div id="itemForm"></div>
       <div id="itemJoint"></div>
       <div class="hint one">3 つの欄は 左右・上下・前後。回転は度。3D のつまみ（右上の 移動・回転・拡大）でも動かせる</div>
@@ -436,6 +452,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=1b0e6af"></script>
+<script type="module" src="./v2.js?v=4544e25"></script>
 </body>
 </html>

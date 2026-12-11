@@ -27,6 +27,7 @@ import { initShare, errWhere } from './v2-share.js';
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
+import { FONTS as DECAL_FONTS, DECAL_MAX, DECAL_BYTES, DECAL_TEXT_MAX, newText as newDecalText, readImage as readDecalImage, decalLoad, holderOfHit, spotOf, buildDecals, clearDecals, hideDecals } from './v2-decal.js';
 import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBase, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, hasSysPurgeBlock, sysPurgedDoc, SYS_KINDS, hasForm1, hasForm1Hide, HIDE_S, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, formWhenNOf, setFormWhenN, gameForms, needsFormMerge, mergeGameForms, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes, repackGlb } from './v2-weld.js';
@@ -712,6 +713,7 @@ function placeHead() { const { k, at } = headPlace(); for (const h of [headHolde
 function rebuild() {
   endFlash();
   rebuildMain();
+  if (PE.active()) clearDecals(); else buildDecals(items, groups, scene);   // デカール（issue 1751）：パーツの形・置き方を作った後に、面へ投影して作り直す。パーツエディタの間は出さない
   drawEdges();
   applyPurgeView();
   if (!PE.active()) bench?.afterRebuild();
@@ -846,6 +848,7 @@ canvas.addEventListener('pointerup', e => {
   const r = canvas.getBoundingClientRect();
   const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   if (PE.active()) { PE.pick(ndc, e.ctrlKey || e.shiftKey || e.metaKey); return; }   // パーツを直している間は、ブロック・角・辺・面を選ぶ（Ctrl・Shift で選び足す）
+  if (decalWait) { placeDecal(ndc); return; }   // デカールを貼る面を待っている（issue 1751）
   const i = hitAt(ndc);
   if (e.altKey) selectOne(i); else select(i, e.ctrlKey || e.shiftKey || e.metaKey);   // Ctrl・Shift で選び足す・外す。Alt はグループの中の 1 つだけ
 });
@@ -1285,6 +1288,7 @@ function fillFields() {
   fillItemForm();
   fillJoint();
   fillMulti();
+  fillDecal();
 }
 for (const [id, [k, j]] of Object.entries(FIELDS)) $('#' + id).oninput = () => {
   if (selected < 0) return;
@@ -1321,6 +1325,97 @@ $('#fRoman').onchange = () => {
   for (const i of set) { if (v) items[i].roman = { s: +v[0], m: v[1] }; else delete items[i].roman; }
   rebuild(); save(); note(v ? `${set.length} 個を、スロット ${v[0]} の武器を撃ち切ると${v[1] === 'd' ? '外れて落ちる' : '現れる'}部品にしました` : `${set.length} 個のロマン砲変形の印を外しました`);
 };
+// ---- デカール（issue 1751 [テスター ポッチャさん 2026-12-11 #色々なツールへの要望]、v2-decal.js）：文字・PNG 画像を、置いたパーツの面に貼る。
+// 「文字を貼る」「画像を貼る」を押してから 3D の面を押すと、押したパーツ（item.decals）に貼る。欄で文字・書体・色・大きさ・角度、貼り直す・複製・消す。
+// 今はエディタの中だけの見た目（ゲーム用の書き出し・みんなの機体には入らない）
+var decalWait = null;   // （var：ほかの所から先に呼ばれても困らないように）面を押すのを待っている：{ add: 新しいデカール } か { move: 貼り直すデカール }
+var decalSel = { it: null, k: -1 };   // 欄に出しているデカール（置いたパーツと、その何番目か）
+$('#fDecalFont').innerHTML = DECAL_FONTS.map(([v, l]) => `<option value='${v}'>${l}</option>`).join('');
+const decalNow = () => (decalSel.it && decalSel.it === items[selected] ? decalSel.it.decals?.[decalSel.k] ?? null : null);
+function waitDecal(w, msg) {
+  decalWait = w; canvas.style.cursor = 'crosshair';
+  note(msg ?? '3D の機体の、貼りたい面を押してください（Esc でやめる）');
+}
+function stopDecalWait() { decalWait = null; canvas.style.cursor = ''; }
+function decalRoom(extra = 0) {
+  const { n, bytes } = decalLoad(kept());
+  if (n + 1 > DECAL_MAX) { note(`デカールは 1 つの機体に ${DECAL_MAX} 枚までです`, true); return false; }
+  if (bytes + extra > DECAL_BYTES) { note(`画像のデカールが大きすぎます（合わせて ${Math.round(DECAL_BYTES / 1e6 * 10) / 10} MB まで。ブラウザの保存が溢れないように）`, true); return false; }
+  return true;
+}
+/** 面を押した：その点に貼る（新しく・貼り直す） */
+function placeDecal(ndc) {
+  ray.setFromCamera(ndc, camera);
+  const shown = o => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
+  const hit = ray.intersectObjects(groups, true).find(h => shown(h.object) && h.object.userData.pc && !h.object.userData.pc.blockout);
+  if (!hit) { note('パーツの面を押してください（Esc でやめる）', true); return; }
+  const i = hit.object.userData.index, g = groups[i], hd = g && holderOfHit(hit.object, g);
+  if (!hd || !items[i]) { note('このパーツには貼れません', true); return; }
+  const spot = spotOf(hit, hd.h, ray.ray.direction), w = decalWait;
+  let d;
+  if (w.move) {   // 貼り直す：元のパーツから外して、押したパーツへ
+    const from = decalSel.it; d = w.move;
+    if (from?.decals) { from.decals = from.decals.filter(x => x !== d); if (!from.decals.length) delete from.decals; }
+  } else d = w.add;
+  Object.assign(d, { on: hd.key, p: spot.p, n: spot.n });
+  (items[i].decals ??= []).push(d);
+  stopDecalWait();
+  if (selected !== i) selectOne(i);
+  decalSel = { it: items[i], k: items[i].decals.length - 1 };
+  rebuild(); save();
+  note(w.move ? 'デカールを貼り直しました' : 'デカールを貼りました。右の欄で文字・大きさ・角度を変えられます');
+}
+function fillDecal() {
+  const it = selected >= 0 ? items[selected] : null, box = $('#decalBox');
+  if (!box || !decalSel) return;
+  box.hidden = !it || picked.length > 1;
+  if (!it) return;
+  if (decalSel.it !== it) decalSel = { it, k: it.decals?.length ? 0 : -1 };
+  const list = $('#decalList'); list.innerHTML = '';
+  list.hidden = !it.decals?.length;
+  (it.decals ?? []).forEach((d, k) => {
+    const r = document.createElement('div'); r.className = k === decalSel.k ? 'sel' : '';
+    const sp = document.createElement('span'); sp.textContent = `${k + 1}. ${d.kind === 'img' ? `画像（${d.w}×${d.h}）` : `文字「${d.text}」`}`;
+    r.appendChild(sp);
+    r.onclick = () => { decalSel = { it, k }; fillDecal(); };
+    list.appendChild(r);
+  });
+  const d = decalNow();
+  $('#decalEdit').hidden = !d;
+  if (!d) return;
+  const txt = d.kind !== 'img';
+  $('#decalTextRow').hidden = !txt; $('#decalFontRow').hidden = !txt;
+  if (txt) { $('#fDecalText').value = d.text ?? ''; $('#fDecalFont').value = d.font ?? DECAL_FONTS[0][0]; $('#fDecalBold').checked = !!d.bold; $('#fDecalColor').value = d.color ?? '#ffffff'; }
+  $('#fDecalSize').value = d.size ?? 0.12; $('#fDecalRot').value = d.rot ?? 0;
+}
+/** 欄で変えた：形だけ作り直す（パーツは作り直さない） */
+function decalChanged(relist = false) { buildDecals(items, groups, scene); save(); if (relist) fillDecal(); }
+$('#bDecalText').onclick = () => { if (selected < 0 || !decalRoom()) return; waitDecal({ add: newDecalText() }); };
+$('#bDecalImg').onclick = () => { if (selected < 0) return; $('#fDecalFile').value = ''; $('#fDecalFile').click(); };
+$('#fDecalFile').onchange = async () => {
+  const f = $('#fDecalFile').files?.[0]; if (!f) return;
+  try {
+    const im = await readDecalImage(f);
+    if (!decalRoom(im.img.length)) return;
+    waitDecal({ add: { kind: 'img', ...im, size: 0.15, rot: 0 } }, `画像（${im.w}×${im.h}）を読みました。3D の機体の、貼りたい面を押してください（Esc でやめる）`);
+  } catch (e) { note(e.message, true); }
+};
+$('#fDecalText').oninput = () => { const d = decalNow(); if (!d) return; d.text = $('#fDecalText').value.slice(0, DECAL_TEXT_MAX); decalChanged(); const r = $('#decalList').children[decalSel.k]?.firstChild; if (r) r.textContent = `${decalSel.k + 1}. 文字「${d.text}」`; };
+$('#fDecalFont').onchange = () => { const d = decalNow(); if (d) { d.font = $('#fDecalFont').value; decalChanged(); } };
+$('#fDecalBold').onchange = () => { const d = decalNow(); if (d) { d.bold = $('#fDecalBold').checked; decalChanged(); } };
+$('#fDecalColor').oninput = () => { const d = decalNow(); if (d) { d.color = $('#fDecalColor').value; decalChanged(); } };
+$('#fDecalSize').oninput = () => { const d = decalNow(), v = parseFloat($('#fDecalSize').value); if (d && Number.isFinite(v) && v > 0) { d.size = Math.min(2, v); decalChanged(); } };
+$('#fDecalRot').oninput = () => { const d = decalNow(), v = parseFloat($('#fDecalRot').value); if (d && Number.isFinite(v)) { d.rot = v; decalChanged(); } };
+$('#bDecalMove').onclick = () => { const d = decalNow(); if (d) waitDecal({ move: d }, '3D で、このデカールを新しく貼りたい面を押してください（Esc でやめる）'); };
+$('#bDecalDup').onclick = () => { const d = decalNow(); if (!d || !decalRoom(d.kind === 'img' ? d.img.length : 0)) return; const c = structuredClone(d); delete c.on; delete c.p; delete c.n; waitDecal({ add: c }, '3D で、写しを貼りたい面を押してください（Esc でやめる）'); };
+$('#bDecalDel').onclick = () => {
+  const d = decalNow(), it = decalSel.it; if (!d) return;
+  it.decals = it.decals.filter(x => x !== d); if (!it.decals.length) delete it.decals;
+  decalSel = { it, k: it.decals?.length ? Math.min(decalSel.k, it.decals.length - 1) : -1 };
+  decalChanged(true); note('デカールを消しました');
+};
+addEventListener('keydown', e => { if (e.key === 'Escape' && decalWait) { stopDecalWait(); note('デカールを貼るのをやめました'); } });
+
 // ---- まとめて数値で動かす（issue 1190、テスター Wijick さん 2026-11-25「形態を複数作る時、グループしたパーツは数値を入力したら一緒に動かせるように」）：
 // 2 つ以上を選んでいる時（グループを押すと全部が選ばれる）、右の「位置」は選んだもの全部の真ん中、「回転」はその真ん中を軸に回した量（選び直すと 0）。
 // 数を変えると全部が一緒に動く（部品どうしの位置・向きはそのまま）。形態 1 では置き方（mov・rot）を、形態 2 からはその形態のずらす・回す（item.forms[n] の p・r）を変える。
@@ -2230,7 +2325,7 @@ const adjusted = list => list.map(it => {
   m[1] += adj.up + (sh ? a.shY : 0); if (sh) m[0] += Math.sign(m[0] || 1) * a.sh;
   return { ...it, mov: m };
 });
-const tidy = list => register(list).filter(it => byId[it.part]).map(it => ({ part: it.part, name: it.name, ...(it.gen ? { gen: it.gen } : {}), ...(it.tilt != null ? { tilt: it.tilt } : {}), ...(it.bone ? { bone: it.bone } : {}), ...(it.grp ? { grp: it.grp } : {}), ...(it.purge ? { purge: true } : {}), ...(it.sysPurge ? { sysPurge: true } : {}), ...(it.roman ? { roman: { s: it.roman.s, m: it.roman.m } } : {}), ...(it.forms ? { forms: it.forms } : {}), ...(formDelayOf(it) ? { formDelay: formDelayOf(it) } : {}), ...(ownWhenOf(it) ? { formWhen: ownWhenOf(it) } : {}), ...(it.joint ? { joint: it.joint } : {}), ...(it.jt ? { jt: it.jt } : {}), ...(stowKindsOf(it).length ? { stowKinds: stowKindsOf(it) } : {}), mov: it.mov ?? [0, 0, 0], rot: it.rot ?? [0, 0, 0], scal: it.scal ?? [1, 1, 1] }));
+const tidy = list => register(list).filter(it => byId[it.part]).map(it => ({ part: it.part, name: it.name, ...(it.gen ? { gen: it.gen } : {}), ...(it.tilt != null ? { tilt: it.tilt } : {}), ...(it.bone ? { bone: it.bone } : {}), ...(it.grp ? { grp: it.grp } : {}), ...(it.purge ? { purge: true } : {}), ...(it.sysPurge ? { sysPurge: true } : {}), ...(it.roman ? { roman: { s: it.roman.s, m: it.roman.m } } : {}), ...(it.forms ? { forms: it.forms } : {}), ...(formDelayOf(it) ? { formDelay: formDelayOf(it) } : {}), ...(ownWhenOf(it) ? { formWhen: ownWhenOf(it) } : {}), ...(it.joint ? { joint: it.joint } : {}), ...(it.jt ? { jt: it.jt } : {}), ...(stowKindsOf(it).length ? { stowKinds: stowKindsOf(it) } : {}), ...(it.decals?.length ? { decals: it.decals } : {}), mov: it.mov ?? [0, 0, 0], rot: it.rot ?? [0, 0, 0], scal: it.scal ?? [1, 1, 1] }));
 $('#bApply').onclick = () => {
   try {
     const d = JSON.parse($('#paste').value.trim());
@@ -2551,7 +2646,7 @@ function fillFormWhen(n) {
 // ---- 置いたパーツ単体の形態（issue #810、テスター ポッチャさん「右枠のパーツ単体でも形態のエディットさせてほしい」）：
 // 右の「置いたパーツ」で選んだパーツ（最後に選んだ 1 つ）の、今の形態でのパーツ全体の見た目（出す・消す、ずらす、回す）。item.forms（v2-forms.js itemFormDelta）
 /** 左右反転の写し：形態も左右を返す */
-function mirrorItem(it) { const m = mirrorOf(it); if (it.forms) m.forms = mirrorForms(it.forms); if (BARREL_OTHER[m.bone]) m.bone = BARREL_OTHER[m.bone]; return dropJoint(m); }   // （砲身1・砲身2 は、反対側の写しでは入れ替わる：issue 1743）   // （写しはジョイントを外し、形態のずれだけ残す：issue 1225）
+function mirrorItem(it) { const m = mirrorOf(it); delete m.decals;   /* （デカールは左右の反転の写しには写さない：文字が裏返るので。issue 1751） */ if (it.forms) m.forms = mirrorForms(it.forms); if (BARREL_OTHER[m.bone]) m.bone = BARREL_OTHER[m.bone]; return dropJoint(m); }   // （砲身1・砲身2 は、反対側の写しでは入れ替わる：issue 1743）   // （写しはジョイントを外し、形態のずれだけ残す：issue 1225）
 function fillItemForm() {
   const box = $('#itemForm'); if (!box) return;
   const it = selected >= 0 ? items[selected] : null;
@@ -3544,8 +3639,9 @@ function unitThumb() {
   resize(); setView('threeq'); camera.position.lerp(orbit.target, 0.1); camera.updateMatrixWorld();
   showForms(formRoots(), 1, 1, 1, formMat); placeItemForms(null);   // （小さな絵は形態 1）
   flamesHidden = true; flameTick(0);   // （炎の見本は写さない）
+  hideDecals(true);   // （デカールは投稿の小さな絵にも写さない：issue 1751）
   renderer.render(scene, camera);
-  flamesHidden = false;
+  flamesHidden = false; hideDecals(false);
   showFormNow();
   const cv = document.createElement('canvas'), src = renderer.domElement, side = Math.min(src.width, src.height);
   cv.width = cv.height = 220;
@@ -3998,7 +4094,7 @@ $('#bAi').onclick = () => AI.open();
 const IMPORT_SAMPLES = ['./samples/wings-import.json'];
 const postText = v => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f<>"'`]/g, '').slice(0, 120)
   : Array.isArray(v) ? v.map(postText) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, postText(x)])) : v;
-const postDoc = () => { const d = postText(structuredClone(unitDoc())); delete d.name; return d; };
+const postDoc = () => { const d = postText(structuredClone(unitDoc())); delete d.name; for (const it of d.items ?? []) delete it.decals; return d; };   // （デカールはみんなの機体へは出さない：人の上げた画像を出してよいかは依頼主の決めを待つ。issue 1751）
 const xsRole = () => { const r = $('#gameId').value.replace(/^[ab]_/, ''); return ROLES[r] ? r : ''; };
 /** 武器だけの作品（置いたパーツが手持ちの武器だけ、「武器を作る」）ならその武器の作ったパーツ、違えば null */
 const weaponOnly = () => { const only = kept(); return only.length && only.every(it => byId[it.part]?.tab === 'weapon') ? byId[only[0].part] : null; };
@@ -4087,7 +4183,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '1b0e6af';
+const BUILD = '4544e25';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
