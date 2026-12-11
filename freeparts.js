@@ -15,7 +15,7 @@ export const E1 = { kind: 'extrude', op: 'add', color: '#c3c9d2', mirror: false,
   segments: 24, arrayCount: 1, arrayStep: [0, 0.15, 0], metal: 0.55, rough: 0.38, blockout: false, bone: 'auto', team: false, glow: null, pivot: 'auto', noHit: false, noHeight: false, gun: null, opacity: null, side: null, top: null, planes: null };
 
 // ---- 付く骨・回転の中心（機体エディタと同じ決まり） ----
-export const BONE_CHOICES = { auto: '自動（名前から）', head: '頭', torso: '胴', hips: '腰', arm: '腕（肩〜ひじ）', shoulder: '肩アーマー（肩関節で回る。動きの指定が無ければ上腕と一緒）', elbow: 'ひじの節（2 重関節）', fore: '前腕・手', leg: '太もも', knee: 'ひざの節（2 重関節）', shin: 'すね', foot: '足（足首から下）', cannon: '大砲の砲身', wing: '翼（背中・ゲームが開く）', skirt: 'スカート（腰の蝶番・脚に押されて開く）' };
+export const BONE_CHOICES = { auto: '自動（名前から）', head: '頭', torso: '胴', hips: '腰', arm: '腕（肩〜ひじ）', shoulder: '肩アーマー（肩関節で回る。動きの指定が無ければ上腕と一緒）', elbow: 'ひじの節（2 重関節）', fore: '前腕・手', leg: '太もも', knee: 'ひざの節（2 重関節）', shin: 'すね', foot: '足（足首から下）', cannon: '大砲の砲身', track: '履帯（その履帯の骨。モーションで回せる）', wing: '翼（背中・ゲームが開く）', skirt: 'スカート（腰の蝶番・脚に押されて開く）' };
 export const PIVOT_CHOICES = { auto: '自動（名前から）', none: 'なし', head: '頭', torso: '胴', arm: '腕（肩）', fore: '前腕（ひじ）', leg: '太もも（股関節）', shin: 'すね（ひざ）', cannon: '大砲（付け根）', skirt: 'スカート（蝶番）' };
 const BONE_RULES = [
   ['hips', /キャタピラ|履帯|車体|転輪|起動輪|誘導輪/],
@@ -69,17 +69,48 @@ export function markTurret(def) {
 }
 /** 大砲のブロックの部品なら、書き出す部品に骨・回転の中心を書き込む（機体エディタの書き出しは名前で決め直すので、決まった値で渡す） */
 const turretFix = (pc, part) => { const t = TURRET.get(pc); return t ? Object.assign(part, { bone: t.bone, pivot: t.pivot ?? 'none' }) : part; };
-/** キャタピラの機体か（脚の骨が無い：脚の部品は腰に付く） */
-export const isTrackedSet = pieces => pieces.some(p => (p.op ?? 'add') === 'add' && !p.blockout && TRACK_RE.test(p.name ?? ''));
+// ---- 履帯の機体の動かし方（issue 1721）----
+// 履帯（キャタピラ・履帯という名前の部品）のある機体を、「履帯」で走らせるか「足関節（骨）」で動かすか。機体の文書の adj.drive = { [形態]: 'legs' }
+// （書いていない形態は「履帯」：今までどおり）。どれか 1 つの形態でも足関節なら、書き出す骨組みに脚の骨を入れ、脚の部品は脚に付く（ゲームの模型は
+// 形態 2 も形態 1 と同じ骨で動くので、骨組みは全部の形態を合わせた物）。履帯の部品は、足関節の時も見た目の飾りとして腰（下の履帯の骨）に付く
+// [テスター 赤味噌さん 2026-12-10 #色々なツールへの要望「履帯機体の駆動方式選択（履帯／足関節）」「変形前・変形後のそれぞれで…選択できるように」]
+export const DRIVES = { track: '履帯（今までどおり。脚の骨は無く、脚の部品は腰に付く）', legs: '足関節（脚の骨で動かす。履帯は飾り）' };
+/** 形態 n の動かし方（'track' | 'legs'） */
+export const driveOf = (adj, n) => (adj?.drive?.[n] === 'legs' ? 'legs' : 'track');
+/** 形態 n の動かし方を書き換える（'track' は消す。どの形態にも無くなったら adj.drive ごと消す） */
+export function setDrive(adj, n, d) {
+  const all = { ...(adj.drive ?? {}) };
+  if (d === 'legs') all[n] = 'legs'; else delete all[n];
+  if (Object.keys(all).length) adj.drive = all; else delete adj.drive;
+}
+/** 形態の数 count までの、足関節の形態（保存・書き出しの前に。無ければ undefined） */
+export const drivesIn = (adj, count) => { const o = Object.fromEntries(Object.entries(adj?.drive ?? {}).filter(([n, d]) => +n >= 1 && +n <= count && d === 'legs')); return Object.keys(o).length ? o : undefined; };
+/** どれかの形態が足関節か */
+export const anyLegsDrive = adj => Object.values(adj?.drive ?? {}).some(d => d === 'legs');
+/** どれかの形態が履帯か（形態の数 count まで） */
+export const anyTrackDrive = (adj, count = 1) => Array.from({ length: Math.max(1, count) }, (_, i) => i + 1).some(n => driveOf(adj, n) === 'track');
+// 今の機体のどれかの形態が足関節か（機体を組む時に入れる：v2.js rebuild、xsengine.js applyUnit）。true の間は isTrackedSet が false
+let legsDrive = false;
+export const setLegsDrive = v => { legsDrive = !!v; };
+/** 履帯の名前の部品があるか（動かし方によらない） */
+export const hasTrackSet = pieces => pieces.some(p => (p.op ?? 'add') === 'add' && !p.blockout && TRACK_RE.test(p.name ?? ''));
+/** キャタピラの機体か（脚の骨が無い：脚の部品は腰に付く）。足関節にした機体は false */
+export const isTrackedSet = pieces => !legsDrive && hasTrackSet(pieces);
+// 履帯の帯（輪・ローラー・枠などでない、帯その物）の部品：骨を決めていなければ履帯の骨（track）に付く（issue 1721）
+const BELT_SKIP_RE = /輪|ローラー|フェンダー|カバー|枠|フレーム|スカート/;
+export const isBeltPart = p => TRACK_RE.test(p.name ?? '') && !BELT_SKIP_RE.test(p.name ?? '');
 /** 部品が付く骨の組（head・torso・hips・arm・elbow・fore・leg・knee・shin・foot・cannon・wing・skirt） */
 export const groupOfPart = (p, tracked = false) => {
   const t = TURRET.get(p);
   if (t) return t.bone;
   let g = 'torso';
   const pv = pivotOfPart(p), name = p.name ?? '';
-  if (p.bone && p.bone !== 'auto') g = p.bone;
+  // （腰に付けた履帯の帯（カタログのキャタピラは腰と書いてある。前の自動の骨）も、その履帯の骨に、issue 1721 [独自]）
+  if (p.bone === 'hips' && !pv && isBeltPart(p)) g = 'track';
+  else if (p.bone && p.bone !== 'auto') g = p.bone;
   else if (pv) g = JOINT_PARENT[pv] ?? 'torso';
   else if (CANNON_RE.test(name) && !GUN_RE.test(name)) g = 'cannon';
+  else if (isBeltPart(p)) g = 'track';   // （履帯の帯：その履帯の骨、issue 1721。前は腰）
   else for (const [k, re] of BONE_RULES) if (re.test(name)) { g = k; break; }
   return tracked && (g === 'leg' || g === 'knee' || g === 'shin' || g === 'foot') ? 'hips' : g;
 };
@@ -96,6 +127,7 @@ export const holderKey = (g, cx) => {
   const m = SIDED_BONE.exec(g);
   if (m) return `${m[1] === 'forearm' ? 'fore' : m[1]}_${m[2]}`;
   if (/^skirt_/.test(g)) return 'hips';
+  if (/^track/.test(g)) return 'hips';   // （履帯の骨：画面では腰と一緒に、issue 1721）
   return ['arm', 'shoulder', 'elbow', 'fore', 'leg', 'knee', 'shin', 'foot'].includes(g) ? `${g}_${cx >= 0 ? 'l' : 'r'}` : g === 'head' ? 'headw' : g === 'hips' || g === 'skirt' ? 'hips' : 'torso';
 };
 
@@ -202,7 +234,8 @@ export const sidedName = (g, cx, cz = 0) => (g === 'skirt' ? `skirt_${cz >= 0 ? 
  */
 export function freeJoints(pieces, rigs = []) {
   const boxes = {}, V = THREE.Vector3;
-  for (const pc of pieces) (boxes[pc.bone] ||= new THREE.Box3()).union(pc.box);
+  // （履帯の骨（issue 1721）の部品も腰に数える：腰の点は、帯が腰に付いていた時と同じ）
+  for (const pc of pieces) (boxes[/^track/.test(pc.bone) ? 'hips' : pc.bone] ||= new THREE.Box3()).union(pc.box);
   const B = n => boxes[n] || null, ctr = b => b.getCenter(new V());
   const whole = new THREE.Box3(); Object.values(boxes).forEach(b => whole.union(b));
   const counted = new THREE.Box3(); for (const pc of pieces) if (!pc.pc.noHeight) counted.union(pc.box);

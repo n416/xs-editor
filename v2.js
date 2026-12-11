@@ -31,7 +31,7 @@ import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBa
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes, repackGlb } from './v2-weld.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix } from './partgeo.js';
-import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret } from './freeparts.js';
+import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, hasTrackSet, setLegsDrive, anyLegsDrive, driveOf, setDrive, DRIVES, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
 import { AXIS_GLOW, axisGlowOf, DEFAULT_PAINT, ROLE_LABEL, GLOW_ROLES, colorOf, opacityOf, opacityAt, roleAlphaAt, setFormAlpha, paintFormsUsed, loadPaint, randomPalette, randomVivid, hexToHsl } from './paint.js';
 import { buildHull, hullReach } from './hull.js';
@@ -744,6 +744,7 @@ $('#bPurged').onclick = () => {
   if (showPurged) { const c = purgeCount(), n = c.items + c.blocks; note(n ? `パージで外れた後の姿（外れる部品 ${c.items} 個${c.blocks ? `・パーツの中のブロック ${c.blocks} 個` : ''}を隠しています）。もう一度押すと戻る` : '「パージで外れる」の印を付けた部品がありません（部品を選んで、右の欄のチェックで付ける。パーツの中のブロックだけなら、パーツエディタの「ゲーム用」で）', !n); }
 };
 function rebuildMain() {
+  setLegsDrive(anyLegsDrive(adj));   // （履帯の機体を足関節で動かす形態があるか：脚の部品の付く骨が変わる、issue 1721）
   applyKind();
   seatWeapons();
   refreshDecos();
@@ -2330,6 +2331,29 @@ function fillFormKind(n) {
   };
   $('#bFormPlay').onclick = () => { formScrub = null; const n2 = scrubTo(); formNow = 1; formAnim = null; switchForm(n2); };
 }
+/** 履帯の機体の動かし方（履帯／足関節）を形態ごとに選ぶ（履帯の名前の部品がある時だけ出す、issue 1721 [テスター 赤味噌さん 2026-12-10 #色々なツールへの要望
+ *  「履帯機体の駆動方式選択（履帯／足関節）」「変形前・変形後のそれぞれで「履帯を使用するか／足関節（骨）を使用するか」を選択できるように」]）。
+ *  adj.drive（freeparts.js driveOf）。どれか 1 つでも足関節なら、書き出す骨組みに脚の骨が入る（ゲームの形態 2 は形態 1 と同じ骨で動く）。
+ *  形態ごとの値は、書き出す模型の xs 節の extras.drive に書く */
+function fillDrive(n) {
+  const box = $('#driveBox'), sec = $('#driveSec'); if (!box) return;
+  const has = items.some(it => { const d = byId[it.part]; return Array.isArray(d?.pieces) && hasTrackSet(d.pieces); });
+  if (sec) sec.hidden = !has && !adj.drive;
+  if (!has && !adj.drive) { box.innerHTML = ''; return; }
+  const rows = Array.from({ length: n }, (_, i) => i + 1).map(f => {
+    const d = driveOf(adj, f);
+    return `<div class="row"><label style="width:auto">${n > 1 ? `形態 ${f}` : '動かし方'}</label><select data-drive="${f}">${Object.entries(DRIVES).map(([v, t]) => `<option value="${v}" ${d === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`;
+  }).join('');
+  const legs = anyLegsDrive(adj);
+  box.innerHTML = rows
+    + (legs ? '<div class="hint">足関節の形態があるので、書き出す骨組みに脚の骨（太もも・すね・足）が入り、脚の名前の部品は脚に付く。履帯の帯は、その履帯の骨（腰の子）に付いた飾りになる。</div>' : '')
+    + '<div class="hint">履帯の帯の部品は、置いたパーツ・左右ごとに「履帯1（左）」「履帯2（右）」…の骨になる（4 つの置いたパーツ、8 本まで）。モーションエディタで、ほかの関節と同じに回せる。</div>';
+  for (const el of box.querySelectorAll('[data-drive]')) el.onchange = () => {
+    setDrive(adj, +el.dataset.drive, el.value);
+    save(); rebuild();
+    note(`${n > 1 ? `形態 ${el.dataset.drive}：` : ''}${el.value === 'legs' ? '足関節で動かす' : '履帯で走る'}。次に「ゲーム用に書き出す」と模型に入る`);
+  };
+}
 function switchForm(n) {
   n = Math.max(1, Math.min(formCount(), n));
   if (formScrub != null) { formScrub = null; formAnim = null; if (n === formNow) { showFormNow(); renderForms(); return; } }
@@ -2366,6 +2390,7 @@ function removeForm(n = formNow) {
   }
   if (paint) dropFormIn(paint, 'formAlpha', n);
   dropFormIn(adj, 'formKind', n);
+  dropFormIn(adj, 'drive', n);   // （履帯／足関節、issue 1721）
   dropFormIn(adj, 'formWhenN', n);
   if (adj.formWhenN?.[2]) { const { 2: w2, ...rest } = adj.formWhenN; if (Object.keys(rest).length) adj.formWhenN = rest; else delete adj.formWhenN; setFormWhenN(adj, 2, w2); }   // （形態 3 の条件が形態 2 へ詰まった）
   if (userTouched) persistUser();
@@ -2433,6 +2458,7 @@ function renderForms() {
   if ($('#bFormLift')) $('#bFormLift').onclick = () => liftForm(formNow);
   fillFormWhen(n);
   fillFormKind(n);
+  fillDrive(n);
   fillItemForm();
   fillJoint();
 }
@@ -2795,7 +2821,7 @@ function canShield(it) { return !!it && !isHead(it.part) && !isJet(it) && !isFx(
 let engineQ = Promise.resolve();
 const onEngine = fn => { const r = engineQ.then(fn, fn); engineQ = r.catch(() => {}); return r; };
 /** ゲームの骨（書き出しの名前）→ 付ける骨（BONE_PICK） */
-const pickOfBone = b => { const m = /^(arm|shoulder|elbow|forearm|leg|knee|shin|foot|wing|skirt_front|skirt_back)_([lr])$/.exec(b); return m ? { arm: 'arm', shoulder: 'shoulder', elbow: 'arm', forearm: 'fore', leg: 'leg', knee: 'leg', shin: 'shin', foot: 'foot', wing: 'torso' }[m[1]] ?? 'hips' : b === 'hips' || b === 'head' ? b : 'torso'; };
+const pickOfBone = b => { const m = /^(arm|shoulder|elbow|forearm|leg|knee|shin|foot|wing|skirt_front|skirt_back)_([lr])$/.exec(b); return m ? { arm: 'arm', shoulder: 'shoulder', elbow: 'arm', forearm: 'fore', leg: 'leg', knee: 'leg', shin: 'shin', foot: 'foot', wing: 'torso' }[m[1]] ?? 'hips' : b === 'hips' || b === 'head' ? b : /^track\d/.test(b) ? 'hips' : 'torso'; };
 /** 部品の名前による噴射口（ランドセルの口など。噴射口の部品・炎の点は入れない）→ [{ pos, dir, r, bone }]（エディタの座標、立った姿勢） */
 const partNozzles = () => onEngine(async () => {
   const X = await editorWorker();
@@ -4002,7 +4028,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'ab8619e';
+const BUILD = 'fa11ee0';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
