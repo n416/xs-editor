@@ -18,6 +18,7 @@ import { buildHull, hullReach } from './hull.js';
 import { makeSheet } from './xsbody.js';
 import { shapesOf, freeShapes, instGeosOf, drawn } from './partgeo.js';
 import { freeParts, groupOfPart, isHeldPart, isTrackedSet } from './freeparts.js';
+import { BONE_WORDS, boneName } from './bonenames.js';
 
 const S = makeSheet();
 /** 部品の目次。ランダムに作った動力パイプ（置いた部品に作り方 gen を持つ）は、id「pipegen·…」でここに足す（register） */
@@ -49,30 +50,31 @@ export const SIDE_KEYS = ['upperArm', 'foreArm', 'sh', 'shY', 'hip'];
 /**
  * 骨の原点（issue 1388、Wijick さん 2026-11-30「付く骨の位置の原点を移動させる機能」）：骨ごとに、回る中心をずらす量 [左右, 上下, 前後]（エディタの座標・単位。1 cm = 0.01）。
  * adj.pivot = { arm_l: [dx, dy, dz], ... } に持つ（無い骨は 0）。置いたパーツは動かさず、回る中心だけが動く。寸法の調整で決まった位置の後に足す。
+ * label：骨の名前（モーションエディタの関節と同じ表 bonenames.js、issue 1755。前は 首・腹・肩・ひじ・ひじの節・股・ひざ・ひざの節 と、回る点の所の名前だった）
  * key：エディタの関節の名前。game：ゲーム用の書き出しの骨（xsengine.js jointPositions。2 重関節の節 elbow・knee は下の骨と一緒に動く。肩アーマーの骨は肩と同じ所）
  */
 export const PIVOTS = [
-  { key: 'head', label: '首', game: ['head'] },
-  { key: 'torso', label: '腹', game: ['torso'] },
+  { key: 'head', label: BONE_WORDS.head, game: ['head'] },
+  { key: 'torso', label: BONE_WORDS.torso, game: ['torso'] },
   ...['l', 'r'].flatMap(s => [
-    { key: 'arm_' + s, label: '肩', s, game: ['arm_' + s, 'shoulder_' + s] },
-    { key: 'fore_' + s, label: 'ひじ', s, game: ['forearm_' + s, 'elbow_' + s] },
+    { key: 'arm_' + s, label: BONE_WORDS.arm, s, game: ['arm_' + s, 'shoulder_' + s] },
+    { key: 'fore_' + s, label: BONE_WORDS.fore, s, game: ['forearm_' + s, 'elbow_' + s] },
     // 2 重関節の節だけ（issue 1390、WonD さん 2026-11-30）：節（上の軸 P1）の位置を、ひじ・ひざのずらしの上にさらに足す。節の部品がある側（hasLink）だけ欄に出す
-    { key: 'elbow_' + s, label: 'ひじの節', s, link: 'elbow', game: ['elbow_' + s] },
+    { key: 'elbow_' + s, label: BONE_WORDS.elbow, s, link: 'elbow', game: ['elbow_' + s] },
     // 手首（WonD さん 2026-12-05「骨の原点調整に手首がない」）：模型に手首の骨は無く、ゲームが読んだ時に手首の骨を足す（client/src/wristbone.ts
     // addWristBones：モーションの手首の回しの中心。手の部品と手に持つ物はここを中心に回る）。動かした側だけ、書き出しが前腕の骨の下に節 wrist_* を
     // 置き（xsengine.js buildGameModel）、ゲームはその位置を手首の骨にする。握る所（hand_r）と置いたパーツは動かない。エディタの動きに手首は無い
-    { key: 'wrist_' + s, label: '手首', s, wrist: true, game: ['wrist_' + s] },
-    { key: 'leg_' + s, label: '股', s, game: ['leg_' + s] },
-    { key: 'shin_' + s, label: 'ひざ', s, game: ['shin_' + s, 'knee_' + s] },
-    { key: 'knee_' + s, label: 'ひざの節', s, link: 'knee', game: ['knee_' + s] },
-    { key: 'foot_' + s, label: '足首', s, game: ['foot_' + s] },
+    { key: 'wrist_' + s, label: BONE_WORDS.wrist, s, wrist: true, game: ['wrist_' + s] },
+    { key: 'leg_' + s, label: BONE_WORDS.leg, s, game: ['leg_' + s] },
+    { key: 'shin_' + s, label: BONE_WORDS.shin, s, game: ['shin_' + s, 'knee_' + s] },
+    { key: 'knee_' + s, label: BONE_WORDS.knee, s, link: 'knee', game: ['knee_' + s] },
+    { key: 'foot_' + s, label: BONE_WORDS.foot, s, game: ['foot_' + s] },
   ]),
   // 砲身1・砲身2（issue 1743 [テスター 赤味噌さん 2026-12-11 #色々なツールへの要望「骨の原点に砲身が存在する場合、リストに表示されるようにお願いします」]）：
   // 大砲の付け根の子の骨 cannon_l / cannon_r（issue 1722）の回る点（書き出しの決め方では、その側の砲身の後ろの端か付け根の部品の真ん中）。
   // その骨に付く部品がある時だけ欄に出す（v2.js barrelBoxes）。名前に左・右を足さない（barrel）。鏡は砲身1 ⇔ 砲身2
-  { key: 'cannon_l', label: '砲身1（左）', s: 'l', barrel: true, game: ['cannon_l'] },
-  { key: 'cannon_r', label: '砲身2（右）', s: 'r', barrel: true, game: ['cannon_r'] },
+  { key: 'cannon_l', label: boneName('cannon_l'), s: 'l', barrel: true, game: ['cannon_l'] },
+  { key: 'cannon_r', label: boneName('cannon_r'), s: 'r', barrel: true, game: ['cannon_r'] },
 ];
 /**
  * ゲームの手首の骨の決め方（client/src/wristbone.ts と同じ）：書き出す部品の名前（xsengine.js pieceLabel）で、「腕・前腕（…）・手首」の部品の

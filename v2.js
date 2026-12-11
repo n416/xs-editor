@@ -43,6 +43,7 @@ import { autoFix } from './v2-autofix.js';
 import { P, XH, XL, YH, YL, ZH, ZL, box } from './xsasm-lib.js';
 import { JET_R, JET, FX_KINDS, FX_WHEN, FX_N, FX_S, fxOf, STOW_KINDS, STOW_FAMILY, STOW_GUN_MAX, stowKindsOf } from './parts/back/jetshield.js';
 import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, blockLerp, syncBlockJoints, makeJointLinks, jointRowMarks, dropJoint } from './v2-joints.js';
+import { BONE_WORDS, boneName, sideBone } from './bonenames.js';
 import { byId, register, boneOf as boneOf0, SIDED, sideOf, hasLink as hasLinkIn, bodyParts, fitItem, jointsOf, kneeAxesOf, SEG, ADJ0, adjSide, SIDE_KEYS, PIVOTS, WRIST_LABEL, HAND_LABEL, wristCentre, blockLabel } from './bodyparts.js';
 
 const $ = s => document.querySelector(s);
@@ -387,7 +388,8 @@ function groupOf(item, index) {
 }
 /** 部品ごとに選べる付ける骨（item.bone。issue #185、テスター vault さん 2026-11-05）：無ければ部位の決まり（boneOf）。腕・脚は置いた x の向きの側。
  *  頭は、首の付け根で回る体の座標の入れ物（自由な部品の頭と同じ）。ひじ・ひざの節（2 重関節）は、節の部品のある時だけ骨があるので選ばせない */
-const BONE_PICK = [['hips', '腰'], ['torso', '胴'], ['head', '頭'], ['arm', '上腕'], ['shoulder', '肩アーマー'], ['fore', '前腕'], ['leg', '太もも'], ['shin', 'すね'], ['foot', '足'], ['cannon_l', '砲身1（左）'], ['cannon_r', '砲身2（右）'], ['shield', '盾（左手に持つ）']];
+// （名前はモーションエディタの関節と同じ表 bonenames.js：issue 1755。足 → 足首）
+const BONE_PICK = [...['hips', 'torso', 'head', 'arm', 'shoulder', 'fore', 'leg', 'shin', 'foot', 'cannon_l', 'cannon_r'].map(b => [b, boneName(b)]), ['shield', '盾（左手に持つ）']];
 // 砲身1（左）・砲身2（右）（issue 1743 [テスター 赤味噌さん 2026-12-11 #色々なツールへの要望「砲身は自分で置いたパーツから選択し、つける骨から砲身1.砲身2を選択する方法は可能ですか？」]）：
 // 大砲の付け根の子の骨 cannon_l / cannon_r（issue 1722。モーションエディタの「砲身1（左）」「砲身2（右）」）。選ばなければ今までどおり、真ん中から 30 cm より左・右で
 // 自動に分ける（xsengine.js CANNON_MID）。画面では胴と一緒に動く（大砲の付け根と同じ。エディタの動きに大砲の関節は無い）
@@ -1156,7 +1158,6 @@ function mergeOrForce() {
 // 形の入っている骨の全部）。2 つ以上の骨にまたがるパーツは、どの骨でも選ばれ、動かすとまるごと動く（パーツの位置は 1 つなので）。
 // 選んでいるパーツが 2 つ以上の骨にまたがる時は、どの骨かを欄で選ぶ（既定は形の一番多い骨）。
 // 左右のある骨（上腕・前腕・太もも・すね・足など）は、既定は同じ側だけ。「左右の両側」に印を付けると反対側の同じ骨も。隠しているパーツ（パージ後・撃ち切り後を見る）は選ばない
-const BONE_WORD = { hips: '腰', torso: '胴', head: '頭', arm: '上腕', elbow: 'ひじ', fore: '前腕', leg: '太もも', knee: 'ひざ', shin: 'すね', foot: '足', shield: '盾' };
 /** 骨の入れ物 h の名前（'arm_l' など。頭の 2 つの入れ物は 'head' に揃える。盾の入れ物は左の前腕と同じ物なので、盾の印のパーツだけ 'shield'） */
 function holderName(h, it) {
   if (it.bone === 'shield' && h === itemsIn.shield) return 'shield';
@@ -1176,7 +1177,8 @@ function bonesOf(i) {
   return new Map([...m].sort((x, y) => y[1] - x[1]));
 }
 const boneBase = k => k.replace(/_[lr]$/, '');
-const boneLabel = (k, both) => `${BONE_WORD[boneBase(k)] ?? boneBase(k)}${boneBase(k) !== k && !both ? (k.endsWith('_l') ? '・左' : '・右') : ''}`;
+// （名前はモーションエディタの関節と同じ表 bonenames.js、左右は「左の上腕」の形：issue 1755。左右の両側の時は左右を付けない）
+const boneLabel = (k, both) => (boneBase(k) !== k && !both ? boneName(k) : BONE_WORDS[boneBase(k)] ?? boneName(k));
 /** 選んでいるパーツの、選ぶ骨（欄で選んだ物。無ければ形の一番多い骨） */
 function boneToPick() {
   const bs = selected >= 0 ? [...bonesOf(selected).keys()] : [], v = $('#fPickBone').value;
@@ -1941,7 +1943,7 @@ function barrelBoxes() {
 /** その骨の原点を、今の機体で動かせるか：2 重関節の節（issue 1390）は、その側に節の部品がある時だけ。砲身1・砲身2（issue 1743）は、その骨に付く部品がある時だけ */
 const pivotUsable = b => (b.barrel ? !!barrelBoxes()[b.key] : !b.link || hasLink(b.link, b.s));
 /** 骨の原点の欄の名前（左右のある骨は 左・右 を頭に。砲身は名前に入っている） */
-const pivotLabel = b => (b.s && !b.barrel ? (b.s === 'l' ? '左' : '右') : '') + b.label;
+const pivotLabel = b => (b.s && !b.barrel ? sideBone(b.label, b.s) : b.label);   // （「左の上腕」の形：モーションエディタの関節と同じ、issue 1755）
 /** 骨の欄の選び肢：節は、節の部品がある側だけ出す（選んでいた節が消えたら、その下の骨（ひじ・ひざ）を選ぶ）。砲身も、その骨に付く部品がある時だけ（消えたら腹） */
 function showPivotChoices() {
   const sel = $('#pivotBone');
@@ -4183,7 +4185,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '4544e25';
+const BUILD = '592b1b5';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

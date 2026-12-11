@@ -277,7 +277,7 @@
       <div class="row one"><label>位置</label><input type="number" step="0.01" id="mx"><input type="number" step="0.01" id="my"><input type="number" step="0.01" id="mz"></div>
       <div class="row one"><label>回転</label><input type="number" step="5" id="rx"><input type="number" step="5" id="ry"><input type="number" step="5" id="rz"></div>
       <div class="row one"><label>拡大</label><input type="number" step="0.1" id="sx"><input type="number" step="0.1" id="sy"><input type="number" step="0.1" id="sz"></div>
-      <div class="row one"><label>付ける骨</label><select id="fBone" title="このパーツが、動く時にどの骨と一緒に動くか。自動は部位の決まり。置いた位置はそのまま"></select></div>
+      <div class="row one"><label title="骨（関節）：モーションエディタの「関節」と同じ物・同じ名前">付ける骨（関節）</label><select id="fBone" title="このパーツが、動く時にどの骨と一緒に動くか。自動は部位の決まり。置いた位置はそのまま"></select></div>
       <label class="chk" title="ゲームでパージした時に外れて落ちる部品にする（増加装甲を付けて出る XS のスキンで使う。ほかの XS では何も起きない）。左右の対の部品は、反対側にも同じ印が付く。外れた後の姿は 3D の上の「パージ後を見る」で見られる"><input type="checkbox" id="fPurge">パージで外れる</label>
       <label class="chk" title="ゲームで特殊システムを発動した時（AXIS の発動・飛行形態に入った時）に、今の姿勢のまま外れて落ちる部品にする。その出撃の間は戻らない（AXIS が終わっても・人型に戻っても）。出直すと元の姿。AXIS も飛行形態も無い XS では何も起きない。左右の対の部品は、反対側にも同じ印が付く。外れた後の姿は 3D の上の「発動後を見る」で見られる。見た目だけ（当たり判定・性能は変わらない）"><input type="checkbox" id="fSysPurge">特殊システムの発動で外れる</label>
       <div class="hint" id="fSysPurgeNote" hidden></div>
@@ -379,7 +379,7 @@
     <div class="hint">ゲームのニャーノと同じ関節の位置（肩の高さと幅・首の付け根・腕と脚の長さ）に合わせる。置いたパーツの形はそのまま。股の幅と、腕・脚が外へ開く角度は合わせられない</div>
   </details>
   <details class="asm" id="pivotBox">
-    <summary>骨の原点<span>骨が回る中心を、骨ごとに動かす</span></summary>
+    <summary>骨（関節）の原点<span>骨が回る中心を、骨ごとに動かす</span></summary>
     <div class="pose"><span>骨</span><select id="pivotBone"></select><span></span></div>
     <label class="chk" title="左右のある骨（肩・ひじ・手首・股・ひざ・足首、砲身1 ⇔ 砲身2）で、反対側の同じ骨も鏡に（左右は逆向きに、上下・前後は同じだけ）動かす"><input type="checkbox" id="pivotMirror" checked>反対側の同じ骨も、鏡に動かす</label>
     <div class="pose piv"><span>左右</span><input type="range" id="pivX" min="-30" max="30" step="0.5" value="0"><input type="number" id="pivXn" step="0.5" value="0"></div>
@@ -452,6 +452,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=4544e25"></script>
+<script type="module" src="./v2.js?v=592b1b5"></script>
 </body>
 </html>
