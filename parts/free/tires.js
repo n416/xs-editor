@@ -32,11 +32,31 @@ const LUG = { n: 9, d: 0.048, w: 0.5, rows: 3, W: 0.27, spokes: 4 };
 const ROAD = { n: 18, d: 0.02, w: 0.66, rows: 2, W: 0.16, spokes: 6 };
 const one = t => tire({ ...t, at: [X, R, 0] });
 const hull = { op: 'add', bevel: 0.015, corner: 0.02, metal: 0.4, rough: 0.5, bone: 'hips', team: false };
+// 真ん中の 1 本（三輪車の前輪など、issue 1787 [テスター 赤味噌さん 2026-12-13「3輪 自動車のようにタイヤ1本をつけれる脚のパーツ」]。形は [独自]）：左右ミラーにせず x = 0 に置く
+const midTire = (t, z = 0) => tire({ ...t, at: [0, R, z], more: { mirror: false } });
+/** タイヤ 1 本をはさむフォーク（車軸・左右の腕・つなぎ・上への柱）。z：前後の場所、top：柱の上の高さ */
+const fork = (z, top) => [
+  { ...hull, bevel: 0, kind: 'lathe', name: 'フォークの車軸', pts: [[0.04, -0.215], [0.04, 0.215]], segments: 10, pos: [0, R, z], rot: [0, 0, Math.PI / 2], color: '#5a6272' },
+  { ...hull, kind: 'extrude', name: 'フォークの腕', mirror: true, pts: [[-0.06, 0.18], [0.06, 0.18], [0.08, 0.62], [-0.08, 0.62]], depth: 0.05, pos: [0.175, 0, z], rot: side, color: '#c9ced6' },
+  { ...hull, kind: 'extrude', name: 'フォークのつなぎ', pts: [[-0.21, 0.56], [0.21, 0.56], [0.15, 0.7], [-0.15, 0.7]], depth: 0.2, pos: [0, 0, z], color: '#5a6272' },
+  { ...hull, kind: 'extrude', name: 'フォークの柱', pts: [[-0.09, 0.66], [0.09, 0.66], [0.09, top], [-0.09, top]], depth: 0.18, pos: [0, 0, z], color: '#2e3442' },
+];
 const PITCH = 0.54;   // （車軸の間隔：タイヤの直径 0.5 と少し）
 export const FREE_SETS = [
   { id: 'f·tireblock', name: 'タイヤ（ブロック・溝が深い）', cat: 'タイヤ', tab: 'leg', parts: one(BLOCK) },
   { id: 'f·tirelug', name: 'タイヤ（幅広・大きな山）', cat: 'タイヤ', tab: 'leg', parts: one(LUG) },
   { id: 'f·tireroad', name: 'タイヤ（細身・細かい溝）', cat: 'タイヤ', tab: 'leg', parts: one(ROAD) },
+  { id: 'f·tire1', name: 'タイヤ 1 本の脚（真ん中・フォークつき）', cat: 'タイヤ', tab: 'leg', parts: [...midTire(BLOCK), ...fork(0, 1.24)] },
+  { id: 'f·tirefork', name: 'フォークだけ（自分のタイヤを 1 本付ける脚）', cat: 'タイヤ', tab: 'leg', parts: fork(0, 1.24) },
+  // 三輪：前の真ん中に 1 本、後ろに左右 1 本ずつ。台の上に腰が載る
+  { id: 'f·tire3', name: 'タイヤ 3 輪の足回り（前 1 本・後ろ 2 本）', cat: 'タイヤ', tab: 'leg', parts: [
+    ...midTire(BLOCK, 0.72), ...fork(0.72, 0.8),
+    ...tire({ ...BLOCK, at: [X, R, -0.5] }),
+    { ...hull, bevel: 0, kind: 'lathe', name: '車軸', pts: [[0.045, -0.46], [0.045, 0.46]], segments: 10, pos: [0, R, -0.5], rot: [0, 0, Math.PI / 2], color: '#5a6272' },
+    { ...hull, kind: 'extrude', name: '車体の足回り', pts: [[-0.34, 0.16], [0.34, 0.16], [0.36, 0.5], [0.3, 0.78], [-0.3, 0.78], [-0.36, 0.5]], depth: 0.9, pos: [0, 0, -0.35], color: '#c9ced6' },
+    { ...hull, kind: 'extrude', name: '車体の前の梁', pts: [[-0.14, 0.66], [0.14, 0.66], [0.12, 0.82], [-0.12, 0.82]], depth: 0.8, pos: [0, 0, 0.42], color: '#5a6272' },
+    { ...hull, kind: 'extrude', name: '車体の腰の台', pts: [[-0.24, 0.74], [0.24, 0.74], [0.2, 1.24], [-0.2, 1.24]], depth: 0.42, pos: [0, 0, 0], color: '#2e3442' },
+  ] },
   // 装輪戦車の 8 輪（左右 4 本ずつ）：車軸と足回りの台つき。台の上に腰が載る
   { id: 'f·tire8', name: 'タイヤ 8 輪の足回り（車軸・台つき）', cat: 'タイヤ', tab: 'leg', parts: [
     ...tire({ ...BLOCK, at: [X, R, r4(-1.5 * PITCH)], more: { arrayCount: 4, arrayStep: [0, 0, PITCH] } }),

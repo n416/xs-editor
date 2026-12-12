@@ -182,6 +182,8 @@ export function unitParts(doc, { shaped = false } = {}) {
     // ロマン砲変形（issue #795）：その武器スロットを撃ち切ると外れる・出る部品。書き出す形の頂点の印 roman（xsengine.js romanCode）になる
     if (it.roman && it.roman.s >= 1 && it.roman.s <= 3) p.roman = it.roman.s * 2 + (it.roman.m === 's' ? 1 : 0);
     if (jet || fx || stow) continue;
+    // タイヤにした置いたパーツ（付ける骨「タイヤ」、issue 1787）：ブロックの名前・付く骨によらず、まるごと 1 本のタイヤ（tireOwn：xsengine.js tireTable が置いたパーツごとにまとめる）
+    if (it.bone === 'tire') { p.bone = 'tire'; p.pivot = 'none'; p.tireOwn = true; }
     // （doc.shieldInBody：盾を体の形の一部として左右の前腕に付ける。形態で盾が体の形の一部になる可変機（エアラリーの機首）：形と一緒に形態へ動く。v2.js exportGame0 の opt.shieldInBody）
     if (it.bone === 'shield') { if (doc.shieldInBody) { p.bone = 'fore'; p.noHeight = true; } else { p.blockout = true; p.shield = true; p.noHeight = true; p.bone = 'shield'; p.pivot = 'none'; } }
   }

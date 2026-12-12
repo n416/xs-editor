@@ -71,6 +71,7 @@ export const DEFAULTS = {
                            //     pc.sysPurge, issue 1546). The game model's vertices carry it (_ROMAN; client/src/roman.ts)
   formw: 0,                // 「ゲームで形態 2 になる時」の、Ver2 のブロック・置いたパーツだけの決まり（issue 1377、v2-forms.js formWhenCode）: 0 follows the
                            //     unit's (adj.formWhen). The game model's vertices carry it (_FORMW; client/src/models.ts axisMorphPrep)
+  tireOwn: false,          // 置いたパーツまるごと 1 本のタイヤ（Ver2 の「付ける骨」の「タイヤ」、issue 1787。unitparts.js）：tireBone が置いたパーツ（src）ごとにまとめる
 };
 const FIELDS = Object.keys(DEFAULTS);
 
@@ -492,23 +493,55 @@ function trackRankOf(p) {
 // 大きい部品の円の中に入る物どうし（置いたパーツが別でもよい）。左右それぞれ前から k = 1〜4（装輪戦車の並び）。5 本目からは腰のまま（回らない）[独自]
 const TIRE_MAX = 4;
 const TIRE_BONES = Array.from({ length: TIRE_MAX }, (_, i) => [`tire${i + 1}_l`, `tire${i + 1}_r`]).flat();
-let tireTable = null;   // { list, n, wheels: { l: [{ z, y, r }], r: [...] } } （前から。部品が変わったら作り直す）
-function tireAt(s, cy, cz) {
+// 真ん中の 1 本（三輪車の前輪など、x = 0 をまたぐタイヤ、issue 1787）は _l の骨に入り、その番号の _r は空ける：後ろの左右の 2 本の番号がそろう。
+// 置いたパーツの「付ける骨」が「タイヤ」の物（part.tireOwn）は、形によらず置いたパーツごとに 1 本（x = 0 をまたがず左右に分かれる物は左右 1 本ずつ）[独自]
+const TIRE_MID = 0.02;   // （真ん中と見る幅。編集の単位、1 = 6 m：12 cm）
+let tireTable = null;   // { list, n, wheels: [{ s: 'l' | 'r' | 'c', own: src | null, z, y, r, x0, x1, name }] } （部品が変わったら作り直す）
+/** 部品 p の形（真ん中 cx, cy, cz）が付くタイヤの骨の名前（5 本目からは腰） */
+function tireBone(p, cx, cy, cz) {
   if (!tireTable || tireTable.list !== parts || tireTable.n !== parts.length) {
-    const all = [], wheels = { l: [], r: [] };
+    const all = [], own = new Map(), wheels = [];
+    const wheelOf = (b, s, o = null) => ({ s, own: o, z: (b.min.z + b.max.z) / 2, y: (b.min.y + b.max.y) / 2, r: Math.max(b.max.z - b.min.z, b.max.y - b.min.y) / 2, x0: b.min.x, x1: b.max.x });
+    const sideOf = b => { const x = (b.min.x + b.max.x) / 2; return Math.abs(x) <= TIRE_MID && b.min.x < 0 && b.max.x > 0 ? 'c' : x >= 0 ? 'l' : 'r'; };
     for (const q of parts) if (q.op === 'add' && !q.blockout && boneGroupOf(q) === 'tire') for (const g of worldGeometries(q)) {
       g.computeBoundingBox(); const b = g.boundingBox; if (b.isEmpty()) continue;
-      all.push({ s: (b.min.x + b.max.x) / 2 >= 0 ? 'l' : 'r', z: (b.min.z + b.max.z) / 2, y: (b.min.y + b.max.y) / 2, r: Math.max(b.max.z - b.min.z, b.max.y - b.min.y) / 2 });
+      if (q.tireOwn) { const k = q.src ?? -1; if (!own.has(k)) own.set(k, []); own.get(k).push(b.clone()); } else all.push(wheelOf(b, sideOf(b)));
     }
-    all.sort((a, b) => b.r - a.r);
-    for (const w of all) if (!wheels[w.s].some(o => Math.hypot(o.z - w.z, o.y - w.y) < o.r)) wheels[w.s].push(w);
-    for (const l of Object.values(wheels)) l.sort((a, b) => b.z - a.z || b.y - a.y);
+    for (const [k, bs] of own) {
+      const join = l => l.reduce((u, b) => u.union(b), new THREE.Box3());
+      const l = bs.filter(b => b.min.x + b.max.x >= 0), r = bs.filter(b => b.min.x + b.max.x < 0), whole = join(bs);
+      // （左右に分かれる：どの形も x = 0 をまたがず、左の物と右の物の間が空いている）
+      if (l.length && r.length && join(l).min.x - join(r).max.x > TIRE_MID) wheels.push(wheelOf(join(l), 'l', k), wheelOf(join(r), 'r', k));
+      else wheels.push(wheelOf(whole, sideOf(whole), k));
+    }
+    // （大きい順、同じ大きさは真ん中に近い順。x0〜x1 は、入った部品の分だけ広げる。真ん中をまたぐ部品が左右の輪に入る時は広げない：左右をつなぐ軸など）
+    const midX = w => (w.x0 + w.x1) / 2, size = w => Math.round(w.r * 1e3);
+    all.sort((a, b) => size(b) - size(a) || Math.abs(midX(a)) - Math.abs(midX(b)));
+    let auto = [];
+    for (const w of all) {
+      const o = auto.find(o => Math.hypot(o.z - w.z, o.y - w.y) < o.r && (w.s === 'c' || onSide(o, midX(w))));
+      if (!o) auto.push(w); else if (w.s !== 'c' || o.s === 'c') { o.x0 = Math.min(o.x0, w.x0); o.x1 = Math.max(o.x1, w.x1); }
+    }
+    // （同じ円で、左の物と右の物が真ん中でくっつく：幅の列が左右に分かれた真ん中の 1 本、issue 1787）
+    for (const l of auto.filter(w => w.s === 'l')) {
+      const r = auto.find(w => w.s === 'r' && Math.hypot(l.z - w.z, l.y - w.y) < Math.min(l.r, w.r) / 2 && l.x0 - w.x1 < TIRE_MID);
+      if (r) { l.s = 'c'; l.x0 = r.x0; auto = auto.filter(w => w !== r); }
+    }
+    wheels.push(...auto);
+    const front = (a, b) => b.z - a.z || b.y - a.y, mid = new Set();
+    wheels.filter(w => w.s !== 'r').sort(front).forEach((w, i) => { w.name = i < TIRE_MAX ? `tire${i + 1}_l` : 'hips'; if (w.s === 'c') mid.add(i); });
+    let i = 0;
+    for (const w of wheels.filter(w => w.s === 'r').sort(front)) { while (mid.has(i)) i++; w.name = i < TIRE_MAX ? `tire${i + 1}_r` : 'hips'; i++; }
     tireTable = { list: parts, n: parts.length, wheels };
   }
-  let best = -1, bd = Infinity;
-  tireTable.wheels[s].forEach((o, i) => { const d = Math.hypot(o.z - cz, o.y - cy) / o.r; if (d < bd) { bd = d; best = i; } });
-  return best;
+  const mine = p.tireOwn ? tireTable.wheels.filter(w => w.own === (p.src ?? -1)) : tireTable.wheels.filter(w => w.own === null && onSide(w, cx));
+  if (p.tireOwn && mine.length > 1) return mine.find(w => w.s === (cx >= 0 ? 'l' : 'r')).name;
+  let best = null, bd = Infinity;
+  for (const o of mine) { const d = Math.hypot(o.z - cz, o.y - cy) / o.r; if (d < bd) { bd = d; best = o; } }
+  return best?.name ?? 'hips';
 }
+/** 真ん中の x が cx の形が、タイヤ w の側の物か（真ん中のタイヤは、その幅の中とすぐ横：ホイールのふた・腕など） */
+const onSide = (w, cx) => (w.s === 'c' ? cx > w.x0 - 0.05 && cx < w.x1 + 0.05 : w.s === (cx >= 0 ? 'l' : 'r'));
 // 砲身の骨を選んだ部品（Ver2 の「付ける骨」・パーツエディタの「付く骨」の 砲身1（左）／砲身2（右）、issue 1743 [テスター 赤味噌さん 2026-12-11
 // #色々なツールへの要望「砲身は自分で置いたパーツから選択し、つける骨から砲身1.砲身2を選択する方法は可能ですか？」]）：真ん中から 30 cm の自動の分け方
 // （CANNON_MID）によらず、その骨に付く。左右ミラーの部品の写し（部品その物と x = 0 の反対側）は、反対の砲身の骨へ（選んだ方が部品その物の側）[独自]
@@ -518,7 +551,7 @@ const barrelSide = (p, g, cx) => { const own = p.proxy?.position.x ?? p.pos?.[0]
 const boneOfPart = (p, cx, cz = 0, cy = 0) => {
   const g = boneGroupOf(p);
   if (BARREL_OTHER[g]) return barrelSide(p, g, cx);
-  if (g === 'tire') { const s = cx >= 0 ? 'l' : 'r', k = tireAt(s, cy, cz); return k >= 0 && k < TIRE_MAX ? `tire${k + 1}_${s}` : 'hips'; }
+  if (g === 'tire') return tireBone(p, cx, cy, cz);
   if (g !== 'track') return sided(g, cx, cz);
   const k = trackRankOf(p);
   return k >= 0 && k < TRACK_MAX ? `track${k + 1}_${cx >= 0 ? 'l' : 'r'}` : 'hips';

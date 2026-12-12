@@ -342,7 +342,7 @@ function freeGroup(item, index, def) {
     // あたり（下書き。書き出す形には入らない）は、薄い青の形で見せる
     const draft = !!pc.blockout && !isSub(pc) && pc.kind !== 'mesh';
     if (!drawn(pc) && !draft) continue;
-    const grp = groupOfPart(pc, tracked);
+    const grp = item.bone === 'tire' ? 'hips' : groupOfPart(pc, tracked);   // （まるごとタイヤにしたパーツは、全部が腰の入れ物へ、issue 1787）
     instGeosOf(def, pc).forEach((geo, k) => {
       if (!geo.boundingBox) geo.computeBoundingBox();
       const bb = geo.boundingBox, cx = (bb.min.x + bb.max.x) / 2 * item.scal[0] + item.mov[0], key = holderKey(grp, cx);
@@ -389,11 +389,13 @@ function groupOf(item, index) {
 /** 部品ごとに選べる付ける骨（item.bone。issue #185、テスター vault さん 2026-11-05）：無ければ部位の決まり（boneOf）。腕・脚は置いた x の向きの側。
  *  頭は、首の付け根で回る体の座標の入れ物（自由な部品の頭と同じ）。ひじ・ひざの節（2 重関節）は、節の部品のある時だけ骨があるので選ばせない */
 // （名前はモーションエディタの関節と同じ表 bonenames.js：issue 1755。足 → 足首）
-const BONE_PICK = [...['hips', 'torso', 'head', 'arm', 'shoulder', 'fore', 'leg', 'shin', 'foot', 'cannon_l', 'cannon_r'].map(b => [b, boneName(b)]), ['shield', '盾（左手に持つ）']];
+const BONE_PICK = [...['hips', 'torso', 'head', 'arm', 'shoulder', 'fore', 'leg', 'shin', 'foot', 'cannon_l', 'cannon_r'].map(b => [b, boneName(b)]), ['tire', 'タイヤ（装輪式で回る）'], ['shield', '盾（左手に持つ）']];
 // 砲身1（左）・砲身2（右）（issue 1743 [テスター 赤味噌さん 2026-12-11 #色々なツールへの要望「砲身は自分で置いたパーツから選択し、つける骨から砲身1.砲身2を選択する方法は可能ですか？」]）：
 // 大砲の付け根の子の骨 cannon_l / cannon_r（issue 1722。モーションエディタの「砲身1（左）」「砲身2（右）」）。選ばなければ今までどおり、真ん中から 30 cm より左・右で
 // 自動に分ける（xsengine.js CANNON_MID）。画面では胴と一緒に動く（大砲の付け根と同じ。エディタの動きに大砲の関節は無い）
-const BONE_HOLDER = { head: 'headw', cannon_l: 'torso', cannon_r: 'torso' };
+// タイヤ（issue 1787 [テスター 赤味噌さん 2026-12-13 #色々なツールへの要望「自分で作ったタイヤをつける骨（関節）からタイヤとして登録できるようにしたい」]）：置いたパーツまるごとを
+// 1 本のタイヤにする（ブロックの名前・付く骨によらない。印は unitparts.js unitParts、骨の番号は xsengine.js tireTable）。画面では腰と一緒に動く
+const BONE_HOLDER = { head: 'headw', cannon_l: 'torso', cannon_r: 'torso', tire: 'hips' };
 const canPickBone = it => !!it && !isHead(it.part) && !byId[it.part]?.free;
 /** 自分のパーツ（自由なパーツ）で、大砲の骨に付くブロック（砲身）があるもの：付ける骨は 自動・砲身1・砲身2 だけ選べる。
  *  選ぶと、そのパーツの大砲のブロックがその骨に付く（付け根の部品は胴の側のまま。左右ミラーの写しは反対の砲身。freeparts.js barrelFix）（issue 1743） */
@@ -405,7 +407,9 @@ const hasBarrel = it => {
   return d.pieces.some(pc => !pc.blockout && (pc.op ?? 'add') === 'add' && /^cannon(_[lr])?$/.test(groupOfPart(pc, t)));
 };
 /** その置いたパーツで選べる付ける骨（[骨, 名前] の並び。選べなければ空） */
-const bonePicks = it => (canPickBone(it) ? BONE_PICK : hasBarrel(it) ? BONE_PICK.filter(([b]) => BARREL_OTHER[b]) : []);
+const bonePicks = it => (canPickBone(it) ? BONE_PICK : BONE_PICK.filter(([b]) => (b === 'tire' ? canTire(it) : BARREL_OTHER[b] && hasBarrel(it))));
+/** まるごとタイヤにできる自分のパーツか（取り込んだ形は自分の骨を持つので除く。最初から入っている自由なパーツは、タイヤの部品が初めから分けてある）（issue 1787） */
+const canTire = it => { const d = it && !isHead(it.part) ? byId[it.part] : null; return !!d?.free && d.user && d.tab !== 'weapon' && Array.isArray(d.pieces) && !d.pieces.some(pc => pc.kind === 'mesh'); };
 /** 置いた部品を入れる骨の入れ物（腕・脚の骨は置いた x の向きで左右） */
 const holderFor = (b, item) => itemsIn[b] ?? (SIDED.includes(b) ? itemsIn[`${b}_${sideOf(item)}`] : root);
 const isNeckItem = item => isHead(item.part) && byId[item.part]?.cat === '首';
@@ -1279,7 +1283,7 @@ function fillFields() {
   const it = items[selected];
   $('#fName').value = it.name ?? byId[it.part]?.name ?? it.part;
   const picks = bonePicks(it), b0 = canPickBone(it) ? boneOf(byId[it.part]) : '';
-  const auto = BONE_PICK.find(([b]) => b === b0)?.[1] ?? (picks.length && !canPickBone(it) ? '真ん中から左・右で分ける' : '部位の決まり');
+  const auto = BONE_PICK.find(([b]) => b === b0)?.[1] ?? (!canPickBone(it) && hasBarrel(it) ? '真ん中から左・右で分ける' : !canPickBone(it) && picks.length ? 'ブロックごと' : '部位の決まり');
   $('#fBone').innerHTML = `<option value="">自動（${auto}）</option>` + picks.map(([b, l]) => `<option value="${b}">${l}${['arm', 'shoulder', 'fore', 'leg', 'shin', 'foot'].includes(b) ? `（${sideOf(it) === 'l' ? '+x' : '−x'} の側）` : ''}</option>`).join('');
   $('#fBone').value = it.bone ?? ''; $('#fBone').disabled = !picks.length;
   $('#fPurge').checked = pickedList().every(i => items[i].purge);
@@ -1301,7 +1305,8 @@ for (const [id, [k, j]] of Object.entries(FIELDS)) $('#' + id).oninput = () => {
 };
 $('#fName').oninput = () => { if (selected >= 0) { items[selected].name = $('#fName').value; renderList(); save(); } };
 // 付ける骨：立った姿勢の位置はそのまま（骨の入れ物は、どれも立った姿勢の世界の座標）、動かす時にその骨と一緒に動く
-$('#fBone').onchange = () => { const it = items[selected], b = $('#fBone').value, picks = bonePicks(it); if (!picks.length || (b && !picks.some(([x]) => x === b))) return; if (b) it.bone = b; else delete it.bone; rebuild(); save(); };
+$('#fBone').onchange = () => { const it = items[selected], b = $('#fBone').value, picks = bonePicks(it); if (!picks.length || (b && !picks.some(([x]) => x === b))) return; if (b) it.bone = b; else delete it.bone; rebuild(); save();
+  if (b === 'tire') note(anyWheelsDrive(adj) ? 'このパーツまるごとを 1 本のタイヤにしました（左右ミラーのブロックは左と右の 2 本）。ゲームで進む速さに合わせて回る' : 'このパーツまるごとを 1 本のタイヤにしました。回すには、右の「足回り」の「動かし方」で「装輪式」を選ぶ'); };
 // パージで外れる（issue #745）：選んでいる部品（いくつか選んでいれば全部）に印 item.purge を付ける・外す。左右の対の部品は、反対側（同じパーツで x だけが逆）にも同じ印
 const twinOf = i => { const it = items[i]; if (!it || Math.abs(it.mov[0]) < 1e-4) return -1; return items.findIndex((o, j) => j !== i && o.part === it.part && Math.abs(o.mov[0] + it.mov[0]) < 1e-3 && Math.abs(o.mov[1] - it.mov[1]) < 1e-3 && Math.abs(o.mov[2] - it.mov[2]) < 1e-3); };
 $('#fPurge').onchange = () => {
@@ -2498,7 +2503,7 @@ function fillFormKind(n) {
 function fillDrive(n) {
   const box = $('#driveBox'), sec = $('#driveSec'); if (!box) return;
   const any = f => items.some(it => { const d = byId[it.part]; return Array.isArray(d?.pieces) && f(d.pieces); });
-  const belts = any(hasTrackSet), tires = any(hasTireSet), has = belts || tires;   // （タイヤの部品のある機体にも：装輪式、issue 1785）
+  const belts = any(hasTrackSet), tires = any(hasTireSet) || items.some(it => it.bone === 'tire'), has = belts || tires;   // （タイヤの部品のある機体にも：装輪式、issue 1785）
   if (sec) sec.hidden = !has && !adj.drive;
   if (!has && !adj.drive) { box.innerHTML = ''; return; }
   const rows = Array.from({ length: n }, (_, i) => i + 1).map(f => {
@@ -2508,7 +2513,7 @@ function fillDrive(n) {
   const legs = anyLegsDrive(adj), wheels = anyWheelsDrive(adj);
   box.innerHTML = rows
     + (legs ? '<div class="hint">足関節の形態があるので、書き出す骨組みに脚の骨（太もも・すね・足）が入り、脚の名前の部品は脚に付く。履帯の帯は、その履帯の骨（腰の子）に付いた飾りになる。</div>' : '')
-    + (wheels ? `<div class="hint">装輪式：タイヤの部品は、タイヤ 1 本ごとに「タイヤ1（左）」「タイヤ2（右）」…の骨になる（左右それぞれ前から 4 本、8 本まで）。ゲームでは進む速さに合わせて回り、モーションエディタでほかの関節と同じに向きを変えられる。${legs ? '' : '履帯の機体と同じく脚の骨が無いので、スキンに使えるのはキャタピラの種別。'}${tires ? '' : '<b>タイヤの部品がまだ無い</b>：脚のタブの「タイヤ」を置くか、部品の付く骨を「タイヤ」にする。'}</div>`
+    + (wheels ? `<div class="hint">装輪式：タイヤの部品は、タイヤ 1 本ごとに「タイヤ1（左）」「タイヤ2（右）」…の骨になる（左右それぞれ前から 4 本、8 本まで。真ん中の 1 本は「（左）」の方に入る）。ゲームでは進む速さに合わせて回り、モーションエディタでほかの関節と同じに向きを変えられる。${legs ? '' : '履帯の機体と同じく脚の骨が無いので、スキンに使えるのはキャタピラの種別。'}${tires ? '' : '<b>タイヤの部品がまだ無い</b>：脚のタブの「タイヤ」を置くか、自分で作ったパーツの「付ける骨」を「タイヤ」にする。'}</div>`
       : tires ? '<div class="hint">タイヤの部品がある。「装輪式」を選ぶと、タイヤごとの骨（タイヤ1〜8）が入り、ゲームで進む速さに合わせて回る。</div>' : '')
     + (!belts ? '' : '<div class="hint">履帯の帯の部品は、置いたパーツ・左右ごとに「履帯1（左）」「履帯2（右）」…の骨になる（4 つの置いたパーツ、8 本まで）。モーションエディタで、ほかの関節と同じに回せる。</div>');
   for (const el of box.querySelectorAll('[data-drive]')) el.onchange = () => {
@@ -4209,7 +4214,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '7aa6166';
+const BUILD = '0adabab';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
