@@ -21,11 +21,13 @@ export const BONE_WORDS = {
 };
 /** 左右のある骨の名前（s：'l'・'r'） */
 export const sideBone = (word, s) => (s === 'l' ? '左の' : s === 'r' ? '右の' : '') + word;
-/** 名前の決まった骨（左右の付け方がほかと違う物）：砲身 1・2、履帯 1〜8 */
+/** 名前の決まった骨（左右の付け方がほかと違う物）：砲身 1・2、履帯 1〜8、タイヤ 1〜8 */
 const FIXED = {
   cannon_l: '砲身1（左）', cannon_r: '砲身2（右）',
   track1_l: '履帯1（左）', track1_r: '履帯2（右）', track2_l: '履帯3（左）', track2_r: '履帯4（右）',
   track3_l: '履帯5（左）', track3_r: '履帯6（右）', track4_l: '履帯7（左）', track4_r: '履帯8（右）',
+  tire1_l: 'タイヤ1（左）', tire1_r: 'タイヤ2（右）', tire2_l: 'タイヤ3（左）', tire2_r: 'タイヤ4（右）',
+  tire3_l: 'タイヤ5（左）', tire3_r: 'タイヤ6（右）', tire4_l: 'タイヤ7（左）', tire4_r: 'タイヤ8（右）',
 };
 /** 骨の id（'arm_l'・'forearm_r'・'torso'・'skirt_front_l'・'cannon_l' など）→ 名前（知らない id はそのまま） */
 export function boneName(id) {
