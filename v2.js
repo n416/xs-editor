@@ -4097,6 +4097,20 @@ const IMPORT_SAMPLES = ['./samples/wings-import.json'];
 const postText = v => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f<>"'`]/g, '').slice(0, 120)
   : Array.isArray(v) ? v.map(postText) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, postText(x)])) : v;
 const postDoc = () => { const d = postText(structuredClone(unitDoc())); delete d.name; for (const it of d.items ?? []) delete it.decals; return d; };   // （デカールはみんなの機体へは出さない：人の上げた画像を出してよいかは依頼主の決めを待つ。issue 1751）
+/** 取り込んだ形（kind 'mesh'）が中身に入る、置いたパーツ（投稿できない物）：[{ i 番号, game ゲームの武器の模型を写した物だけか }]。サーバー（models.ts cleanUnit）も
+ *  中身に mesh があれば断る。「武器」のタブの模型そのまま（直していない物）は番号だけを送るので、ここには入らない（issue 1772） */
+const meshItems = () => {
+  const own = new Map(Object.entries(usedUser(kept())).map(([id, def]) => [id, (def.pieces ?? []).filter(pc => pc.kind === 'mesh')]).filter(([, ms]) => ms.length));
+  return items.flatMap((it, i) => { const ms = it.tmp ? null : own.get(it.part) ?? own.get(byId[it.part]?.src); return ms ? [{ i, game: ms.every(pc => String(pc.mesh).startsWith(GW_PREFIX)) }] : []; });
+};
+const MESH_NAMES = 8;   // 断りの文に名前を並べる数（残りは数だけ）
+const meshProblem = () => {
+  const list = meshItems();
+  if (!list.length) return '取り込んだ形（.glb）の入った機体は投稿できません。';
+  const names = list.slice(0, MESH_NAMES).map(({ i, game }) => `「${i + 1}. ${labelOf(items[i])}」${game ? '（ゲームの武器の模型の写し）' : ''}`).join('、') + (list.length > MESH_NAMES ? ` ほか ${list.length - MESH_NAMES} 個` : '');
+  return `取り込んだ形（.glb）の入った機体は投稿できません。入っているパーツ：${names}。外すか、ほかのパーツに替えてください。`
+    + (list.some(m => m.game) ? 'ゲームの武器の模型は、「直す」や複製で自分のパーツ（★）にした物だけが投稿できません。「武器」のタブから選んだままの物なら投稿できます。' : '');
+};
 const xsRole = () => { const r = $('#gameId').value.replace(/^[ab]_/, ''); return ROLES[r] ? r : ''; };
 /** 武器だけの作品（置いたパーツが手持ちの武器だけ、「武器を作る」）ならその武器の作ったパーツ、違えば null */
 const weaponOnly = () => { const only = kept(); return only.length && only.every(it => byId[it.part]?.tab === 'weapon') ? byId[only[0].part] : null; };
@@ -4111,10 +4125,13 @@ const SHARE = initShare({
   problem: () => {
     if (!kept().length) return 'パーツが無いので投稿できません。';
     const text = JSON.stringify(postDoc());
-    if (text.includes('"kind":"mesh"')) return '取り込んだ形（.glb）の入った機体は投稿できません。';
+    if (text.includes('"kind":"mesh"')) return meshProblem();
     if (text.length > 4000000) return `機体のデータが大きすぎます（${Math.round(text.length / 1000)} KB。4000 KB まで）。自分で作ったパーツの形のデータが入るので、作ったパーツを減らしてください。`;
     return '';
   },
+  // 投稿できない理由のパーツ（取り込んだ形の入った物）を選ぶ：番号の並びと、その全部を選ぶ手（issue 1772）
+  badParts: () => meshItems().map(m => m.i),
+  pickParts: ix => { if (PE.active() || !ix.length) return; picked = ix.filter(i => items[i]); selected = picked[0] ?? -1; if (selected >= 0) showTab(halfOf(items[selected].part)); attachGizmo(); renderList(); fillFields(); if (picked.length) flash(picked); },
   // つながりと関節（「チェックだけする」と同じ調べ方）
   check: async onStep => {
     // 艦：骨も関節も無いので、つながりだけ（「ゲーム用に書き出す」の艦と同じ調べ方）
@@ -4185,7 +4202,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '592b1b5';
+const BUILD = '443e172';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

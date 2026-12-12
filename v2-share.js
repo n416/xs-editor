@@ -3,6 +3,7 @@
 // 投稿するのは機体の JSON（Ver2 の形：置いたパーツ・寸法・色・作ったパーツ）と小さな絵。取り込んだ形（.glb）の入った機体と艦は投稿できない。
 // 機体エディタ 1 から投稿された機体（部品の並び）は、「機体エディタの部品でできた機体」として開く。
 // ctx（v2.js が渡す）：{ busy(), okToLeave(what), doc() 今の機体の JSON, name() 今の機体の名前, problem() 投稿できない理由（無ければ ''）,
+//   badParts() その理由のパーツの番号, pickParts(番号の並び) それを選ぶ,
 //   check(onStep) → Promise<{ ok, text }> つながりと関節（onStep(done, total)：進み具合）, role() 用途（raid など）, thumb() 小さな絵（JPEG の data URL）,
 //   openUnit(doc, title) Ver2 の機体を開く, xsRole() 機体の種別の用途（武器だけの作品でも。前のサーバーへの出し直し用）, openScene(parts, title, role, ai) 機体エディタ 1 の機体を開く, kinds 用途の名前 }
 const CENTRAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? (new URLSearchParams(location.search).get('central') || 'http://localhost:8787') : 'https://ex-online-central.tobira-sys.workers.dev';
@@ -252,7 +253,14 @@ export function initShare(ctx) {
     if (!share.me) { sNote(`${what}するにはログインしてください。`, true); return null; }
     if (ctx.busy()) { sNote('パーツエディタを閉じてから、もう一度押してください。', true); return null; }
     const why = ctx.problem();
-    if (why) { sNote(why, true); return null; }
+    if (why) {
+      // 理由は一覧の下でなく、押したボタンのすぐ下に出す。どのパーツかが分かる時は、閉じてそれを選ぶボタンも（issue 1772）
+      const at = $('#shCheck'), bad = ctx.badParts?.() ?? [];
+      sNote(''); at.hidden = false; at.style.color = 'var(--warn)'; at.textContent = why;
+      if (bad.length) { const b = el('button', '', 'そのパーツを選ぶ'); b.id = 'shPickBad'; b.style.marginLeft = '8px'; b.onclick = () => { $('#shClose').click(); ctx.pickParts(bad); }; at.appendChild(b); }
+      at.scrollIntoView({ block: 'nearest' });   // （「上書き」は下の方のカードから押す）
+      return null;
+    }
     const out = $('#shCheck'); out.hidden = false; out.style.color = ''; out.textContent = 'つながりと関節を調べています…';
     await new Promise(r => setTimeout(r, 30));
     let c;
