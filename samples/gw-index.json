@@ -4,7 +4,7 @@
   {
    "file": "w_a_aqua_gun",
    "v": "8150f121",
-   "name": "アクア・ジェムの銃（連合）",
+   "name": "アクア・メクスの銃（連合）",
    "shape": "aqua_gun",
    "faction": "a"
   },
@@ -32,7 +32,7 @@
   {
    "file": "w_a_artillery_leg_gun",
    "v": "207be200",
-   "name": "ジェム・キャノンの銃（連合）",
+   "name": "メクス・キャノンの銃（連合）",
    "shape": "artillery_leg_gun",
    "faction": "a"
   },
@@ -88,7 +88,7 @@
   {
    "file": "w_a_heavy_gun",
    "v": "7044bd88",
-   "name": "初期型ジェムの銃（連合）",
+   "name": "初期型メクスの銃（連合）",
    "shape": "heavy_gun",
    "faction": "a"
   },
@@ -144,21 +144,21 @@
   {
    "file": "w_a_raid_bazooka",
    "v": "c217357c",
-   "name": "ジェムのバズーカ（連合）",
+   "name": "メクスのバズーカ（連合）",
    "shape": "raid_bazooka",
    "faction": "a"
   },
   {
    "file": "w_a_raid_gun",
    "v": "0c82234f",
-   "name": "ジェムの銃（連合）",
+   "name": "メクスの銃（連合）",
    "shape": "raid_gun",
    "faction": "a"
   },
   {
    "file": "w_a_rocket_bazooka",
    "v": "90823af0",
-   "name": "バルザッコ式ロケット・バズーカ（連合）",
+   "name": "バルギゼ式ロケット・バズーカ（連合）",
    "shape": "rocket_bazooka",
    "faction": "a"
   },
@@ -172,7 +172,7 @@
   {
    "file": "w_a_sniper_gun",
    "v": "feb868dc",
-   "name": "ジェム・スナイパーの銃（連合）",
+   "name": "メクス・スナイパーの銃（連合）",
    "shape": "sniper_gun",
    "faction": "a"
   },
@@ -193,7 +193,7 @@
   {
    "file": "w_a_support_gun",
    "v": "9b1d1a43",
-   "name": "ジェム・トレーナーの銃（連合）",
+   "name": "メクス・トレーナーの銃（連合）",
    "shape": "support_gun",
    "faction": "a"
   },
@@ -207,35 +207,35 @@
   {
    "file": "w_b_aqua_gun",
    "v": "c2875d9a",
-   "name": "ゴッジョの銃（GIO）",
+   "name": "カッサルの銃（GIO）",
    "shape": "aqua_gun",
    "faction": "b"
   },
   {
    "file": "w_b_aqua_heavy_bazooka",
    "v": "8464e8d7",
-   "name": "ザッコ・マリンタイプのバズーカ（GIO）",
+   "name": "ギゼ・マリンタイプのバズーカ（GIO）",
    "shape": "aqua_heavy_bazooka",
    "faction": "b"
   },
   {
    "file": "w_b_aqua_heavy_gun",
    "v": "41f6abbf",
-   "name": "ザッコ・マリンタイプの銃（GIO）",
+   "name": "ギゼ・マリンタイプの銃（GIO）",
    "shape": "aqua_heavy_gun",
    "faction": "b"
   },
   {
    "file": "w_b_artillery_gun",
    "v": "b64a2ef7",
-   "name": "ザッコタンクの銃（GIO）",
+   "name": "ギゼタンクの銃（GIO）",
    "shape": "artillery_gun",
    "faction": "b"
   },
   {
    "file": "w_b_artillery_leg_gun",
    "v": "3b8c1fdc",
-   "name": "ザッコキャノンの銃（GIO）",
+   "name": "ギゼキャノンの銃（GIO）",
    "shape": "artillery_leg_gun",
    "faction": "b"
   },
@@ -291,7 +291,7 @@
   {
    "file": "w_b_heavy_gun",
    "v": "41f6abbf",
-   "name": "ザッコIIJ型の銃（GIO）",
+   "name": "ギゼIIJ型の銃（GIO）",
    "shape": "heavy_gun",
    "faction": "b"
   },
@@ -305,14 +305,14 @@
   {
    "file": "w_b_raid_bazooka",
    "v": "cd7525ad",
-   "name": "ザッコIのバズーカ（GIO）",
+   "name": "ギゼIのバズーカ（GIO）",
    "shape": "raid_bazooka",
    "faction": "b"
   },
   {
    "file": "w_b_raid_gun",
    "v": "608934c5",
-   "name": "ザッコIの銃（GIO）",
+   "name": "ギゼIの銃（GIO）",
    "shape": "raid_gun",
    "faction": "b"
   },
@@ -354,21 +354,21 @@
   {
    "file": "w_b_sniper_gun",
    "v": "85cc69bc",
-   "name": "ザッコI・スナイパータイプの銃（GIO）",
+   "name": "ギゼI・スナイパータイプの銃（GIO）",
    "shape": "sniper_gun",
    "faction": "b"
   },
   {
    "file": "w_b_support_bazooka",
    "v": "6ed0d3d7",
-   "name": "陸戦型ザッコ用バズーカ（GIO）",
+   "name": "陸戦型ギゼ用バズーカ（GIO）",
    "shape": "support_bazooka",
    "faction": "b"
   },
   {
    "file": "w_b_support_gun",
    "v": "9e0a2af9",
-   "name": "ザッコ・ワーカーの銃（GIO）",
+   "name": "ギゼ・ワーカーの銃（GIO）",
    "shape": "support_gun",
    "faction": "b"
   },
