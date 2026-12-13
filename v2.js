@@ -31,7 +31,7 @@ import { FONTS as DECAL_FONTS, DECAL_MAX, DECAL_BYTES, DECAL_TEXT_MAX, newText a
 import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBase, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, hasSysPurgeBlock, sysPurgedDoc, SYS_KINDS, hasForm1, hasForm1Hide, HIDE_S, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, formWhenNOf, setFormWhenN, gameForms, needsFormMerge, mergeGameForms, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes, repackGlb } from './v2-weld.js';
-import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix } from './partgeo.js';
+import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix, soloGeo } from './partgeo.js';
 import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, hasTrackSet, hasTireSet, setLegsDrive, setWheelsDrive, anyLegsDrive, anyWheelsDrive, driveOf, setDrive, DRIVES, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret, BARREL_OTHER } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
 import { AXIS_GLOW, axisGlowOf, DEFAULT_PAINT, ROLE_LABEL, GLOW_ROLES, colorOf, opacityOf, opacityAt, roleAlphaAt, setFormAlpha, paintFormsUsed, loadPaint, randomPalette, randomVivid, hexToHsl } from './paint.js';
@@ -545,17 +545,18 @@ function placeLegJoints() {
   const y = 1.9 + (adj.thigh + adj.shin) / 2;
   if (Math.abs(AT.y - y) > 1e-6) { camera.position.y += y - AT.y; AT.y = y; orbit.target.copy(AT); orbit.update(); }
 }
-const SLIDERS = ['legL', 'legR', 'shinL', 'shinR', 'twist', 'pitch', 'roll', 'armL', 'armR', 'armLz', 'armRz', 'foreL', 'foreR', 'headY', 'headP', 'shL', 'shR', 'shLz', 'shRz'];
+const SLIDERS = ['legL', 'legR', 'shinL', 'shinR', 'twist', 'pitch', 'roll', 'armL', 'armR', 'armLz', 'armRz', 'foreL', 'foreR', 'headY', 'headP', 'shL', 'shR', 'shLz', 'shRz', 'legLz', 'legRz', 'legLy', 'legRy'];   // 脚の外・ひねり（issue 1835）は後ろに足す（片膝・正座の並びを変えない）
 const X1 = new THREE.Vector3(1, 0, 0);
 /** その側に 2 重関節の節（骨 elbow・knee）の部品があるか */
 const hasLink = (bone, s) => hasLinkIn(items, bone, s);
 const val = k => +$('#' + k).value;
 const _v = new THREE.Vector3();
 let movePose = null;   // ゲームの動きの 1 コマ（選んでいる間は、上半身と腕はこれに従う）
-/** 脚 s を、太もも legDeg・ひざ shinDeg（度。つまみと同じ：前へ上げると正・曲げると負）の姿勢にする */
-function poseLeg(s, legDeg, shinDeg) {
+/** 脚 s を、太もも legDeg・ひざ shinDeg（度。つまみと同じ：前へ上げると正・曲げると負）の姿勢にする。
+ *  y・z：脚の付け根のひねり・横の開き（ゲームの骨の回り、rad。issue 1835） */
+function poseLeg(s, legDeg, shinDeg, y = 0, z = 0) {
   // 脚（股関節のまわり）とすね（ひざ）：2 重関節なら先にすねが下の軸で曲がり（曲がり切るまで）、残りを節が上の軸で曲がる
-  legJ[s].outer.rotation.set(-legDeg * D, 0, 0);
+  setJoint(legJ[s], { x: legDeg * D, y, z });
   const q = new THREE.Quaternion().setFromAxisAngle(X1, -shinDeg * D), K = new THREE.Vector3(...shinJ[s].at);
   shinJ[s].outer.quaternion.copy(q);
   // （節の回る点は節の入れ物の所：骨の原点で節だけを動かせる、issue 1390。ひじも同じ）
@@ -563,7 +564,10 @@ function poseLeg(s, legDeg, shinDeg) {
   else { kneeJ[s].outer.quaternion.identity(); shinJ[s].outer.position.copy(K); }
   // 足首：足の裏が地面と平行になる向きへ（ゲームの向きの角度。エディタは前後が逆なので符号を返す）。回る範囲は、その側のすねの部品が決める
   const shinDef = byId[items.find(it => sideOf(it) === s && byId[it.part]?.cat === 'すね')?.part];
-  footJ[s].outer.rotation.x = -ankleAngle(legDeg * D, shinDeg * D, shinDef?.ankle ?? ANKLE_RANGE);
+  const bend = ankleAngle(legDeg * D, shinDeg * D, shinDef?.ankle ?? ANKLE_RANGE), sum = (legDeg + shinDeg) * D, turn = (v, a) => new THREE.Quaternion().setFromAxisAngle(v, a);
+  // 脚を横へ開いた分だけ、足首を逆へ返して足の裏を左右にも水平に（ゲームと同じ決め方：client/src/models.ts の足首）。z = 0 なら前の rotation.x と同じ
+  const g = turn(X1, -sum).multiply(turn(new THREE.Vector3(0, 0, 1), -z)).multiply(turn(X1, sum + bend));
+  footJ[s].outer.quaternion.set(-g.x, g.y, -g.z, g.w);   // （エディタは前後が逆：y 軸まわりの半回転で写す）
 }
 function applyPose() {
   for (const k of SLIDERS) $('#' + k + 'v').textContent = val(k) + '°';
@@ -588,7 +592,9 @@ function applyPose() {
     const E = new THREE.Vector3(...foreJ[s].at);
     if (hasLink('elbow', s)) { const dj = doubleJoint(foreJ[s].outer.quaternion, E, ELBOW_AXES, BEND.elbow, new THREE.Vector3(...elbowJ[s].at)); elbowJ[s].outer.quaternion.copy(dj.link); foreJ[s].outer.position.copy(dj.foreAt); }
     else { elbowJ[s].outer.quaternion.identity(); foreJ[s].outer.position.copy(E); }
-    poseLeg(s, pose[s][0], pose[s][1]);
+    // 脚の付け根の外・ひねり（issue 1835）：つまみは外へ開く・つま先を外へ向けると正。ゲームの動きを選んでいる間はその脚の回り（動きのデータの横・ひねり）
+    const S = s === 'l' ? 'L' : 'R', sg = s === 'l' ? 1 : -1, fr = mp[`leg_${s}`];
+    poseLeg(s, pose[s][0], pose[s][1], movePose ? fr?.y || 0 : sg * val(`leg${S}y`) * D, movePose ? fr?.z || 0 : -sg * val(`leg${S}z`) * D);
   }
   // スカートを押す脚の形：脚の部品を置いた側は、その部品の中の 1 個ずつ（どれも凸）の、今の姿勢での横から見た形
   // （ひざ当てや、すねの張り出しもスカートを押す）。置いていない側は仮の脚
@@ -698,6 +704,7 @@ function moveFrame(now) {
   movePose = fr;
   const deg = v => Math.round((v || 0) / D);
   $('#legL').value = deg(fr.leg_l?.x); $('#legR').value = deg(fr.leg_r?.x); $('#shinL').value = deg(fr.shin_l?.x); $('#shinR').value = deg(fr.shin_r?.x);
+  $('#legLz').value = -deg(fr.leg_l?.z); $('#legRz').value = deg(fr.leg_r?.z); $('#legLy').value = deg(fr.leg_l?.y); $('#legRy').value = -deg(fr.leg_r?.y);   // （表示だけ。形は動きのデータの値そのまま）
   applyPose();
 }
 
@@ -991,8 +998,10 @@ function sameSign(A, B, tol) {
 }
 const MX = new THREE.Matrix4().makeScale(-1, 1, 1), MZ = new THREE.Matrix4().makeScale(1, 1, -1);
 /** ブロック pc を、行列 H（パーツの座標 → 統合したパーツの座標）で移したブロックの並び（ミラーは別のブロックに分ける）。表せない時は文字列（理由）。
- *  Hm：ミラーの写しを移す行列（写しが元と違う骨の入れ物にある時。既定は H） */
-function movedPieces(pc, H, free, Hm = H) {
+ *  Hm：ミラーの写しを移す行列（写しが元と違う骨の入れ物にある時。既定は H）。
+ *  byTf：面で囲った形も、面を作り直さずに置き方（tf）で移す（表せない時だけ面を作り直す。武器への統合、issue 1833：
+ *  小さく縮めたカタログの胸（0.3 倍）は、面を作り直すと形が変わって止まった） */
+function movedPieces(pc, H, free, Hm = H, byTf = false) {
   const kind = pc.kind ?? 'hull';
   if (kind === 'mesh') return '取り込んだ形のブロック';
   if (kind === 'bellows') return '蛇腹のブロック';
@@ -1004,15 +1013,16 @@ function movedPieces(pc, H, free, Hm = H) {
     const q = structuredClone(pc); delete q.pos; delete q.mirror; delete q.mirrorZ;
     const L = new THREE.Matrix3().setFromMatrix4(M);
     if ((q.arrayCount ?? 1) > 1) q.arrayStep = new THREE.Vector3(...(pc.arrayStep ?? [0, 0.05, 0])).applyMatrix3(L).toArray();
+    const asTf = T => { const tf = tfFromMatrix(T, pc.tf, { pre: kind !== 'mesh' && Array.isArray(pc.tf?.pre) }), back = tfMatrix(tf).elements; return T.elements.some((v, k) => Math.abs(v - back[k]) > 1e-5 * Math.max(1, Math.abs(v))) ? null : tf; };
+    if (kind === 'hull' && byTf) { const tf = asTf(M.clone().multiply(tfMatrix(pc.tf))); if (tf) { q.tf = tf; return q; } }
     if (kind === 'hull') {
       const T = M.clone().multiply(tfMatrix(pc.tf)), pl = planesOf(cornersOf(pc.planes).map(p => new THREE.Vector3(...p).applyMatrix4(T).toArray()));
       if (!pl) return '面で囲った形を作り直せないブロック';
       q.planes = pl; delete q.tf; return q;
     }
     // （置き方に拡大の前の回転 pre（issue 1493）を持つブロックは、pre も使って表す。持たないブロックは前のまま位置・回転・拡大だけで、表せなければ断る）
-    const T = M.clone().multiply(tfMatrix(pc.tf)), tf = tfFromMatrix(T, pc.tf, { pre: kind !== 'mesh' && Array.isArray(pc.tf?.pre) });
-    const back = tfMatrix(tf).elements, want = T.elements;
-    if (want.some((v, k) => Math.abs(v - back[k]) > 1e-5 * Math.max(1, Math.abs(v)))) return 'ゆがむブロック（回したブロックを、左右・上下・前後で違う倍率に伸ばしている）';
+    const tf = asTf(M.clone().multiply(tfMatrix(pc.tf)));
+    if (!tf) return 'ゆがむブロック（回したブロックを、左右・上下・前後で違う倍率に伸ばしている）';
     q.tf = tf; return q;
   };
   const list = [one(H.clone().multiply(P))];
@@ -1067,6 +1077,28 @@ function forceChanges(ix, base) {
   }
   return lines;
 }
+/** 武器に統合する時（issue 1833）、カタログのパーツのブロック q（元 pc、パーツ d）に今の塗りの色・質感を焼き込む（material と同じ色・透明度・光り方）。
+ *  役 keep：統合した武器は自由なパーツなので、塗りの役で塗り直さない（後で機体の塗りを変えても、この色のまま） */
+function bakePaint(q, pc, d) {
+  const op = opacityOf(pc, paint), glow = !!pc.glow;
+  Object.assign(q, { color: colorOf(pc, d.cat ?? '', paint), metal: glow ? 0 : 0.45, rough: 0.5, glow, role: 'keep' });
+  if (op != null) q.opacity = op; else delete q.opacity;
+}
+/** 武器に統合した武器 nd（元 src）の、名前で決まる点（形態 1 の銃口・刃の先：xsengine.js weaponPoints の決め方）が、足したブロックで変わる時は、
+ *  元の武器の所に置く（issue 1833：足したパーツに「マズル」のブロックがあると、銃口の印がずれた）。置いてある点・握りは変えない */
+function keepWeaponPoints(nd, src) {
+  const solid = list => list.filter(pc => !isSub(pc) && !pc.blockout && (pc.kind ?? 'hull') !== 'mesh');
+  const boxOf = list => { const b = new THREE.Box3(); for (const pc of list) b.union(new THREE.Box3().setFromBufferAttribute(soloGeo(pc).attributes.position)); return b; };
+  const muzzle = list => { const b = boxOf(solid(list).filter(pc => /マズル|銃口/.test(pc.name ?? ''))); return b.isEmpty() ? null : b.getCenter(new THREE.Vector3()).toArray(); };
+  // 刃の先：「柄」「刃先」「先端」の名前のブロックがあればその、無ければ光らないブロック全部の、握りから一番遠い端（武器の模型の −Z ＝ パーツの −y）
+  const tipY = list => { const s = solid(list), named = s.filter(pc => /柄|刃先|先端/.test(pc.name ?? '')), b = boxOf(named.length ? named : s.filter(pc => !isGlowPart(pc))); return b.isEmpty() ? null : b.min.y; };
+  const r4 = v => Math.round(v * 1e4) / 1e4, pts = structuredClone(nd.wpts ?? {}), p1 = pts[1] ?? {};
+  if (!p1.muzzle) { const a = muzzle(src.pieces), b = muzzle(nd.pieces); if (a && (!b || a.some((v, k) => Math.abs(v - b[k]) > 1e-6))) p1.muzzle = a.map(r4); }
+  // （刃の先は、名前で刃の先の決まる武器（「柄」「刃先」「先端」のブロックを持つ剣など）だけ：銃に「刃の先」の印を増やさない）
+  const bladed = solid(src.pieces).some(pc => /柄|刃先|先端/.test(pc.name ?? '')), h = src.hand ?? [0, 0, 0];
+  if (!p1.tip && bladed) { const a = tipY(src.pieces), b = tipY(nd.pieces); if (a != null && (b == null || Math.abs(a - b) > 1e-6)) p1.tip = [h[0], a, h[2]].map(r4); }
+  if (p1.muzzle || p1.tip) { pts[1] = p1; nd.wpts = pts; }
+}
 /** 選んでいるもの（2 つ以上）を 1 つの自分のパーツに統合する。統合できた時は新しいパーツ、できなかった時は null（理由は note に 1 行）。
  *  force：1 番目に選んだパーツに合わせて統合する（issue 1488）。できなかった時、1 番目に合わせれば統合できる理由なら mergePicked.forceable が true */
 function mergePicked({ force = false } = {}) {
@@ -1076,35 +1108,47 @@ function mergePicked({ force = false } = {}) {
   const ix = picked.filter(i => items[i] && !items[i].tmp);
   const no = (why, forceable = false) => { mergePicked.forceable = forceable && !force; mergePicked.why = why; note(`統合しませんでした：${why}`, true); return null; };
   if (ix.length < 2) return no('Ctrl か Shift を押しながら、置いたパーツを 2 つ以上選びます');
-  // 基準：ふだんは今選んでいるパーツ。1 番目に合わせる時は、1 番目に選んだパーツ（picked は選んだ順）
-  const base = force ? ix[0] : ix.includes(selected) ? selected : ix[0], defs = ix.map(i => byId[items[i].part]);
+  const defs = ix.map(i => byId[items[i].part]);
   if (defs.some(d => !d)) return no('パーツが見つからない物がある');
+  // 武器に統合（issue 1833、アズキトギさん 2026-12-14 #色々なツールへの要望、依頼主 2026-12-14「1-A」）：武器が 1 つ入っている時は、選んだ順によらず武器を親にする。武器のブロックはそのまま、
+  // ほかのパーツのブロックは今見えている場所のまま武器の骨へ移す（1 番目に合わせる統合と同じ移し方）。カタログのパーツは今の塗りの色を焼き込む
+  // （武器のブロックは自分の色を持つため）。握り・銃口・刃の点は元の武器の物のまま（名前で決まる点は、変わるなら元の所に置く）。
+  // 武器が 2 つ以上の時は統合しない（握りと「元の武器」は武器 1 つに 1 組）
+  const wix = ix.filter(i => byId[items[i].part].tab === 'weapon');
+  if (wix.length > 1) return no('武器が 2 つ以上ある（武器に統合できるのは、武器 1 つとほかのパーツです）');
+  const toWeapon = wix.length === 1, follow = force || toWeapon;
+  // 基準：ふだんは今選んでいるパーツ。1 番目に合わせる時は、1 番目に選んだパーツ（picked は選んだ順）。武器に統合する時は武器
+  const base = toWeapon ? wix[0] : force ? ix[0] : ix.includes(selected) ? selected : ix[0];
   // 役目のある部品（噴射口・盾・武器の点・ラック・効果）は 1 つずつのまま
   for (const i of ix) {
     const it = items[i], d = byId[it.part];
     if (isJet(it)) return no(`${labelOf(it)} は噴射口（役目のある部品は統合できません）`);
     if (it.bone === 'shield') return no(`${labelOf(it)} は盾（役目のある部品は統合できません）`);
     if (isFx(it) || isStow(it) || d.deco) return no(`${labelOf(it)} は役目のある部品（統合できません）`);
-    if (d.wpts?.length || d.tab === 'weapon' || (d.free && d.pieces.some(pc => !pc.blockout && isHeldPart(pc)))) return no(`${labelOf(it)} は武器の点を持つ部品（統合できません）`);
+    if (i === base && toWeapon) { if (it.joint || it.jt) return no(`${labelOf(it)} はジョイントにつながっている`); continue; }   // （武器のブロックは移さない）
+    // （武器に統合する時は、銃の部品の名前（「マズル」など）のブロックを持つ自由なパーツも足せる：銃口などの点は元の武器の物のまま、keepWeaponPoints）
+    if (d.wpts?.length || d.tab === 'weapon' || (!toWeapon && d.free && d.pieces.some(pc => !pc.blockout && isHeldPart(pc)))) return no(`${labelOf(it)} は武器の点を持つ部品（統合できません）`);
     if (it.forms || d.pieces.some(pc => pc.forms)) return no(`${labelOf(it)} は形態 2 からの置き方を持っている（形態ごとの置き方が違う物は統合できません）`);
     if (it.joint || it.jt) return no(`${labelOf(it)} はジョイントにつながっている`);
   }
-  if (new Set(defs.map(d => !!d.free)).size > 1) return no('自由なパーツ（機体エディタの形式）とカタログのパーツが混ざっている');
+  if (!toWeapon && new Set(defs.map(d => !!d.free)).size > 1) return no('自由なパーツ（機体エディタの形式）とカタログのパーツが混ざっている');
   // 形態の条件・パージ・ロマン砲変形は、みな同じ物だけ（統合したパーツに 1 つで持つ）。1 番目に合わせる時は 1 番目の物
   const keyOf = it => JSON.stringify([!!it.purge, !!it.sysPurge, it.roman ?? null, ownWhenOf(it) ?? null, formDelayOf(it) || 0, it.bone ?? null]);
-  if (!force && new Set(ix.map(i => keyOf(items[i]))).size > 1) return no('形態の条件・形態の遅れ・パージ・発動で外れる・ロマン砲変形・付ける骨のどれかが違う物が混ざっている', true);
+  if (!follow && new Set(ix.map(i => keyOf(items[i]))).size > 1) return no('形態の条件・形態の遅れ・パージ・発動で外れる・ロマン砲変形・付ける骨のどれかが違う物が混ざっている', true);
   const bones = i => [...bonesOf(i).keys()].sort().join();
-  if (!force && new Set(ix.map(bones)).size > 1) return no(`骨が違う物が混ざっている（${[...new Set(ix.map(i => [...bonesOf(i).keys()].map(k => boneLabel(k, false)).join('・')))].join(' と ')}）`, true);
+  if (!follow && new Set(ix.map(bones)).size > 1) return no(`骨が違う物が混ざっている（${[...new Set(ix.map(i => [...bonesOf(i).keys()].map(k => boneLabel(k, false)).join('・')))].join(' と ')}）`, true);
   // 基準のパーツの座標へ：骨の入れ物の中の置き方（groups の行列）どうしで移す（腕・脚の寸法の調整も入った行列）
   for (const i of ix) groups[i].updateMatrix();
   const toBase = groups[base].matrix.clone().invert();
   // 1 番目に合わせる時：2 番目からのブロックは、今の姿の世界の置き方のまま、行き先の骨の入れ物の中の 1 番目の置き方へ移す
   //   H = (行き先の入れ物の世界の行列 × 1 番目の置き方)⁻¹ × (今の入れ物の世界の行列 × そのパーツの置き方)。同じ入れ物の中なら、ふだんの H と同じ
-  const frames = force ? mergeFrames(base) : [], main = frames.reduce((a, f) => (f.n > (a?.n ?? -1) ? f : a), null);
-  if (force) scene.updateMatrixWorld(true);
-  const into = (P, i) => { const f = frames.find(x => x.P === P) ?? main; return { f, H: f.P.matrixWorld.clone().multiply(groups[base].matrix).invert().multiply(P.matrixWorld.clone().multiply(groups[i].matrix)) }; };
+  //   （武器に統合する時は、どれも武器の形の一番多い骨（手持ちなら前腕）へ：腕を動かすと武器と一緒に動く）
+  const frames = follow ? mergeFrames(base) : [], main = frames.reduce((a, f) => (f.n > (a?.n ?? -1) ? f : a), null);
+  if (follow) scene.updateMatrixWorld(true);
+  const into = (P, i) => { const f = (toWeapon ? null : frames.find(x => x.P === P)) ?? main; return { f, H: f.P.matrixWorld.clone().multiply(groups[base].matrix).invert().multiply(P.matrixWorld.clone().multiply(groups[i].matrix)) }; };
   // 並び：引くブロックを持つパーツを先に（引くブロックは自分より上に並ぶブロックだけを削る）
-  const order = [...ix].sort((x, y) => (byId[items[y].part].pieces.some(isSub) ? 1 : 0) - (byId[items[x].part].pieces.some(isSub) ? 1 : 0));
+  //   （武器に統合する時は武器を先に：書き出しは名前で決まる銃口を、並びの最初の物から取る）
+  const order = [...ix].sort((x, y) => (toWeapon && (x === base || y === base) ? (x === base ? -1 : 1) : (byId[items[y].part].pieces.some(isSub) ? 1 : 0) - (byId[items[x].part].pieces.some(isSub) ? 1 : 0)));
   // 削る相手の組（cg、partgeo.js cutsOf。issue 1433、Wijick さん 2026-12-01「「引くブロックが2つ以上ある」場合でも、そのまま統合できるようにして下さい」）：
   // 元のパーツごとに組 k を付け（前に統合した組は 'k.その組' に下げる）、引くブロックが元のパーツの中だけを削るようにする。
   // 引くブロックも組も無い時は付けない（今までの統合と同じ文書）
@@ -1115,35 +1159,38 @@ function mergePicked({ force = false } = {}) {
     let last = null;   // （形の無いブロック（引くブロックなど）は、その前のブロックと同じ入れ物の物として移す：削る相手と同じ座標に置くため）
     for (const pc of d.pieces) {
       let got;
-      if (force && i !== base) {
+      if (toWeapon && i === base) got = [structuredClone(pc)];   // 武器のブロック：手を付けない
+      else if (follow && i !== base) {
         const h = holdersOf(i, pc) ?? last ?? { P: groups[i].parent, Pm: groups[i].parent };
         last = { P: h.P, Pm: h.P };
         const a = into(h.P, i), m = h.Pm === h.P ? a : into(h.Pm, i);
-        got = movedPieces(pc, a.H, !!d.free, m.H);
-        if (typeof got !== 'string') got.forEach((q, n) => { q.bone = (n ? m : a).f.bone; });
+        got = movedPieces(pc, a.H, !!d.free, m.H, toWeapon);
+        if (typeof got !== 'string') got.forEach((q, n) => { q.bone = (n ? m : a).f.bone; if (toWeapon && !d.free) bakePaint(q, pc, d); });
       } else got = movedPieces(pc, H, !!d.free);
       if (typeof got === 'string') return no(`${labelOf(items[i])} に${got}がある`);
       if (grouped) for (const q of got) q.cg = q.cg == null ? String(k) : `${k}.${q.cg}`;
       pieces.push(...got);
     }
   }
-  const before = shapeSign(ix, force), keep = structuredClone(items), tol = Math.max(1e-4, new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3()).length() * 2e-4);
+  const before = shapeSign(ix, follow), keep = structuredClone(items), tol = Math.max(1e-4, new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3()).length() * 2e-4);
   const src = byId[items[base].part], nd = makeUserCopy(src);
   nd.name = `${src.name.replace(/（改）$/, '')}（統合）`;
   nd.pieces.length = 0; nd.pieces.push(...pieces);   // （並びは入れ替えずに中身を替える：頭のパーツは、頭の組み立ての目次の写しも同じ並びを指している）
+  if (toWeapon) keepWeaponPoints(nd, src);
   const b = items[base], { part, ...rest } = b, it = { ...rest, part: nd.id }, baseName = labelOf(b);
   if (it.grp && !items.some((x, j) => !ix.includes(j) && x.grp === it.grp)) delete it.grp;   // （グループの全部をまとめたら、グループは無くなる）
   const at = Math.min(...ix);
   items = [...items.slice(0, at).filter((_, j) => !ix.includes(j)), it, ...items.slice(at).filter((_, j) => !ix.includes(j + at))];
   selected = at; picked = [at];
   rebuild();
-  if (!sameSign(before, shapeSign([at], force), tol)) {
+  if (!sameSign(before, shapeSign([at], follow), tol)) {
     items = keep; selected = base; picked = ix; unregisterUser(nd.id); rebuild(); attachGizmo(); renderList(); fillFields();
+    if (toWeapon) return no('武器に統合すると、今の場所から形がずれてしまう');
     return force ? no('1 番目に合わせても、まとめると今の場所から形がずれてしまう（左右に分かれるブロックなど）')
       : no('まとめると形か色が変わってしまう（骨・塗りの部位の違う物が混ざっているかもしれません）', true);
   }
   keepUser(nd); attachGizmo(); renderList(); fillFields(); save();
-  note(`${ix.length} 個を 1 つの自分のパーツ「${nd.name}」（ブロック ${pieces.length} 個）に統合しました${force ? `（1 番目の「${baseName}」に合わせた）` : ''}（元に戻すで元の並びへ）`);
+  note(`${ix.length} 個を 1 つの自分のパーツ「${nd.name}」（ブロック ${pieces.length} 個）に統合しました${toWeapon ? `（武器「${baseName}」に。カタログのパーツの色は今の塗りの色のまま）` : force ? `（1 番目の「${baseName}」に合わせた）` : ''}（元に戻すで元の並びへ）`);
   return nd;
 }
 /** 「1 つに統合」のボタン：統合できず、1 番目に合わせれば統合できる時は、変わる物を出して聞き、OK なら 1 番目に合わせて統合する（issue 1488） */
@@ -4214,7 +4261,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '6823d8c';
+const BUILD = 'cb56c60';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
