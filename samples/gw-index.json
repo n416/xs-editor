@@ -256,7 +256,7 @@
   {
    "file": "w_b_faust",
    "v": "5b6197f1",
-   "name": "シュツルム・ファウスト（GIO）",
+   "name": "ストーム・ファウスト（GIO）",
    "shape": "faust",
    "faction": "b"
   },
@@ -270,7 +270,7 @@
   {
    "file": "w_b_giant_bazooka",
    "v": "0225502b",
-   "name": "ジャイアント・バズ（GIO）",
+   "name": "グランド・バズ（GIO）",
    "shape": "giant_bazooka",
    "faction": "b"
   },
@@ -375,7 +375,7 @@
   {
    "file": "w_b_top_cannon",
    "v": "8f599888",
-   "name": "マジェラ・トップ砲（GIO）",
+   "name": "ターレット・トップ砲（GIO）",
    "shape": "top_cannon",
    "faction": "b"
   }
