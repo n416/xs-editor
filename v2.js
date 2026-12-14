@@ -23,10 +23,10 @@ import { f1HeadSample } from './parts/index.js';
 import { HP, HEAD, FREE, isHead, rawHead, asHead, halfOf, registerUser, unregisterUser, headShell as headShellIn, headPlace as headPlaceIn, unitParts, registerUnit, DECO, DECO_CAT, refreshDecos } from './unitparts.js';
 import { XS, VEHICLES, UNIT_M, ROLES, DEFAULTS, shipSeat, gameToEditor } from './xsengine.js';
 import { initAi } from './v2-ai.js';
-import { AI_SHAPE_KEYS, engineParts } from './aiparts.js';
+import { AI_SHAPE_KEYS, AI_MOVE_KEYS, engineParts, settleJoints, settledParts, unsettledParts, tireParts, aimDecal, flatEyes, formsOf } from './aiparts.js';
 import { initShare, errWhere } from './v2-share.js';
 import { stampFrom, joinOrigins, setOrigins, makersOf, originLines, isLegacy, safeText, shapeMark } from './v2-origin.js';   // 自分のパーツの出どころ
-import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
+import { PART_RECIPES, keptPieces, recipeText, canAsk, SLOT_WORD, HEAD_WHOLE, headWholeText } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
 import { FONTS as DECAL_FONTS, DECAL_MAX, DECAL_BYTES, DECAL_TEXT_MAX, newText as newDecalText, readImage as readDecalImage, decalLoad, holderOfHit, spotOf, buildDecals, clearDecals, hideDecals } from './v2-decal.js';
@@ -3656,7 +3656,7 @@ $('#bCheck').onclick = async () => {
 ${r.conn}
 
 【関節チェック】
-${r.joint}`, kept().every(atRest) ? frees.flatMap(d => d.pieces.map(partOf)) : X.doc().parts, frees[0].ai ?? '');   // （置いたまま：元のブロック。X の部品は、断面をつなぐ形などが三角形になっている）
+${r.joint}`, kept().every(atRest) ? frees.flatMap(d => unsettledParts(d.pieces, d.pieces.map(partOf))) : X.doc().parts, frees[0].ai ?? '', aiExtra());   // （置いたまま：元のブロック。X の部品は、断面をつなぐ形などが三角形になっている）
       $('#bAiFix').onclick = async () => { $('#bAiFix').textContent = (await AI.copy(text)) ? 'コピーしました' : 'コピーできませんでした'; };
       $('#bAiPaste').onclick = () => AI.openPaste(id.replace(/^[ab]_/, ''));
     }
@@ -3995,9 +3995,9 @@ function e1Sources() {
   return out;
 }
 /** 自由な機体 def を、今の機体にする */
-function openFree(def, name) {
+function openFree(def, name, more = {}) {   // more：機体の調整（adj）に足す物（「AI で作る」の足回り・形態の使い方）
   keepUser(def);
-  adj = { ...ADJ0 }; showAdj(); paint = DEFAULT_PAINT(); showPaint();
+  adj = { ...ADJ0, ...more }; showAdj(); paint = DEFAULT_PAINT(); showPaint();
   items = [{ part: def.id, mov: [0, 0, 0], rot: [0, 0, 0], scal: [1, 1, 1] }]; selected = -1;
   unitName = name || ''; saveId = ''; savedHash = '';
   rebuild(); save();
@@ -4159,7 +4159,7 @@ const nearRole = hex => {
   for (const [k, h] of Object.entries(ROLE_HEX)) { const o = new THREE.Color(h), e = (c.r - o.r) ** 2 + (c.g - o.g) ** 2 + (c.b - o.b) ** 2; if (e < d) { d = e; best = k; } }
   return best;
 };
-const AI_GEOM = ['kind', 'op', 'pts', 'depth', 'bevel', 'bevelSegs', 'corner', 'cornerSegs', 'taper', 'tiltY', 'ridge', 'segments', 'side', 'top', 'planes', 'mirror', 'arrayCount', 'arrayStep', ...AI_SHAPE_KEYS];
+const AI_GEOM = ['kind', 'op', 'pts', 'depth', 'bevel', 'bevelSegs', 'corner', 'cornerSegs', 'taper', 'tiltY', 'ridge', 'segments', 'side', 'top', 'planes', 'mirror', 'arrayCount', 'arrayStep', ...AI_SHAPE_KEYS, ...AI_MOVE_KEYS];
 /** AI の答えの部品（機体エディタの部品の書き方）→ このパーツのブロック。付く骨などは、ひな形の「AI が作る所」のブロックから引き継ぐ */
 function aiBlocks(list, tpl) {
   const rc = PART_RECIPES[tpl.id] ?? {}, kept = keptPieces(tpl), made = tpl.pieces.filter(pc => !kept.includes(pc));
@@ -4175,48 +4175,121 @@ function aiBlocks(list, tpl) {
   });
 }
 /** ひな形 tpl に、AI のブロックを入れたパーツ（目次には入れない） */
-const aiPartDef = (list, tpl) => ({ ...structuredClone(tpl), id: '·ai·peek', user: true, pieces: [...aiBlocks(list, tpl), ...structuredClone(keptPieces(tpl))] });
+const aiPieces = (list, tpl) => settleJoints([...aiBlocks(list, tpl), ...structuredClone(keptPieces(tpl))]);
+const aiPartDef = (list, tpl) => ({ ...structuredClone(tpl), id: '·ai·peek', user: true, pieces: aiPieces(list, tpl) });
+/** 「頭まるごと」：機体と同じ座標の自由なパーツ（首も頭と一緒に動く。headOf と同じ）。色は塗りの役 */
+function aiHeadDef(list, id, name) {
+  const def = freeDef(id, name, list.map(p => ({ ...p, bone: 'head', pivot: 'none' })), { tab: 'head', from: 'ai' });
+  for (const pc of def.pieces) { const role = nearRole(pc.color); pc.role = role; pc.color = ROLE_HEX[role]; pc.glow = role === 'glow'; if (pc.glow) { pc.metal = 0; pc.rough = 0.3; } }
+  settleJoints(def.pieces); def.bottom = 0;
+  return def;
+}
+const isWhole = id => id === HEAD_WHOLE.id;
+const aiDefOf = (list, id) => (isWhole(id) ? aiHeadDef(list, '·ai·peek', 'AI') : aiPartDef(list, byId[id]));
+const slotName = def => (SLOT_WORD[def.slot] ? `${def.cat}（${SLOT_WORD[def.slot]}）` : def.cat);
+/** 握りの穴などが、前後（z）に通っているか：塞いでいる物があれば、その名前 */
+function blockedHole(def, hole) {
+  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), rc = new THREE.Raycaster();
+  for (const pc of def.pieces) if (drawn(pc)) for (const g of instGeosOf(def, pc)) {
+    const m = new THREE.Mesh(g, mat);
+    for (let k = 0; k <= 8; k++) {
+      const a = k * Math.PI / 4, q = k === 8 ? 0 : hole.r;
+      rc.set(new THREE.Vector3(hole.at[0] + q * Math.cos(a), hole.at[1] + q * Math.sin(a), 2), new THREE.Vector3(0, 0, -1));
+      if (rc.intersectObject(m, false).length) return pc.name;
+    }
+  }
+  return null;
+}
 const boxOfPieces = pcs => { const b = new THREE.Box3(); for (const pc of pcs) if (drawn(pc)) b.union(blockBox(pc)); return b; };
 const r3 = v => (Math.round(v * 1000) / 1000).toString();
 const rangeText = b => `x ${r3(b.min.x)}〜${r3(b.max.x)}、y ${r3(b.min.y)}〜${r3(b.max.y)}、z ${r3(b.min.z)}〜${r3(b.max.z)}`;
 function aiPartInfo(id) {
+  if (isWhole(id)) {
+    const { lo, hi } = HEAD_WHOLE.box, box = new THREE.Box3(new THREE.Vector3(...lo), new THREE.Vector3(...hi));
+    return { cat: HEAD_WHOLE.cat, box: HEAD_WHOLE.box, pair: false, text: `部位: ${HEAD_WHOLE.cat}\n\n収める範囲（ここから大きくはみ出さない）: ${rangeText(box)}\n\n左右: 左右対称に作ってください（片側だけ書いて \`mirror: true\` にしてもかまいません）。\n\n${headWholeText()}` };
+  }
   const tpl = byId[id], kept = keptPieces(tpl), made = tpl.pieces.filter(pc => !kept.includes(pc));
   const box = boxOfPieces(made.length ? made : tpl.pieces);
-  let pair = false; try { pair = !isHead(id) && !!placeOf(tpl).pair; } catch { /* placed by its own rule */ }
+  let pair = isHead(id) && !!tpl.pairs; try { pair ||= !isHead(id) && !!placeOf(tpl).pair; } catch { /* placed by its own rule */ }
   const size = box.getSize(new THREE.Vector3());
   const text = [
-    `部位: ${tpl.cat}`,
+    `部位: ${slotName(tpl)}`,
     `収める範囲（パーツの中の座標。ここから大きくはみ出さない）: ${rangeText(box)}（幅 ${r3(size.x)} × 高さ ${r3(size.y)} × 奥行き ${r3(size.z)}）`,
     pair ? '左右: このパーツは左右に 1 つずつ付きます。機体の左（+X 側）に付くものを 1 つだけ作ってください（右は自動で反転します）。+X が外側、−X が体の中心の側です。`mirror` は使わないでください。'
       : '左右: このパーツは体の真ん中に 1 つ付きます。x = 0 が体の中心です。左右対称に作ってください（片側だけ書いて `mirror: true` にしてもかまいません）。',
     recipeText(tpl.id),
+    PART_RECIPES[tpl.id]?.mounts && tpl.mounts ? `装備を付ける所（ほかのパーツがここに付きます。この点に面を作ってください）: ${Object.entries(tpl.mounts).map(([k, v]) => `${{ side: '横', top: '上', back: '後ろ', hang: '吊り下げ', root: '付け根', light: '光の出る縁' }[k] ?? k} [${v.map(r3).join(', ')}]`).join('、')}` : '',
     kept.length ? `エディタが自動で付けるブロック（あなたは作らないでください。これに重ねてつなぎます）:\n${kept.filter(drawn).map(pc => `- ${pc.name}（${rangeText(blockBox(pc))}）`).join('\n')}` : '',
     `今のカタログの同じ部位のパーツ「${tpl.name}」の、あなたが作る所に当たるブロック（参考。名前と範囲）:\n${made.filter(drawn).slice(0, 30).map(pc => `- ${pc.name}（${rangeText(blockBox(pc))}）`).join('\n')}`,
   ].filter(Boolean).join('\n\n');
-  return { cat: tpl.cat, text, box: { lo: box.min.toArray(), hi: box.max.toArray() }, pair };
+  return { cat: slotName(tpl), text, box: { lo: box.min.toArray(), hi: box.max.toArray() }, pair };
+}
+/** AI の指定した文字を、今の機体（置いたパーツ 1 つの自由な機体）の面に貼る。面が見つからなかった数を知らせる */
+function stickDecals(list) {
+  setPose([]);
+  for (const g of groups) g.updateWorldMatrix(true, true);
+  const meshes = []; groups[0].traverse(o => o.isMesh && meshes.push(o)); for (const h of groups[0].userData.extra.values()) h.traverse(o => o.isMesh && !meshes.includes(o) && meshes.push(o));
+  const aim = meshes.filter(m => m.userData.pc && !m.userData.pc.blockout && !m.userData.decal && (m.userData.pc.op ?? 'add') === 'add').map(mesh => ({ mesh, name: mesh.userData.pc.name }));
+  let lost = 0;
+  for (const d of list) for (const flip of d.mirror ? [false, true] : [false]) {
+    const a = aimDecal(d, aim, flip), hd = a && holderOfHit(a.hit.object, groups[0]);
+    if (!hd || decalLoad(items).n >= DECAL_MAX) { lost++; continue; }
+    const spot = spotOf(a.hit, hd.h, a.dir);
+    (items[0].decals ??= []).push({ ...newDecalText(), text: d.text.slice(0, DECAL_TEXT_MAX), size: d.size ?? 0.12, rot: d.rot ?? 0, bold: d.bold !== false, ...(d.color ? { color: d.color } : {}), on: hd.key, p: spot.p, n: spot.n });
+  }
+  buildDecals(items, groups, scene); save();
+  if (lost) note(`貼る文字のうち ${lost} 個は、貼る面が見つかりませんでした。機体を選んで「文字を貼る」で貼れます`, true);
+}
+/** 今の機体（自由な機体だけ）の、足回り・形態の使い方・貼った文字を、AI の書き方にした物（無ければ null） */
+function aiExtra() {
+  const out = {}, n = formCount();
+  if (adj.drive) out.drive = structuredClone(adj.drive);
+  const forms = {};
+  for (let f = 2; f <= n; f++) { const kind = formKindOf(adj, f); forms[f] = { when: formWhenNOf(adj, f), ...(kind ? { kind } : {}) }; }
+  if (n > 1) out.forms = forms;
+  const decals = [];
+  items.forEach((it, i) => { for (const d of it.decals ?? []) {
+    const h = d.on === 'main' ? groups[i] : groups[i]?.userData.extra.get(d.on); if (d.kind !== 'text' || !h) continue;
+    h.updateWorldMatrix(true, false);
+    decals.push({ text: d.text, pos: new THREE.Vector3(...d.p).applyMatrix4(h.matrixWorld).toArray(), dir: new THREE.Vector3(...d.n).transformDirection(h.matrixWorld).toArray(), size: d.size, rot: d.rot ?? 0, bold: !!d.bold, color: d.color });
+  } });
+  if (decals.length) out.decals = decals;
+  return Object.keys(out).length ? out : null;
 }
 const AI = initAi({
   busy,
-  partSlots: () => [['頭', HEAD], ['上半身', UPPER], ['背中', BACK], ['腕', ARM], ['下半身', LOWER], ['脚', LEG]].flatMap(([group, list]) =>
-    [...new Set(list.map(d => d.cat))].filter(cat => tplOf(list, cat, false)).map(cat => ({ group, cat, id: tplOf(list, cat, false).id })).filter(s => canAsk(s.id))),
+  partSlots: () => [{ group: '頭', cat: HEAD_WHOLE.cat, id: HEAD_WHOLE.id }, ...[['頭', HEAD], ['上半身', UPPER], ['背中', BACK], ['腕', ARM], ['下半身', LOWER], ['脚', LEG]].flatMap(([group, list]) => {
+    const tops = [...new Set(list.map(d => d.cat))].map(cat => tplOf(list, cat, false)).filter(Boolean).map(d => d.id);
+    return list.filter(d => !d.user && canAsk(d.id) && (tops.includes(d.id) || SLOT_WORD[d.slot] || d.jet)).map(d => ({ group, cat: slotName(d), id: d.id }));
+  }), ...(byId.jet && !BACK.includes(byId.jet) ? [{ group: '背中', cat: '噴射口', id: 'jet' }] : [])],
+  /** 使い終わった：チェックが変えた足回りの旗を、今の機体の物に戻す */
+  closed: () => { setWheelsDrive(anyWheelsDrive(adj)); setLegsDrive(anyLegsDrive(adj)); },
   partInfo: aiPartInfo,
   /** AI のブロックの形（パーツの中の座標）。ひな形から残すブロックも一緒に（暗く） */
-  partView: (list, id) => {
-    const def = aiPartDef(list, byId[id]), n = list.length;
-    const out = def.pieces.map((pc, i) => (drawn(pc) ? { geo: geoOf(def, pc).clone().translate(...(pc.pos ?? [0, 0, 0])), color: i < n ? pc.color : '#3a3f48', metal: pc.metal, rough: pc.rough, glow: i < n && !!pc.glow } : null)).filter(Boolean);
+  partView: (list, id, form = 1) => {
+    const src = aiDefOf(list, id), n = list.length; src.pieces.forEach((pc, i) => { pc._n = i; });
+    const def = form > 1 ? bakeForm({ userParts: { x: src } }, form, blockBox).userParts.x : src;
+    const out = def.pieces.map(pc => (drawn(pc) && !pc.editorOnly ? { geo: geoOf(def, pc).clone().translate(...(pc.pos ?? [0, 0, 0])), color: pc._n < n ? pc.color : '#3a3f48', metal: pc.metal, rough: pc.rough, glow: pc._n < n && !!pc.glow } : null)).filter(Boolean);
     disposeStale();
     return out;
   },
   /** AI のブロックを確かめる：つながっているか、収める範囲に入っているか、多すぎないか */
   partCheck: (list, id) => {
-    const tpl = byId[id], def = aiPartDef(list, tpl), info = aiPartInfo(id), lines = [];
+    const def = aiDefOf(list, id), info = aiPartInfo(id), lines = [], rc = PART_RECIPES[id] ?? {};
     let ok = true;
     const adds = list.filter(p => (p.op ?? 'add') === 'add').length;
     lines.push(`ブロック ${list.length} 個（足す ${adds}・引く ${list.length - adds}）`);
     if (!adds) { ok = false; lines.push('✗ 足すブロックがありません。'); }
     // つながり：AI のブロックと、ひな形から残すブロックを合わせて調べる（パーツの中の座標のまま）
-    XS.load({ parts: engineParts(def.pieces.map(pc => { const { tf, pos, ...rest } = pc; const q = tf ? { pos: (tf.p ?? [0, 0, 0]).map((v, k) => v + (pos?.[k] ?? 0)), rot: (tf.r ?? [0, 0, 0]).map(v => v * Math.PI / 180), scl: tf.s ?? [1, 1, 1] } : { pos: pos ?? [0, 0, 0] }; return { ...rest, kind: pc.kind ?? 'hull', ...q, bone: 'torso', pivot: 'none', mirror: !!pc.mirror }; })), role: '' });
+    const flat = pcs => engineParts(pcs.filter(pc => !pc.editorOnly).map(pc => { const { tf, pos, joint, jt, forms, ...rest } = pc; const q = tf ? { pos: (tf.p ?? [0, 0, 0]).map((v, k) => v + (pos?.[k] ?? 0)), rot: (tf.r ?? [0, 0, 0]).map(v => v * Math.PI / 180), scl: tf.s ?? [1, 1, 1] } : { pos: pos ?? [0, 0, 0] }; return { ...rest, kind: pc.kind ?? 'hull', ...q, bone: 'torso', pivot: 'none', mirror: !!pc.mirror }; }));
+    XS.load({ parts: flat(def.pieces), role: '' });
     const c = XS.connect('ブロック'); if (!c.ok) ok = false; lines.push(c.text);
+    for (let n = 2; n <= formsOf(list); n++) {
+      XS.load({ parts: flat(bakeForm({ userParts: { x: structuredClone(def) } }, n, blockBox).userParts.x.pieces), role: '' });
+      const f = XS.connect('ブロック'); if (!f.ok) ok = false; lines.push(`形態 ${n}：${f.text}`);
+    }
+    if (rc.head || isWhole(id)) { const eyes = flatEyes(list, false); if (eyes.length) { ok = false; lines.push(`✗ 左右の目（光るブロック）が、平らな正面向きの面にあります：${eyes.join('、')}。上から見て「八」の字になるよう、耳の側へ 25〜40° 回した面に載せてください（+X 側の目は rot の y を 0.4〜0.7 に）。`); } }
+    for (const h of rc.clear ?? []) { const who = blockedHole(def, h); if (who) { ok = false; lines.push(`✗ ${h.name}（x ${h.at[0]}・y ${h.at[1]}、半径 ${h.r}、前後に通る）を「${who}」が塞いでいます。`); } else lines.push(`✓ ${h.name}が空いています。`); }
     // 範囲：ひな形の同じ所の箱と比べる
     const box = new THREE.Box3();
     for (const pc of def.pieces.slice(0, list.length)) if (drawn(pc)) for (const g of instGeosOf(def, pc)) { g.computeBoundingBox(); box.union(g.boundingBox); }
@@ -4237,18 +4310,25 @@ const AI = initAi({
   },
   /** AI のブロックを、自分のパーツ（★）としてカタログに入れる。機体は変えない */
   takePart: (list, name, id, ai) => {
-    const tpl = byId[id], def = makeUserCopy(tpl, true);
-    def.pieces = [...aiBlocks(list, tpl), ...structuredClone(keptPieces(tpl))];
-    def.name = name || `AI の${tpl.cat}`; def.from = 'ai'; if (ai) def.ai = ai;
+    const cat = aiPartInfo(id).cat;
+    let def;
+    if (isWhole(id)) { def = aiHeadDef(list, freeId(), name || 'AI の頭'); registerUser(def); }
+    else { const tpl = byId[id]; def = makeUserCopy(tpl, true); def.pieces = aiPieces(list, tpl); }
+    def.name = name || `AI の${cat}`; def.from = 'ai'; if (ai) def.ai = ai;
     userParts[def.id] = def; persistUser(); renderCatalog();
     const t = halfOf(def.id); if (TABS.some(x => x[0] === t)) showTab(t);
-    note(`「${def.name}」をカタログの ${tpl.cat} に ★ で入れました。押すと機体に付きます（「直す」でパーツエディタ）`);
+    note(`「${def.name}」をカタログの ${def.cat} に ★ で入れました。押すと機体に付きます（「直す」でパーツエディタ）`);
     return def;
   },
-  take: (list, name, role, ai) => {
+  take: (list, name, role, ai, extra = null) => {
     if (!okToLeave('AI が作った機体にします')) return false;
-    const def = openE1(structuredClone(list), name || 'AI で作った機体', role);
+    // 足回り・形態の使い方は機体の調整（adj）へ、タイヤは部品として、貼る文字は形ができてから面を探して貼る
+    const parts = [...settledParts(list), ...tireParts(extra)], more = {}, count = formsOf(list, extra), belts = hasTrackSet(parts);
+    for (const [n, d] of Object.entries(extra?.drive ?? {})) setDrive(more, +n, d, belts, count);
+    for (const [n, f] of Object.entries(extra?.forms ?? {})) { if (f.when) setFormWhenN(more, +n, f.when); if (f.kind) setFormKind(more, +n, f.kind); }
+    const def = openE1(structuredClone(parts), name || 'AI で作った機体', role, more);
     if (ai) { def.ai = ai; persistUser(); }   // 使った AI の名前（機体と一緒に残す）
+    if (extra?.decals?.length) stickDecals(extra.decals);
     return true;
   },
 });
@@ -4369,7 +4449,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '0f8ee80';
+const BUILD = '75ece97';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -4386,9 +4466,9 @@ setInterval(checkUpdate, 30 * 60 * 1000);
 // 部位を選んであれば、その部位のパーツを作る画面として開く（AI に頼めない部位なら、画面の中で選び直す）
 $('#bAiPart').onclick = () => { const id = $('#newPartSel').value; AI.openPart(id && canAsk(id) ? id : ''); };
 /** 機体エディタ（1）の部品の並びを、機体として開く */
-function openE1(parts, name, role = '') {
+function openE1(parts, name, role = '', more = {}) {
   const def = freeDef(freeId(), name || '機体エディタ 1 の機体', parts, { role, from: 'e1' });
-  openFree(def, name);
+  openFree(def, name, more);
   ensureMeshes(def.pieces.filter(p => p.kind === 'mesh').map(p => p.mesh));
   note(`「${def.name}」を開きました（部品 ${def.pieces.length} 個）`);
   return def;
@@ -4533,7 +4613,7 @@ save();
 showUnitName();
 requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
-window.__asm = { midDocAt: (k, n) => midDocAt(k, n), bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null };
+window.__asm = { aiExtra: () => aiExtra(), place: id => place(byId[id]), midDocAt: (k, n) => midDocAt(k, n), bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null };
 // ?unit=<機体ファイル（この画面からの相対パス）>：開いたときにその機体を読み込む（試作を見せる用。&save=<名前> を付けると「つづきから」の保存を別の場所にする）
 {
   const u = new URLSearchParams(location.search).get('unit');

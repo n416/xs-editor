@@ -16,7 +16,7 @@ const R = 0.25, RUBBER = '#24262b', TREAD = ['#6a707c', '#50555f'], RIM = '#8b93
 const side = [0, Math.PI / 2, 0];   // （押し出しの向き z を、車軸の向き x へ）
 const base = { op: 'add', bevel: 0, corner: 0, metal: 0.1, rough: 0.85, mirror: true, bone: 'tire', team: false };
 /** タイヤ 1 本ぶん（左。mirror で右も）。at：真ん中、n：山の数、d：溝の深さ、w：山の幅の割合、rows：幅の列の数、W：幅、spokes：腕の数、more：全部の部品に足す物（繰り返し） */
-function tire({ at, r = R, n, d, w, rows, W, spokes, more = {} }) {
+export function tire({ at, r = R, n, d, w, rows, W, spokes, more = {} }) {
   const [x, y, z] = at, rw = W / rows, out = [];
   for (let i = 0; i < rows; i++) out.push({ ...base, kind: 'extrude', name: `タイヤの溝 ${i + 1}`, pts: gear(n, r, d, w, i % 2 ? 0.5 : 0), depth: r4(rw * 0.96), pos: [r4(x - W / 2 + rw * (i + 0.5)), y, z], rot: side, color: TREAD[i % 2], ...more });
   // （ゴムの側面：山の付け根より少し小さい筒を、幅いっぱいに）

@@ -35,7 +35,7 @@ function textCanvas(d) {
   return cv;
 }
 /** デカールの絵と縦横比 { tex, aspect }（縦横比 = 幅 / 高さ） */
-function texOf(d) {
+export function texOf(d) {
   const key = d.kind === 'img' ? d.img : `t|${d.text}|${d.font}|${d.bold ? 1 : 0}|${d.color}`;
   let e = TEX.get(key);
   if (!e) {

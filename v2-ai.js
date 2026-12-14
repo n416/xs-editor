@@ -11,7 +11,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XS, ROLES } from './xsengine.js';
-import { AiTextError, parseAiText, checkAiParts, modelJson, engineParts, movedList } from './aiparts.js';
+import { AiTextError, parseAiText, checkAiParts, modelJson, engineParts, movedList, readExtra, formsOf, aimDecal, flatEyes } from './aiparts.js';
+import { texOf } from './v2-decal.js';
+import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 
 const AI_CSS = `
 #aiBox { --accent: #f0a93b; --panel2: #252a33; position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; z-index: 25; padding: 16px; }
@@ -125,7 +127,7 @@ const AI_HTML = `<div id="aiBox" hidden>
     </section>
     <section class="astep" hidden>
       <h2 id="aPeekHead">6. チラ見 ― AI が作った機体を見てみる</h2>
-      <div id="aPeek"><div class="apeekbar"><label>ポーズ <select id="aPeekPose"></select></label><span>ドラッグで回す ・ ホイールで拡大</span></div></div>
+      <div id="aPeek"><div class="apeekbar"><label>ポーズ <select id="aPeekPose"></select></label><label id="aPeekFormRow" hidden>形態 <select id="aPeekForm"></select></label><span>ドラッグで回す ・ ホイールで拡大</span></div></div>
       <p class="hint" id="aPeekNote"></p>
       <div class="seg"><button id="aGo7" class="on">次へ（確かめる）</button></div>
     </section>
@@ -165,7 +167,7 @@ export function initAi(ctx) {
     $('#aSlotRow').hidden = what !== 'part'; $('#aSlot').value = slot;
     $('#aRoleRow').hidden = what === 'part';
     const tip = $('#aSlotRow span'); tip.style.color = '';
-    tip.textContent = slot ? '（できたパーツは、カタログのその部位に ★ で入ります。今の機体は変わりません）' : '（頼める部位：上半身・腕・下半身・脚の装甲。頭・背中・関節そのものは、まだ頼めません）';
+    tip.textContent = slot ? '（できたパーツは、カタログのその部位に ★ で入ります。今の機体は変わりません）' : '（頼める部位：頭・上半身・背中・腕と手・下半身・脚。肩・ひじ・股の関節そのものは頼めません）';
     const [mt, mi] = [...$('#aMode').children].map(b => b.querySelector('span'));
     mt.textContent = what === 'part' ? '作りたいパーツを言葉で伝えて、AI に作ってもらいます' : '作りたい機体を言葉で伝えて、AI に作ってもらいます';
     mi.textContent = what === 'part' ? '絵や写真を AI に見せて、その部分に似たパーツを作ってもらいます' : '絵や写真を AI に見せて、似た機体を作ってもらいます';
@@ -393,12 +395,15 @@ export function initAi(ctx) {
 
   // チラ見：候補を、この画面の中の小さな 3D で見る（マウスか指で回す）。形と姿勢は xsengine.js が出す（確かめるときと同じ関節）
   let peek = null;
+  /** 候補 c の形態 form を、チェックの部品にする */
+  const loadXs = (c, form = 1) => XS.load({ parts: engineParts(c.list, c.extra, form), ai: c.ai, role: aiRole(), drive: driveOfForms(c) });
+  const driveOfForms = c => { const d = Object.fromEntries(Object.entries(c.extra?.drive ?? {}).filter(([, v]) => v !== 'track')); return Object.keys(d).length ? d : null; };
   function peekShow() {
-    const { group } = peek;
-    for (const o of [...group.children]) { o.geometry.dispose(); o.material.dispose(); group.remove(o); }
+    const { group } = peek, form = +$('#aPeekForm').value || 1;
+    for (const o of [...group.children]) { o.traverse(q => { q.geometry?.dispose(); q.material?.dispose(); }); group.remove(o); }
     $('#aPeekPose').parentElement.style.display = aiCandidate.what === 'part' ? 'none' : '';
     if (aiCandidate.what === 'part') {   // パーツ：その形だけ（置く前の、パーツの中の座標）と、収める範囲の枠
-      for (const v of ctx.partView(aiCandidate.list, aiCandidate.slot))
+      for (const v of ctx.partView(aiCandidate.list, aiCandidate.slot, form))
         group.add(new THREE.Mesh(v.geo, new THREE.MeshStandardMaterial({ color: v.color, metalness: (v.metal ?? 0.5) * 0.5, roughness: v.rough ?? 0.5, ...(v.glow ? { emissive: v.color, emissiveIntensity: 0.85 } : {}) })));
       const { lo, hi } = ctx.partInfo(aiCandidate.slot).box;
       const frame = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])), new THREE.LineBasicMaterial({ color: 0x5fd8ff, transparent: true, opacity: 0.6 }));
@@ -406,15 +411,28 @@ export function initAi(ctx) {
       group.add(frame);
       return;
     }
-    XS.load({ parts: engineParts(aiCandidate.list), ai: aiCandidate.ai, role: aiRole() });
+    loadXs(aiCandidate, form);
+    const shown = [];
     const pose = $('#aPeekPose').value || '待機', n = XS.frames(pose);
     for (const v of XS.view(pose, n ? n - 1 : 0)) {
       const mat = new THREE.MeshStandardMaterial({ color: v.color, metalness: v.metal * 0.5, roughness: v.rough,
         ...(v.glow ? { emissive: v.color, emissiveIntensity: 0.85 } : {}), ...(v.opacity != null ? { transparent: true, opacity: v.opacity, depthWrite: false } : {}) });
       const m = new THREE.Mesh(v.geo, mat);
-      if (v.matrix) { m.matrixAutoUpdate = false; m.matrix.copy(v.matrix); }
+      shown.push({ mesh: m, name: v.name });
+      m.updateMatrixWorld();   // （貼る文字の面は、ポーズを付ける前の形で探す）
+      m.userData.pose = v.matrix;
       group.add(m);
     }
+    if (form === 1) for (const d of aiCandidate.extra?.decals ?? []) for (const flip of d.mirror ? [false, true] : [false]) {   // （貼る文字：機体に貼る時と同じく、面へ投影した形で）
+      const a = aimDecal(d, shown, flip); if (!a) continue;
+      const { tex, aspect } = texOf({ kind: 'text', text: d.text, font: 'sans-serif', bold: d.bold !== false, color: d.color ?? '#f2f2f2' }), w = d.size ?? 0.12, n = a.hit.face.normal;
+      const o = new THREE.Object3D(); if (Math.abs(n.y) > 0.98) o.up.set(0, 0, -1);
+      o.lookAt(n); o.rotateZ((d.rot ?? 0) * Math.PI / 180);
+      const p = new THREE.Mesh(new DecalGeometry(a.hit.object, a.hit.point, o.rotation, new THREE.Vector3(w, w / aspect, Math.max(w, w / aspect) * 0.6)),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+      a.hit.object.add(p);
+    }
+    for (const { mesh: m } of shown) if (m.userData.pose) { m.matrixAutoUpdate = false; m.matrix.copy(m.userData.pose); }
   }
   function startPeek() {
     if (!peek) {
@@ -432,12 +450,14 @@ export function initAi(ctx) {
       const ctl = new OrbitControls(cam, r.domElement); ctl.enableDamping = true;
       peek = { r, cam, ctl, scene, group, grid, on: false, shown: null };
       for (const k of XS.poses()) $('#aPeekPose').add(new Option(k, k));
-      $('#aPeekPose').onchange = () => peekShow();
+      $('#aPeekPose').onchange = $('#aPeekForm').onchange = () => peekShow();
     }
     const { r, cam, ctl, scene, group } = peek;
     if (peek.shown !== aiCandidate) {
       peek.shown = aiCandidate;
       $('#aPeekPose').value = '待機';
+      const nf = formsOf(aiCandidate.list, aiCandidate.extra); $('#aPeekFormRow').hidden = nf < 2;
+      $('#aPeekForm').innerHTML = Array.from({ length: nf }, (_, i) => `<option>${i + 1}</option>`).join(''); $('#aPeekForm').value = '1';
       peek.grid.visible = aiCandidate.what !== 'part';
       peekShow();
       const box = new THREE.Box3().setFromObject(group);
@@ -567,16 +587,18 @@ export function initAi(ctx) {
       return;
     }
     const { ok, errors } = checkAiParts(model.parts.slice(0, 400));
+    const what = aiPasteOnly ? 'unit' : aiWhat, ex = what === 'unit' ? readExtra(model) : { extra: null, errors: [] };
+    errors.push(...ex.errors);
     if (model.parts.length > 400) errors.push(`部品が ${model.parts.length} 個あります。400 個までしか読み込めません。`);
     importErrors = errors.join('\n');
     if (importErrors) { fixButton($('#aErrOpen'), () => `${fixHead()}\n\n【読み込めなかった理由】\n${importErrors}`); $('#aErrOpen').hidden = false; }
     if (!ok.length) { say('#aMsg', '使える部品がありません。下のボタンで AI に直してもらえます。', 'ng'); return; }
     // the AI names itself in the JSON ("ai"); the name can be corrected when posting
-    aiCandidate = { list: ok, ai: String(model.ai ?? '').trim().slice(0, 40), name: String(model.name ?? '').trim().slice(0, 40), what: aiPasteOnly ? 'unit' : aiWhat, slot: aiSlot };
+    aiCandidate = { list: ok, ai: String(model.ai ?? '').trim().slice(0, 40), name: String(model.name ?? '').trim().slice(0, 40), what, slot: aiSlot, extra: ex.extra };
     aiReached = 5;
     $('#aCheckMsg').textContent = ''; $('#aUseRow').hidden = true;
     if (errors.length) {
-      say('#aMsg', `部品 ${ok.length} 個を使えます。${errors.length} 個の部品は使えませんでした。\n下のボタンで AI に直してもらうか、このまま次へ進んでください。`, 'ng');
+      say('#aMsg', `部品 ${ok.length} 個を使えます。${errors.length} か所に、使えない書き方がありました。\n下のボタンで AI に直してもらうか、このまま次へ進んでください。`, 'ng');
       $('#aErrOn').hidden = false;
       return;
     }
@@ -609,10 +631,28 @@ export function initAi(ctx) {
   const fixHead = () => aiCandidate?.what === 'part' || (isPart() && !aiPasteOnly) ? `機体エディタで、パーツを読み込んだ結果です。指摘されたブロックを直して、パーツ全体の JSON をもう一度出力してください（差分ではなく全体）。\n仕様: ${SPEC_URL.replace(/ai\.md$/, 'ai-part.md')}` : `機体エディタで確かめた結果です。指摘された部品の位置や大きさを直して、機体全体の JSON をもう一度出力してください（差分ではなく全体）。\n仕様: ${SPEC_URL}\n座標は 1 単位 = 6 m、+Y が上、+Z が正面、+X が機体の左です。`;
   // a check report for the AI: what to do, what was found, and the model it was found in (as it is now: it may differ
   // from the AI's last answer, moved by くっつける)
-  const fixReport = (results, list, ai) => `${fixHead()}\n下の「今の機体」を元に直してください（前に出した JSON から変わっていることがあります）。\n\n${results}\n\n【今の機体】\n\`\`\`json\n${modelJson(list, ai)}\n\`\`\``;
+  const fixReport = (results, list, ai, extra = null) => `${fixHead()}\n下の「今の機体」を元に直してください（前に出した JSON から変わっていることがあります）。\n\n${results}\n\n【今の機体】\n\`\`\`json\n${modelJson(list, ai, 'xs-editor-model', extra)}\n\`\`\``;
   // 7: checks whether the parts are connected and the joints bend cleanly, on the candidate; the report itself is
   // only copied for the AI when something needs fixing. この機体にする is the one place the model is taken.
   let fixText = '', attachNote = '', lastCheck = null;
+  /** つながり・関節のほかに見る物：形態 2 からのつながり、左右の目の向き、貼る文字の面。直す所の文章（無ければ空） */
+  function moreChecks(c) {
+    const out = [];
+    for (let n = 2; n <= formsOf(c.list, c.extra); n++) { loadXs(c, n); const f = XS.connect('部品'); if (!f.ok) out.push(`形態 ${n}：${f.text}`); }
+    const eyes = flatEyes(c.list);
+    if (eyes.length) out.push(`左右の目が、平らな正面向きの面にあります：${eyes.join('、')}。上から見て「八」の字になるよう、耳の側へ 25〜40° 回した面に載せてください（+X 側の目は rot の y を 0.4〜0.7 に）。`);
+    if (c.extra?.decals?.length) {
+      loadXs(c);
+      const n = XS.frames('待機'), shown = XS.view('待機', n ? n - 1 : 0).map(v => ({ mesh: new THREE.Mesh(v.geo), name: v.name })), names = new Set(c.list.map(p => p.name));
+      for (const { mesh } of shown) mesh.updateMatrixWorld();
+      for (const d of c.extra.decals) {
+        if (d.part && !names.has(d.part)) out.push(`貼る文字「${d.text}」の part「${d.part}」という部品がありません。`);
+        else { const a = aimDecal(d, shown); if (a?.cover) out.push(`貼る文字「${d.text}」は「${a.cover}」の裏に隠れて見えません。外から見える面に貼ってください。`); else if (!a) out.push(`貼る文字「${d.text}」を貼る面が見つかりません。pos を${d.part ? `「${d.part}」の` : '部品の'}表面（0.25 以内）に、dir をその面の外の向きにしてください。`); }
+      }
+      for (const { mesh } of shown) mesh.geometry.dispose();
+    }
+    return out.join('\n');
+  }
   function runCheck() {
     $('#aUseRow').hidden = true;
     if (!aiCandidate?.list.some(p => (p.op ?? 'add') === 'add' && !p.blockout)) { say('#aCheckMsg', '確かめる部品がありません。', 'ng'); return; }
@@ -630,11 +670,13 @@ export function initAi(ctx) {
           $('#aUseRow').hidden = false;
           return;
         }
-        XS.load({ parts: engineParts(aiCandidate.list), ai: aiCandidate.ai, role: aiRole() });
+        const extraNg = moreChecks(aiCandidate);
+        loadXs(aiCandidate);
         const r = lastCheck = await XS.reportAsync(checkId());
-        fixText = fixReport(`【つながりチェック】\n${r.conn}\n\n【関節チェック】\n${r.joint}`, aiCandidate.list, aiCandidate.ai);
+        if (extraNg) r.ok = false;
+        fixText = fixReport(`【つながりチェック】\n${r.conn}\n\n【関節チェック】\n${r.joint}${extraNg ? `\n\n【そのほか】\n${extraNg}` : ''}`, aiCandidate.list, aiCandidate.ai, aiCandidate.extra);
         say('#aCheckMsg', attachNote + (r.ok ? '問題ありません。この機体にしますか？'
-          : '離れている部品や、動かすとぶつかる所が見つかりました。\nAI に直してもらうか、このままこの機体にするかを選んでください。') + (r.ok ? '' : `\n\n${r.connOk ? '' : r.conn + '\n'}${r.jointOk ? '' : r.joint}`), r.ok ? 'ok' : 'ng');
+          : '直したほうがよい所が見つかりました。\nAI に直してもらうか、このままこの機体にするかを選んでください。') + (r.ok ? '' : `\n\n${r.connOk ? '' : r.conn + '\n'}${r.jointOk ? '' : r.joint + '\n'}${extraNg}`), r.ok ? 'ok' : 'ng');
         attachNote = '';
         $('#aFixOpen').hidden = r.ok;
         $('#aAttach').hidden = r.connOk;
@@ -650,8 +692,8 @@ export function initAi(ctx) {
     $('#aUseRow').hidden = true;
     say('#aCheckMsg', 'くっつけています…');
     setTimeout(() => {
-      const before = engineParts(aiCandidate.list);
-      XS.load({ parts: before, ai: aiCandidate.ai, role: aiRole() });
+      const before = engineParts(aiCandidate.list, aiCandidate.extra);
+      XS.load({ parts: before, ai: aiCandidate.ai, role: aiRole(), drive: driveOfForms(aiCandidate) });
       const n = XS.attach();
       aiCandidate = { ...aiCandidate, list: movedList(aiCandidate.list, before, XS.doc().parts) };
       attachNote = `${n} 個の部品を動かしてくっつけました。\n`;
@@ -661,7 +703,7 @@ export function initAi(ctx) {
   $('#aUse').onclick = async () => {
     const c = aiCandidate, pasteOnly = aiPasteOnly;
     if (c.what === 'part') ctx.takePart(c.list, c.name, c.slot, c.ai);
-    else if (!ctx.take(c.list, c.name, aiRole(), c.ai)) return;   // (the user kept the unit that was there)
+    else if (!ctx.take(c.list, c.name, aiRole(), c.ai, c.extra)) return;   // (the user kept the unit that was there)
     closeAi();
     if (!pasteOnly) { aiCandidate = null; aiReached = 3; showStep(3); }
   };
@@ -701,7 +743,7 @@ export function initAi(ctx) {
   }
   // closing never keeps the AI's model: the unit that was there stays as it is
   function closeAi() {
-    aiFixing = false; demoRun++; stopPeek();
+    aiFixing = false; demoRun++; stopPeek(); ctx.closed?.();
     $('#aiBox').hidden = true;
     if (aiPasteOnly) {
       setPasteOnly(false); clearAnswer();
@@ -723,7 +765,7 @@ export function initAi(ctx) {
     /** 「AI の答えを貼る」だけの画面（貼る → チラ見 → 確かめる）。role：その機体の用途 */
     openPaste: (role = '') => { if (ctx.busy()) return; const was = $('#aRole').value; openAiPaste({ was }); $('#aRole').value = role; },
     /** 今の機体（機体エディタの部品の並び）の確かめた結果を、AI に直してもらう文章にする */
-    fixText: (results, list, ai) => fixReport(results, list, ai),
+    fixText: (results, list, ai, extra) => fixReport(results, list, ai, extra),
     copy: copyText,
     active: () => !$('#aiBox').hidden,
   };

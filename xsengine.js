@@ -2148,7 +2148,7 @@ export const XS = {
   load: doc => {
     unitHand = null;
     pivotOff = {};
-    unitDrive = null; setLegsDrive(false); setWheelsDrive(false); trackRanks = tireTable = null;
+    unitDrive = doc.drive ? { ...doc.drive } : null; setLegsDrive(driveHas('legs')); setWheelsDrive(driveHas('wheels')); trackRanks = tireTable = null;   // （doc.drive：「AI で作る」の足回り。形は adj.drive と同じ）
     for (const p of parts) p._geo?.dispose();
     parts = structuredClone(doc.parts ?? []).map(makePart);
     sceneAi = String(doc.ai ?? '').slice(0, 40);
@@ -2307,7 +2307,7 @@ export const XS = {
       const ps = /^(kneel|sit)_/.test(pose) ? fitKneel({ [pose]: MOVES[pose] }, pieces, at, H)[pose][frame] : poseOf(pose, frame);
       M = poseMatrices(at, withSkirts(ps, skirtOutlines(pieces, at), H), H);
     }
-    return pieces.map(pc => ({ geo: pc.geo.clone(), color: pc.part.color, metal: pc.part.metal, rough: pc.part.rough, glow: isLight(pc.part) || isGlow(pc.part), opacity: pc.part.opacity,
+    return pieces.map(pc => ({ geo: pc.geo.clone(), name: pc.part.name, color: pc.part.color, metal: pc.part.metal, rough: pc.part.rough, glow: isLight(pc.part) || isGlow(pc.part), opacity: pc.part.opacity,
       matrix: M?.[pc.bone]?.clone() ?? null }));
   },
   /** the loaded model for the game → { glb (base64), report, loose } */
