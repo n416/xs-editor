@@ -37,6 +37,16 @@
   #catalog h2 { display: flex; align-items: baseline; gap: 6px; color: var(--text); }
   #catalog h2 i { font-style: normal; font-weight: 400; font-size: 10.5px; color: var(--dim); letter-spacing: 0; }
   #newPart { padding: 6px 8px; border-top: 1px solid var(--line); }
+  #makerBox { display: flex; align-items: center; gap: 5px; padding: 4px 10px; font-size: 11px; color: var(--dim); }
+  #makerBox[hidden], #catalog button[hidden], #catalog h2[hidden], #catalog .cat[hidden] { display: none; }
+  #makerBox select { flex: 1; min-width: 0; }
+  #catalog button .by { color: var(--acc); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  #partName { background: var(--panel, #1d2026); color: var(--text); border: 1px solid var(--line); border-radius: 8px; width: min(460px, 92vw); }
+  #partName::backdrop { background: rgba(0, 0, 0, .55); }
+  #partName input { width: 100%; box-sizing: border-box; margin: 10px 0; padding: 6px 8px; background: #12151a; color: var(--text); border: 1px solid #3a3f49; border-radius: 4px; font: inherit; }
+  #partName ul { margin: 4px 0 12px; padding-left: 20px; overflow-wrap: anywhere; }
+  #partName .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  #partName [hidden] { display: none; }
   #addMoreBox { display: flex; align-items: center; gap: 5px; padding: 4px 10px 6px; font-size: 11px; color: var(--dim); border-bottom: 1px solid var(--line); cursor: pointer; }
   #sel .one[hidden], #sel [hidden] { display: none; }
   .items > div b.grp { color: #8fc1ff; font-weight: 400; }
@@ -50,8 +60,8 @@
   .cat span { font-size: 11px; line-height: 1.3; text-align: center; }
   .cat button.on { border-color: var(--acc); }
   .cat button { position: relative; }
-  .cat .ops { position: absolute; top: 5px; right: 5px; display: flex; gap: 3px; }
-  .cat .ops span { background: rgba(18, 21, 26, .92); border: 1px solid #3a3f49; border-radius: 4px; padding: 0 5px; font-size: 11px; line-height: 17px; }
+  .cat .ops { position: absolute; top: 5px; right: 5px; display: grid; grid-template-columns: auto auto; gap: 3px; }
+  .cat .ops span { white-space: nowrap; background: rgba(18, 21, 26, .92); border: 1px solid #3a3f49; border-radius: 4px; padding: 0 5px; font-size: 11px; line-height: 17px; }
   .cat .ops span:hover { border-color: var(--acc); background: #2b4a6f; }
   .cat .ops span.del:hover { border-color: #b8483e; background: #6b2a25; }
   @keyframes flash { 0%, 50%, 100% { box-shadow: 0 0 0 0 rgba(111, 179, 255, 0); background-color: transparent; } 25%, 75% { box-shadow: 0 0 0 3px rgba(111, 179, 255, .95); background-color: #3d6a9c; } }
@@ -111,7 +121,7 @@
   #howBox .step button { margin-right: 4px; }
   #paintGrid { position: absolute; inset: 0; background: rgba(15, 17, 20, .96); z-index: 5; overflow: auto; padding: 10px; }
   #paintGrid[hidden] { display: none; }
-  body.ship .xsonly, body.ship #tabs, body.ship #catalog, body.ship #newPart { display: none; }
+  body.ship .xsonly, body.ship #tabs, body.ship #catalog, body.ship #makerBox, body.ship #newPart { display: none; }
   #shipInfo { display: none; padding: 8px; line-height: 1.7; }
   body.ship #shipInfo { display: block; }
   #shipInfo b { color: var(--text); }
@@ -215,6 +225,11 @@
 </header>
 <aside class="left">
   <div id="tabs" class="asm"></div>
+  <label id="makerBox" class="asm" title="みんなの機体から取ったパーツを、作った人ごとに見る" hidden>作った人 <select id="makerSel"></select></label>
+  <dialog id="partName"><form method="dialog"><b>パーツの名前と出どころ</b>
+    <input type="text" maxlength="40" aria-label="パーツの名前">
+    <div class="hint">出どころ（名前を変えても残る）</div><ul></ul>
+    <div class="row"><button class="acc" value="ok">名前を変える</button><button type="button" onclick="this.closest('dialog').close()">閉じる</button><button type="button" class="drop" title="前からこのブラウザにあった同じ形のパーツに、後から記録が付いた物">自分が作ったパーツなので、出どころを外す</button></div></form></dialog>
   <label id="addMoreBox" class="asm" title="入れると、1 つしか付かない部位（腕・脚・肩など）も、入れ替えずに足して置く。足したものは、移動のつまみや「付ける骨」で好きな所へ"><input type="checkbox" id="addMore"> 1 つだけの部位も、入れ替えずに足す</label>
   <div id="catalog" class="asm"></div>
   <div id="peLeft" class="peonly"></div>
@@ -456,6 +471,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=c908d44"></script>
+<script type="module" src="./v2.js?v=f986892"></script>
 </body>
 </html>

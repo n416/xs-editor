@@ -24,6 +24,7 @@ import { HP, HEAD, FREE, isHead, rawHead, asHead, halfOf, registerUser, unregist
 import { XS, VEHICLES, UNIT_M, ROLES, DEFAULTS, shipSeat, gameToEditor } from './xsengine.js';
 import { initAi } from './v2-ai.js';
 import { initShare, errWhere } from './v2-share.js';
+import { stampFrom, joinOrigins, setOrigins, makersOf, originLines, isLegacy, safeText, shapeMark } from './v2-origin.js';   // 自分のパーツの出どころ
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
@@ -1211,6 +1212,7 @@ function mergePicked({ force = false } = {}) {
   const before = shapeSign(ix, follow), keep = structuredClone(items), tol = Math.max(1e-4, new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3()).length() * 2e-4);
   const src = byId[items[base].part], nd = makeUserCopy(src);
   nd.name = `${src.name.replace(/（改）$/, '')}（統合）`;
+  setOrigins(nd, joinOrigins(ix.map(i => byId[items[i].part])));   // （まとめた全部のパーツの出どころを残す）
   nd.pieces.length = 0; nd.pieces.push(...pieces);   // （並びは入れ替えずに中身を替える：頭のパーツは、頭の組み立ての目次の写しも同じ並びを指している）
   if (toWeapon) keepWeaponPoints(nd, src);
   const b = items[base], { part, ...rest } = b, it = { ...rest, part: nd.id }, baseName = labelOf(b);
@@ -2363,11 +2365,17 @@ function renderCatalog() {
         const cv = document.createElement('canvas'); b.appendChild(cv);
         const s = document.createElement('span'); s.textContent = (def.user ? '★ ' : '') + def.name; b.appendChild(s);
         b.title = def.name + (placeOf(def).pair ? '（左右の対）' : '');
+        if (def.user) {   // だれの機体から来たパーツか（出どころの記録がある物だけ）
+          const who = makersOf(def);
+          b.dataset.by = who.length ? ` ${who.map(w => w.u).join(' ')} ` : ' me ';
+          if (who.length) { const o = document.createElement('span'); o.className = 'by'; o.textContent = who.map(w => w.n).join('・'); b.appendChild(o); b.title += `\n出どころ：${originLines(def).join('\n　　　　　')}`; }
+        }
         b.onclick = () => place(def);
         // 自分のパーツ（★）：カタログから直接、直す・複製・消す（機体に置かなくてもできる）
         if (def.user && !def.deco) {   // （武器の飾りは、元の武器を直す・消すと一緒に変わる）
           const ops = document.createElement('span'); ops.className = 'ops';
-          ops.innerHTML = '<span class="edit" title="このパーツをパーツエディタで開いて直す">直す</span><span class="dup" title="このパーツの写しを、カタログの同じ部位に ★ 付きで作る（元のパーツは変わらない。写しを「直す」で派生品にする）">複製</span><span class="del" title="このパーツをカタログから消す">消す</span>';
+          ops.innerHTML = '<span class="name" title="名前を変える・だれの機体から来たパーツかを見る">名前</span><span class="edit" title="このパーツをパーツエディタで開いて直す">直す</span><span class="dup" title="このパーツの写しを、カタログの同じ部位に ★ 付きで作る（元のパーツは変わらない。写しを「直す」で派生品にする）">複製</span><span class="del" title="このパーツをカタログから消す">消す</span>';
+          ops.querySelector('.name').onclick = e => { e.stopPropagation(); if (!busy()) openPartName(def); };
           ops.querySelector('.edit').onclick = e => { e.stopPropagation(); if (busy()) return; selected = -1; gizmo.detach(); PE.startDef(def); };
           ops.querySelector('.dup').onclick = e => { e.stopPropagation(); dupUserPart(def); };
           ops.querySelector('.del').onclick = e => { e.stopPropagation(); dropUserPart(def); };
@@ -2378,7 +2386,50 @@ function renderCatalog() {
         try { thumbnail(def, cv); } catch (e) { console.warn('thumbnail', def.id, e); }
       }
     }
-  }  addMoreLabel();
+  }  addMoreLabel(); fillMakers();
+}
+// ---- 自分のパーツの名前と出どころ ----
+// [匿名希望さん 2026-12-14 #機体モデラーの工場「『（基礎パーツ名）（改）』までしかわからず、他の人の機体を表示閲覧するとドンドン溜まっていくので元を辿れない」; 形 独自]
+/** カタログを作者で絞る：選んだ人のパーツだけを出す（'me'：出どころの記録の無い、自分で作った物） */
+function fillMakers() {
+  const sel = $('#makerSel'), was = sel.value, own = Object.values(userParts), who = new Map();
+  for (const d of own) for (const w of makersOf(d)) who.set(w.u, w.n);
+  sel.innerHTML = '';
+  sel.add(new Option('すべてのパーツ', ''));
+  if (own.some(d => !makersOf(d).length)) sel.add(new Option('★ 自分のパーツ（出どころの記録なし）', 'me'));
+  for (const [u, n] of [...who].sort((a, b) => a[1].localeCompare(b[1], 'ja'))) sel.add(new Option(`★ ${n} さんのパーツ`, String(u)));
+  sel.value = [...sel.options].some(o => o.value === was) ? was : '';
+  $('#makerBox').hidden = !who.size;
+  if (!who.size) sel.value = '';
+  showMaker();
+}
+function showMaker() {
+  const v = $('#makerSel').value;
+  for (const grid of document.querySelectorAll('#catalog .cat')) {
+    let n = 0;
+    for (const b of grid.children) { b.hidden = !!v && !(b.dataset.by ?? '').includes(` ${v} `); if (!b.hidden) n++; }
+    grid.hidden = !n && !!v; if (grid.previousElementSibling?.tagName === 'H2') grid.previousElementSibling.hidden = grid.hidden;
+  }
+}
+$('#makerSel').onchange = showMaker;
+/** 名前を変える窓。置いてあるパーツの並び・保存した機体は id で持っているので、変わるのは名前だけ */
+function openPartName(def) {
+  const box = $('#partName'), lines = originLines(def), ul = box.querySelector('ul'), inp = box.querySelector('input');
+  inp.value = def.name;
+  ul.innerHTML = '';
+  for (const t of lines.length ? lines : ['記録なし（自分で作ったパーツか、出どころの記録ができる前に取ったパーツ。元の機体を「みんなの機体」から開き直すと、記録が付く）']) { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); }
+  const drop = box.querySelector('.drop');
+  drop.hidden = !isLegacy(def);
+  drop.onclick = () => { if (!confirm(`「${def.name}」は自分が作ったパーツですか？\n出どころの記録を外します。ほかの人のパーツの記録は外さないでください。`)) return; delete def.by; persistUser(); renderCatalog(); showTab(tab); box.close(); };
+  box.querySelector('form').onsubmit = () => {
+    const name = safeText(inp.value);
+    if (!name || name === def.name) return;
+    def.name = name;
+    if (def.half === 'head') unregisterUser(def.id);   // （頭の組み立ての目次は、名前の写しを持つ）
+    registerUser(def); persistUser(); renderCatalog(); showTab(tab); rebuild(); renderList(); save();
+    note(`パーツの名前を「${name}」にしました`);
+  };
+  box.showModal(); inp.select();
 }
 {
   const box = $('#addMore');
@@ -2951,6 +3002,7 @@ function recatPart(def, tplId, pick = null) {
   items.forEach((it, i) => { if (it.part === def.id && !it.tmp && groups[i]) { groups[i].updateWorldMatrix(true, false); at.push({ i, W: groups[i].matrixWorld.clone() }); } });
   const nd = makeUserCopy(tpl, true), ref = tpl.pieces[0];
   nd.name = whole ? def.name : `${def.name}（分けた）`;
+  setOrigins(nd, structuredClone(def.by));   // （ひな形ではなく、元のパーツの出どころ）
   nd.base = def.base ?? String(def.id).replace(/^h·/, '');   // （パーツエディタの「元：」は、ひな形ではなく元のパーツ）
   // （ブロックの並びは入れ替えずに中身を替える：頭のパーツは、頭の組み立ての目次の写しも同じ並びを指している：registerUser）
   nd.pieces.length = 0;
@@ -3773,6 +3825,11 @@ async function saveUnit(name, id = '') {
 function adoptUserParts(d) {
   const up = d?.userParts; if (!up) return 0;
   const same = (a, b) => a.name === b.name && JSON.stringify(a.pieces) === JSON.stringify(b.pieces);
+  // （出どころの記録ができる前に保存した機体を開いても、カタログの同じパーツに付いた記録を消さない）
+  for (const def of Object.values(up)) { const had = def?.id && !def.by ? userParts[def.id] : null; if (had?.by && shapeMark(had) === shapeMark(def)) def.by = structuredClone(had.by); }
+  // （名前を変えたパーツの元の機体を開き直した時：変えた名前のまま同じ物として扱う。同じパーツが元の名前でもう 1 つ増えない）
+  const from = u => { const h = u?.by?.[0]?.at(-1); return h ? `${h.m}/${h.p}` : ''; };
+  for (const def of Object.values(up)) { const at = from(def); if (!at) continue; const had = Object.values(userParts).find(u => from(u) === at && u.name !== def.name && JSON.stringify(u.pieces) === JSON.stringify(def.pieces)); if (had) def.name = had.name; }
   const moved = {}, names = {};
   for (const def of Object.values(up)) {
     if (!def?.id || !Array.isArray(def.pieces)) continue;
@@ -4264,8 +4321,14 @@ ${conn.text}` };
     const r = await X.reportAsync(id, onStep);
     return { ok: r.ok, text: `${$('#gameId').selectedOptions[0].textContent} として調べました\n${r.conn}\n${r.joint}` };
   },
-  openUnit: (doc, title) => { openDoc(doc, title); note(`「${title}」を開きました（このブラウザにはまだ保存していません。「保存」で残せます）`); },
-  openScene: (parts, title, role, ai) => { const def = openE1(parts, title, role); if (ai) { def.ai = ai; persistUser(); } },
+  // from：みんなの機体の作者と題（自分の機体なら null）。入っている自分のパーツに、だれのどの機体から来たかを書いてから開く
+  openUnit: (doc, title, from = null) => {
+    if (from) for (const def of Object.values(doc.userParts ?? {})) if (def?.id && Array.isArray(def.pieces)) {
+      const mark = shapeMark(def), had = Object.values(userParts).find(u => !u.by && (u.id === def.id || u.name === def.name) && shapeMark(u) === mark);
+      stampFrom(def, from, !!had);
+    }
+    openDoc(doc, title); note(`「${title}」を開きました（このブラウザにはまだ保存していません。「保存」で残せます）`); },
+  openScene: (parts, title, role, ai, from = null) => { const def = openE1(parts, title, role); if (from && def) stampFrom(def, from); if (ai) def.ai = ai; if (ai || from) { persistUser(); renderCatalog(); } },
 });
 $('#bShare').onclick = () => { if (!busy()) SHARE.open(); };
 // ?share：開いたときに「みんなの機体」の一覧を出す（ゲームのロビーのコミュニティから直接開く入口、issue #259）
@@ -4305,7 +4368,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'c908d44';
+const BUILD = 'f986892';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

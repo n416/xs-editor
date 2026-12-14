@@ -8,6 +8,7 @@
 //   openUnit(doc, title) Ver2 の機体を開く, xsRole() 機体の種別の用途（武器だけの作品でも。前のサーバーへの出し直し用）, openScene(parts, title, role, ai) 機体エディタ 1 の機体を開く, kinds 用途の名前 }
 const CENTRAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? (new URLSearchParams(location.search).get('central') || 'http://localhost:8787') : 'https://ex-online-central.tobira-sys.workers.dev';
 const TOKEN_KEY = 'xs_token';
+import { LEVELS, PRESETS, permText, markEdited, safeText } from './v2-origin.js';
 const PROVIDER_NAMES = { google: 'Google', discord: 'Discord' };
 // （Ver2 の機体を受け取れない前のサーバーは、unit を読まずにこう答える）
 const OLD_SERVER = /部品は1〜|変更する内容がありません/;
@@ -42,6 +43,18 @@ const CSS = `
 #shareBox .foot { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 #shareBox #shNote { flex: 1; }
 #shareBox #shCheck { white-space: pre-line; margin: 4px 0; }
+#shareBox p.hint a { color: var(--acc); }
+#shareBox .card .meta.perm { color: #9fd3a8; }
+#shareBox #shPerm { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--acc); border-radius: 8px; background: #181b20; }
+#shareBox #shPerm[hidden], #shareBox #shPerm [hidden] { display: none; }
+#shareBox #shPerm h3 { margin: 12px 0 4px; font-size: 13px; }
+#shareBox #shPerm h3:first-child { margin-top: 0; }
+#shareBox #shPerm .lv { display: flex; gap: 6px; align-items: baseline; margin: 3px 0; cursor: pointer; }
+#shareBox #shPerm .lv small { color: var(--dim); }
+#shareBox #shPerm .ln, #shareBox #shCheck .ln { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 5px 0; overflow-wrap: anywhere; }
+#shareBox #shPerm .ln > span, #shareBox #shCheck .ln > span { flex: 1 1 260px; }
+#shareBox #shPerm input[type=text] { width: 320px; max-width: 100%; box-sizing: border-box; background: #12151a; color: var(--text); border: 1px solid #3a3f49; border-radius: 4px; padding: 3px 5px; font: inherit; }
+#shareBox #shAuth .badge { background: #f0a93b; color: #1a1a1a; border-radius: 9px; padding: 0 6px; margin-left: 5px; font-weight: 700; }
 #shareBox .rule { margin: 8px 0 4px; padding: 7px 10px; border: 1px solid #c9a227; border-radius: 6px; background: #2a2412; color: #f3dc8a; }
 #shareBox .rule small { display: block; color: #cdbb7f; margin-top: 2px; }
 `;
@@ -49,6 +62,7 @@ const HTML = `<div class="box">
   <div class="top"><b>みんなの機体</b><button id="shClose">閉じる（Esc）</button></div>
   <div class="rule" role="note"><b>著作権に違反する機体は、運営が削除することがあります。</b>ほかの作品のロボットをそのまま写した機体や、ほかの人が作った機体を自分の物として投稿するのはやめてください。<small lang="en">Machines that infringe copyright may be deleted by the operators. Please do not post a copy of a robot from another work, or a machine someone else made as your own.</small></div>
   <div class="bar2" id="shAuth"></div>
+  <div id="shPerm" hidden></div>
   <div class="bar2"><input type="text" id="shTitle" placeholder="機体名（40 文字まで）" maxlength="40"><input type="text" id="shAi" placeholder="使った AI（なければ空欄）" maxlength="40"><button id="shUpload" class="acc" title="今の機体を、だれでも見られる所に出す（つながりと関節を調べて、問題があれば知らせる。問題があっても投稿はできる）">今の機体を投稿</button></div>
   <div class="hint" id="shCheck" hidden></div>
   <div class="bar2 tabs2"><button data-tab="rank" class="on">月間ランキング</button><select id="shMonth"></select><button data-tab="new">新着</button><button data-tab="likes">イイネ順</button><button data-tab="weapon" title="武器だけの作品（「武器を作る」で作った手持ちの武器だけを投稿した物）。新しい順">武器</button><button data-tab="ship" title="艦（戦艦・強襲艦）。新しい順">艦</button><button data-tab="mine">自分の機体</button></div>
@@ -56,6 +70,7 @@ const HTML = `<div class="box">
   <div class="bar2" id="shWho" hidden><b id="shWhoName"></b><button id="shWhoBack">← 一覧に戻る</button></div>
   <div class="grid" id="shGrid"></div>
   <div class="foot"><span class="hint" id="shNote"></span><button id="shMore" hidden>もっと見る</button></div>
+  <p class="hint">ほかの人のパーツを使える範囲は、作った人が決めます（札の緑の字）。使えるのは<b>エクオンワールドの中だけ</b>です。<a href="./share-rules.html" target="_blank" rel="noopener">みんなの機体の決まり</a></p>
   <p class="hint">投稿・イイネには XS オンラインのアカウントに Google か Discord でログインする。月間ランキングは、その月に集まったイイネの数で並べる（日本時間）。原作の固有名詞を使った機体名や、ふさわしくない機体は通報してください。ゲームでは、設定の「自分のスキン」→「みんなの機体から選ぶ」で、ここの機体をそのまま自分の XS のスキンにできる（ファイルの書き出しは要らない）。<br>手持ちの武器だけを置いた作品（「武器を作る」）は、投稿すると「武器」のタブに並ぶ（機体の一覧とゲームの XS のスキンの一覧には出ない）。開いて「持っている武器だけを書き出す」で .glb にすると、ゲームの設定の「自分の武器のスキン」に入れられる。<br>艦（「戦艦を箱から作る」など）は、投稿すると「艦」のタブに並ぶ（機体の一覧とゲームの XS のスキンの一覧には出ない）。</p>
 </div>`;
 
@@ -80,7 +95,7 @@ export function initShare(ctx) {
     catch { throw new Error('サーバーに接続できません。ネットワークを確認してください。'); }
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && tok) { setTok(null); share.me = null; renderAuth(); }
-    if (!res.ok) throw new Error(data.error ?? `エラー (${res.status})`);
+    if (!res.ok) throw Object.assign(new Error(data.error ?? `エラー (${res.status})`), { status: res.status, blocked: data.blocked });
     return data;
   }
   // 投稿・上書き：用途 weapon（武器だけの作品、issue 1102）を知らない前のサーバーが断ったら、機体の種別の用途で出し直す（前と同じ扱い）
@@ -108,8 +123,15 @@ export function initShare(ctx) {
     const a = $('#shAuth'); a.innerHTML = '';
     if (share.me) {
       const out = el('button', '', 'ログアウト');
-      out.onclick = () => { setTok(null); share.me = null; renderAuth(); loadShare(); };
+      out.onclick = () => { setTok(null); share.me = null; share.perms = null; $('#shPerm').hidden = true; renderAuth(); loadShare(); };
       a.append(el('span', 'who', `ログイン中：${share.me.name}`), out);
+      if (share.perms) {   // （許可をまだ知らないサーバーでは出さない）
+        const b = el('button', 'acc', '使い方の許可'), n = share.perms.asks_in.filter(x => !x.state).length;
+        b.id = 'shPermOpen'; b.title = '自分が投稿した機体のパーツを、ほかの人がどこまで使ってよいか。届いた「使いたい」への返事も';
+        if (n) b.appendChild(el('span', 'badge', String(n)));
+        b.onclick = () => { if ($('#shPerm').hidden) openPerm(); else $('#shPerm').hidden = true; };
+        a.append(b, el('span', 'hint', share.perms.prefs ? `今：${permText(share.perms.prefs)}` : 'まだ決めていません（決めるまでは「改変していい・使う前に一言ほしい」）'));
+      }
       return;
     }
     const btns = el('span'), reg = el('a', 'hint', 'アカウントはゲームのページで作る'); reg.href = CENTRAL + '/'; reg.target = '_blank'; reg.rel = 'noopener';
@@ -164,8 +186,130 @@ export function initShare(ctx) {
   async function loadMe() {
     if (!getTok()) { share.me = null; renderAuth(); return; }
     try { share.me = (await central('/api/me')).user; } catch { share.me = null; }
+    await loadPerms();
     renderAuth();
   }
+  // ---- 使い方の許可（server/central/partperm.ts）：個人設定・機体ごと・パーツごと、「使いたい」の一言とその返事 ----
+  async function loadPerms() {
+    try { const p = share.me ? await central('/api/models/perms') : null; share.perms = Array.isArray(p?.asks_in) && p.unset ? p : null; } catch { share.perms = null; }   // （まだ対応していないサーバー：許可の欄を出さない）
+  }
+  /** 4 段と一言の選び。get() で { level, ask } */
+  let permNo = 0;
+  function chooser(to, now, presets) {
+    const name = `shLv${++permNo}`, rows = [], ask = el('input'), askRow = el('label', 'lv');
+    ask.type = 'checkbox'; ask.checked = now.ask;
+    const level = () => Number(rows.find(r => r.checked)?.value ?? 3), sync = () => { askRow.hidden = level() === 1; };
+    if (presets) {
+      const bar = el('div', 'ln');
+      for (const p of PRESETS) { const b = el('button', '', p.name); b.onclick = () => { rows.forEach(r => { r.checked = Number(r.value) === p.level; }); ask.checked = p.ask; sync(); }; bar.appendChild(b); }
+      to.appendChild(bar);
+    }
+    for (const [k, v] of Object.entries(LEVELS)) {
+      const l = el('label', 'lv'), r = el('input'); r.type = 'radio'; r.name = name; r.value = k; r.checked = Number(k) === now.level; r.onchange = sync; rows.push(r);
+      const t = el('span', '', v.name); t.append(el('small', '', `　${v.hint}`)); l.append(r, t); to.appendChild(l);
+    }
+    askRow.append(ask, el('span', '', '使う前に一言ほしい（「使いたい」が届き、OK を押すと使えるようになる）'));
+    to.appendChild(askRow); sync();
+    return () => ({ level: level(), ask: ask.checked && level() > 1 });
+  }
+  const STATE = ['返事待ち', 'OK', 'だめ'];
+  /** 許可の欄。first：初めて投稿する時に開いた */
+  function openPerm(first = false) {
+    const at = $('#shPerm'), P = share.perms; at.innerHTML = ''; at.hidden = false;
+    at.appendChild(el('h3', '', first ? '投稿する前に：自分のパーツを、ほかの人にどこまで使ってもらいますか？' : '個人設定：自分が作る物すべて'));
+    at.appendChild(el('div', 'hint', '1 回決めれば、投稿済みの機体にもこれから投稿する機体にも効く。機体ごと・パーツごとに変える時は、「自分の機体」の札の「許可」で。使えるのはエクオンワールドの中だけ。'));
+    const get = chooser(at, P.prefs ?? P.unset, true);
+    const row = el('div', 'ln'), note = el('input'), save = el('button', 'acc', 'この設定にする');
+    note.type = 'text'; note.maxLength = 40; note.placeholder = 'ひとこと（任意。「使ったら見せてね」など）'; note.value = P.prefs?.note ?? '';
+    save.id = 'shPermSave';
+    save.onclick = async () => {
+      try {
+        P.prefs = (await central('/api/models/perms', 'PUT', { ...get(), note: note.value.trim() })).prefs;
+        at.hidden = true; renderAuth(); await loadShare();
+        sNote(`使い方の許可を決めました：${permText(P.prefs)}${first ? '。もう一度「投稿」を押してください。' : ''}`);
+      } catch (e) { sNote(e.message, true); }
+    };
+    row.append(note, save); at.appendChild(row);
+    if (first) { at.scrollIntoView({ block: 'nearest' }); return; }
+    const list = (title, rows, mine) => {
+      if (!rows.length) return;
+      at.appendChild(el('h3', '', title));
+      for (const a of rows) {
+        const ln = el('div', 'ln'), who = mine ? `${a.name} さんが「${a.title}」のパーツを使いたい` : `${a.name} さんの「${a.title}」`;
+        const text = el('span', '', who + (a.note ? `：${a.note}` : '')), st = el('b', '', STATE[a.state] ?? '');
+        ln.append(text, st);
+        if (mine) for (const [label, ok, s] of [['OK', true, 1], ['だめ', false, 2]]) {
+          const b = el('button', ok ? 'acc' : '', label); b.disabled = a.state === s;
+          b.onclick = async () => { try { await central(`/api/models/asks/${a.id}`, 'PUT', { ok }); a.state = s; openPerm(); renderAuth(); } catch (e) { sNote(e.message, true); } };
+          ln.appendChild(b);
+        }
+        at.appendChild(ln);
+      }
+    };
+    list('届いた「使いたい」', P.asks_in, true);
+    list('自分が伝えた「使いたい」', P.asks_out, false);
+  }
+  /** 自分の機体 1 つの許可：機体ごとと、作ったパーツごと。触らなければ上の設定のまま */
+  async function openModelPerm(m) {
+    const at = $('#shPerm');
+    try {
+      const [now, r] = [await central(`/api/models/${m.id}/perm`), await central(`/api/models/${m.id}`)];
+      at.innerHTML = ''; at.hidden = false;
+      at.appendChild(el('h3', '', `「${m.title}」の許可`));
+      const base = share.perms?.prefs ?? share.perms?.unset, same = el('label', 'lv'), own = el('input'), box2 = el('div');
+      own.type = 'checkbox'; own.checked = !!now.perm; own.id = 'shOwnPerm'; same.append(own, el('span', '', `この機体だけ変える（入れなければ個人設定のまま：${permText(base)}）`));
+      at.append(same, box2);
+      const get = chooser(box2, now.perm ?? base, false); box2.hidden = !own.checked; own.onchange = () => { box2.hidden = !own.checked; };
+      const parts = Object.values(r.unit?.userParts ?? {}).filter(d => d?.id), sels = [];
+      if (parts.length) {
+        at.appendChild(el('h3', '', 'パーツごと（変えたい物だけ）'));
+        for (const d of parts) {
+          const ln = el('div', 'ln'), s = el('select'), rule = now.parts[d.id];
+          const makers = [...new Set((d.by ?? []).map(c => c[0]?.n).filter(Boolean))];
+          s.add(new Option('機体の設定のまま', ''));
+          for (const k of Object.keys(LEVELS)) for (const ask of k === '1' ? [false] : [false, true]) s.add(new Option(permText({ level: Number(k), ask }), `${k}/${ask ? 1 : 0}`));
+          s.value = rule ? `${rule.level}/${rule.ask ? 1 : 0}` : '';
+          sels.push([d.id, s]);
+          ln.append(el('span', '', d.name + (makers.length ? `（元は ${makers.join('・')} さん。その人の設定も効く）` : '')), s); at.appendChild(ln);
+        }
+      }
+      const row = el('div', 'ln'), save = el('button', 'acc', '許可を保存'), no = el('button', '', 'やめる'); save.id = 'shModelPermSave';
+      no.onclick = () => { at.hidden = true; };
+      save.onclick = async () => {
+        const set = Object.fromEntries(sels.filter(([, s]) => s.value).map(([id, s]) => { const [k, a] = s.value.split('/'); return [id, { level: Number(k), ask: a === '1' }]; }));
+        try { await central(`/api/models/${m.id}/perm`, 'PUT', { perm: own.checked ? get() : null, parts: set }); at.hidden = true; await loadShare(); sNote(`「${m.title}」の許可を保存しました。`); }
+        catch (e) { sNote(e.message, true); }
+      };
+      row.append(save, no); at.appendChild(row); at.scrollIntoView({ block: 'nearest' });
+    } catch (e) { sNote(e.message, true); }
+  }
+  /** 使えないパーツで断られた：だれのどのパーツがなぜかと、「使いたいと伝える」 */
+  function showBlocked(list) {
+    const at = $('#shCheck'); at.hidden = false; at.style.color = ''; at.textContent = '';
+    at.appendChild(el('b', '', 'ほかの人のパーツのうち、まだ使えない物が入っています。外すか、使えるようになってから投稿してください。'));
+    const groups = new Map();
+    for (const b of list) { const k = `${b.user}/${b.model}/${b.why}/${b.via}`; if (!groups.has(k)) groups.set(k, { ...b, parts: [] }); groups.get(k).parts.push(b.part); }
+    for (const b of groups.values()) {
+      const why = { view: '「見るだけ」のパーツです', edit: 'そのままの形なら使えますが、形が変わっています',
+        share: `${b.via} さんの機体から取った物です。配り直しはできない設定なので、${b.author} さんの機体から取ってください`,
+        ask: b.state === 0 ? '「使いたい」と伝えて、返事を待っています' : b.state === 2 ? '作者の返事が「だめ」でした' : '使う前に一言ほしいパーツです' }[b.why];
+      const ln = el('div', 'ln'); ln.appendChild(el('span', '', `${b.parts.map(p => `「${p}」`).join('')}（${b.author} さんの「${b.title}」）：${why}`));
+      if (b.why === 'ask' && b.state === null) {
+        const go = el('button', 'acc', '使いたいと伝える');
+        go.onclick = async () => {
+          const note = prompt(`${b.author} さんに「${b.title}」のパーツを使いたいと伝えます。ひとこと（40 文字まで、空でもよい）`, '');
+          if (note === null) return;
+          try { await central('/api/models/asks', 'POST', { model: b.model, user: b.user, title: safeText(b.title), note: safeText(note) }); go.disabled = true; go.textContent = '伝えました（返事待ち）'; await loadPerms(); renderAuth(); }
+          catch (e) { sNote(e.message, true); }
+        };
+        ln.appendChild(go);
+      }
+      at.appendChild(ln);
+    }
+    at.scrollIntoView({ block: 'nearest' });
+  }
+  const refused = e => { if (!e.blocked) return false; showBlocked(e.blocked); sNote('投稿していません：まだ使えないパーツがあります（上の欄）。', true); return true; };
+
   // この 12 か月（日本時間。サーバーのランキングと同じ区切り）
   function fillMonths() {
     const sel = $('#shMonth');
@@ -272,7 +416,7 @@ export function initShare(ctx) {
     out.textContent = c.text; out.style.color = c.ok ? '' : 'var(--warn)';
     // チェックで問題が出ても止めない（依頼主：チェックだめでも登録出来た方が良い）。出た問題は上の欄に残し、投稿の知らせに一言足す
     share.checkNote = c.ok ? '' : c.thrown ? 'つながり・関節のチェックができませんでした（上の欄）。そのまま出しました。' : 'つながり・関節のチェックで問題が出ています（上の一覧）。そのまま出しました。';
-    return { unit: ctx.doc(), ai: $('#shAi').value.trim().slice(0, 40), role: ctx.role(), thumb: ctx.thumb() };
+    return { unit: markEdited(ctx.doc()), ai: $('#shAi').value.trim().slice(0, 40), role: ctx.role(), thumb: ctx.thumb() };
   }
 
   function card(m) {
@@ -291,6 +435,7 @@ export function initShare(ctx) {
     // （武器だけの作品は XS のスキンにならないので出さない、issue 1102）
     if (typeof m.use_count === 'number' && group(m.role) === 'xs') c.appendChild(el('div', 'meta uses', `スキンに使っている人：${m.use_count}人`));
     if (m.ai) c.appendChild(el('div', 'meta', `AI: ${m.ai}`));
+    if (m.perm) c.appendChild(el('div', 'meta perm', `パーツ：${permText(m.perm)}${m.perm.note ? `　「${m.perm.note}」` : ''}`));
     if (m.hidden) c.appendChild(el('div', 'meta warn', '通報により非表示中（管理者が確認します）'));
     const btns = el('div', 'btns');
     const button = (label, fn, cls) => { const b = el('button', cls || '', label); b.onclick = fn; btns.appendChild(b); return b; };
@@ -309,8 +454,9 @@ export function initShare(ctx) {
         const body = await ready('上書き');
         if (!body || !confirm(`「${m.title}」を今の機体で上書きしますか？`)) return;
         try { await sendModel(`/api/models/${m.id}`, 'PUT', body); await loadShare(); sNote(`「${m.title}」を上書きしました。${share.checkNote ?? ''}`, !!share.checkNote); }
-        catch (e) { sNote(OLD_SERVER.test(e.message) ? 'サーバーが、機体エディタ Ver2 の機体の投稿にまだ対応していません（サーバーの更新待ち）。' : e.message, true); }
+        catch (e) { if (!refused(e)) sNote(OLD_SERVER.test(e.message) ? 'サーバーが、機体エディタ Ver2 の機体の投稿にまだ対応していません（サーバーの更新待ち）。' : e.message, true); }
       });
+      if (m.perm) button('許可', () => openModelPerm(m)).title = 'この機体のパーツを、ほかの人がどこまで使ってよいか';
       button('削除', async () => {
         if (!confirm(`「${m.title}」を削除しますか？\n集まったイイネも消えます。元に戻せません。`)) return;
         try { await central(`/api/models/${m.id}`, 'DELETE'); c.remove(); sNote(`「${m.title}」を削除しました。`); }
@@ -332,8 +478,9 @@ export function initShare(ctx) {
     try {
       const r = await central(`/api/models/${m.id}`);
       if (!ctx.okToLeave(`「${m.title}」を開きます`)) return;
-      if (r.unit) ctx.openUnit(r.unit, m.title);
-      else if (Array.isArray(r.scene)) ctx.openScene(r.scene, m.title, r.model?.role ?? '', r.model?.ai ?? '');
+      const from = r.model?.mine || m.mine ? null : { id: m.id, title: m.title, user_id: r.model?.user_id ?? m.user_id, author: r.model?.author ?? m.author };
+      if (r.unit) ctx.openUnit(r.unit, m.title, from);
+      else if (Array.isArray(r.scene)) ctx.openScene(r.scene, m.title, r.model?.role ?? '', r.model?.ai ?? '', from);
       else throw new Error('この機体は開けません（形が分かりません）。');
       close();
     } catch (e) { sNote(e.message, true); }
@@ -342,6 +489,7 @@ export function initShare(ctx) {
   $('#shUpload').onclick = async () => {
     const title = $('#shTitle').value.trim();
     if (!title) { sNote('機体名を入れてください。', true); return; }
+    if (share.me && share.perms && !share.perms.prefs) { openPerm(true); sNote('先に、使い方の許可を決めてください（1 回だけ）。', true); return; }
     const body = await ready('投稿');
     if (!body || !confirm(`「${title}」を公開します。\nだれでも見られるようになります。よろしいですか？`)) return;
     try {
@@ -349,7 +497,7 @@ export function initShare(ctx) {
       $('#shTitle').value = '';
       await setTab('mine');
       sNote(`「${title}」を投稿しました。${share.checkNote ?? ''}`, !!share.checkNote);
-    } catch (e) { sNote(OLD_SERVER.test(e.message) ? 'サーバーが、機体エディタ Ver2 の機体の投稿にまだ対応していません（サーバーの更新待ち）。' : e.message, true); }
+    } catch (e) { if (!refused(e)) sNote(OLD_SERVER.test(e.message) ? 'サーバーが、機体エディタ Ver2 の機体の投稿にまだ対応していません（サーバーの更新待ち）。' : e.message, true); }
   };
   $('#shClose').onclick = close;
   box.addEventListener('pointerdown', e => { if (e.target === box) close(); });
