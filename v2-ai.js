@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XS, ROLES } from './xsengine.js';
-import { AiTextError, parseAiText, checkAiParts, modelJson } from './aiparts.js';
+import { AiTextError, parseAiText, checkAiParts, modelJson, engineParts, movedList } from './aiparts.js';
 
 const AI_CSS = `
 #aiBox { --accent: #f0a93b; --panel2: #252a33; position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; z-index: 25; padding: 16px; }
@@ -406,7 +406,7 @@ export function initAi(ctx) {
       group.add(frame);
       return;
     }
-    XS.load({ parts: aiCandidate.list, ai: aiCandidate.ai, role: aiRole() });
+    XS.load({ parts: engineParts(aiCandidate.list), ai: aiCandidate.ai, role: aiRole() });
     const pose = $('#aPeekPose').value || '待機', n = XS.frames(pose);
     for (const v of XS.view(pose, n ? n - 1 : 0)) {
       const mat = new THREE.MeshStandardMaterial({ color: v.color, metalness: v.metal * 0.5, roughness: v.rough,
@@ -630,9 +630,9 @@ export function initAi(ctx) {
           $('#aUseRow').hidden = false;
           return;
         }
-        XS.load({ parts: aiCandidate.list, ai: aiCandidate.ai, role: aiRole() });
+        XS.load({ parts: engineParts(aiCandidate.list), ai: aiCandidate.ai, role: aiRole() });
         const r = lastCheck = await XS.reportAsync(checkId());
-        fixText = fixReport(`【つながりチェック】\n${r.conn}\n\n【関節チェック】\n${r.joint}`, XS.doc().parts, aiCandidate.ai);
+        fixText = fixReport(`【つながりチェック】\n${r.conn}\n\n【関節チェック】\n${r.joint}`, aiCandidate.list, aiCandidate.ai);
         say('#aCheckMsg', attachNote + (r.ok ? '問題ありません。この機体にしますか？'
           : '離れている部品や、動かすとぶつかる所が見つかりました。\nAI に直してもらうか、このままこの機体にするかを選んでください。') + (r.ok ? '' : `\n\n${r.connOk ? '' : r.conn + '\n'}${r.jointOk ? '' : r.joint}`), r.ok ? 'ok' : 'ng');
         attachNote = '';
@@ -650,9 +650,10 @@ export function initAi(ctx) {
     $('#aUseRow').hidden = true;
     say('#aCheckMsg', 'くっつけています…');
     setTimeout(() => {
-      XS.load({ parts: aiCandidate.list, ai: aiCandidate.ai, role: aiRole() });
+      const before = engineParts(aiCandidate.list);
+      XS.load({ parts: before, ai: aiCandidate.ai, role: aiRole() });
       const n = XS.attach();
-      aiCandidate = { ...aiCandidate, list: XS.doc().parts };
+      aiCandidate = { ...aiCandidate, list: movedList(aiCandidate.list, before, XS.doc().parts) };
       attachNote = `${n} 個の部品を動かしてくっつけました。\n`;
       runCheck();
     }, 30);

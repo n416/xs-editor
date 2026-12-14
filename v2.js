@@ -23,6 +23,7 @@ import { f1HeadSample } from './parts/index.js';
 import { HP, HEAD, FREE, isHead, rawHead, asHead, halfOf, registerUser, unregisterUser, headShell as headShellIn, headPlace as headPlaceIn, unitParts, registerUnit, DECO, DECO_CAT, refreshDecos } from './unitparts.js';
 import { XS, VEHICLES, UNIT_M, ROLES, DEFAULTS, shipSeat, gameToEditor } from './xsengine.js';
 import { initAi } from './v2-ai.js';
+import { AI_SHAPE_KEYS, engineParts } from './aiparts.js';
 import { initShare, errWhere } from './v2-share.js';
 import { stampFrom, joinOrigins, setOrigins, makersOf, originLines, isLegacy, safeText, shapeMark } from './v2-origin.js';   // 自分のパーツの出どころ
 import { PART_RECIPES, keptPieces, recipeText, canAsk } from './airecipes.js';
@@ -33,7 +34,7 @@ import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBa
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes, repackGlb } from './v2-weld.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix, soloGeo } from './partgeo.js';
-import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, hasTrackSet, hasTireSet, setLegsDrive, setWheelsDrive, anyLegsDrive, anyWheelsDrive, driveOf, setDrive, DRIVES, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret, BARREL_OTHER } from './freeparts.js';
+import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, hasTrackSet, hasTireSet, setLegsDrive, setWheelsDrive, anyLegsDrive, anyWheelsDrive, driveOf, setDrive, DRIVES, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret, BARREL_OTHER, partOf } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
 import { AXIS_GLOW, axisGlowOf, DEFAULT_PAINT, ROLE_LABEL, GLOW_ROLES, colorOf, opacityOf, opacityAt, roleAlphaAt, setFormAlpha, paintFormsUsed, loadPaint, randomPalette, randomVivid, hexToHsl } from './paint.js';
 import { buildHull, hullReach } from './hull.js';
@@ -3655,7 +3656,7 @@ $('#bCheck').onclick = async () => {
 ${r.conn}
 
 【関節チェック】
-${r.joint}`, X.doc().parts, frees[0].ai ?? '');
+${r.joint}`, kept().every(atRest) ? frees.flatMap(d => d.pieces.map(partOf)) : X.doc().parts, frees[0].ai ?? '');   // （置いたまま：元のブロック。X の部品は、断面をつなぐ形などが三角形になっている）
       $('#bAiFix').onclick = async () => { $('#bAiFix').textContent = (await AI.copy(text)) ? 'コピーしました' : 'コピーできませんでした'; };
       $('#bAiPaste').onclick = () => AI.openPaste(id.replace(/^[ab]_/, ''));
     }
@@ -4158,7 +4159,7 @@ const nearRole = hex => {
   for (const [k, h] of Object.entries(ROLE_HEX)) { const o = new THREE.Color(h), e = (c.r - o.r) ** 2 + (c.g - o.g) ** 2 + (c.b - o.b) ** 2; if (e < d) { d = e; best = k; } }
   return best;
 };
-const AI_GEOM = ['kind', 'op', 'pts', 'depth', 'bevel', 'bevelSegs', 'corner', 'cornerSegs', 'taper', 'tiltY', 'ridge', 'segments', 'side', 'top', 'planes', 'mirror', 'arrayCount', 'arrayStep'];
+const AI_GEOM = ['kind', 'op', 'pts', 'depth', 'bevel', 'bevelSegs', 'corner', 'cornerSegs', 'taper', 'tiltY', 'ridge', 'segments', 'side', 'top', 'planes', 'mirror', 'arrayCount', 'arrayStep', ...AI_SHAPE_KEYS];
 /** AI の答えの部品（機体エディタの部品の書き方）→ このパーツのブロック。付く骨などは、ひな形の「AI が作る所」のブロックから引き継ぐ */
 function aiBlocks(list, tpl) {
   const rc = PART_RECIPES[tpl.id] ?? {}, kept = keptPieces(tpl), made = tpl.pieces.filter(pc => !kept.includes(pc));
@@ -4214,7 +4215,7 @@ const AI = initAi({
     lines.push(`ブロック ${list.length} 個（足す ${adds}・引く ${list.length - adds}）`);
     if (!adds) { ok = false; lines.push('✗ 足すブロックがありません。'); }
     // つながり：AI のブロックと、ひな形から残すブロックを合わせて調べる（パーツの中の座標のまま）
-    XS.load({ parts: def.pieces.map(pc => { const { tf, pos, ...rest } = pc; const q = tf ? { pos: (tf.p ?? [0, 0, 0]).map((v, k) => v + (pos?.[k] ?? 0)), rot: (tf.r ?? [0, 0, 0]).map(v => v * Math.PI / 180), scl: tf.s ?? [1, 1, 1] } : { pos: pos ?? [0, 0, 0] }; return { ...rest, ...q, bone: 'torso', pivot: 'none', mirror: !!pc.mirror }; }), role: '' });
+    XS.load({ parts: engineParts(def.pieces.map(pc => { const { tf, pos, ...rest } = pc; const q = tf ? { pos: (tf.p ?? [0, 0, 0]).map((v, k) => v + (pos?.[k] ?? 0)), rot: (tf.r ?? [0, 0, 0]).map(v => v * Math.PI / 180), scl: tf.s ?? [1, 1, 1] } : { pos: pos ?? [0, 0, 0] }; return { ...rest, kind: pc.kind ?? 'hull', ...q, bone: 'torso', pivot: 'none', mirror: !!pc.mirror }; })), role: '' });
     const c = XS.connect('ブロック'); if (!c.ok) ok = false; lines.push(c.text);
     // 範囲：ひな形の同じ所の箱と比べる
     const box = new THREE.Box3();
@@ -4368,7 +4369,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'ea57e50';
+const BUILD = 'c8dc85b';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
