@@ -448,7 +448,7 @@
 <input type="file" id="unitFile" accept=".json,.glb,.gltf,application/json,model/gltf-binary" hidden>
 <div id="howBox" hidden><div class="box">
   <div class="top"><b>作り方</b><button id="howClose">閉じる（Esc）</button></div>
-  <div class="step"><b>1</b><div>パーツを置く</div><span class="hint">左のタブ（頭・上半身・背中・腕・下半身・脚・武器）から押す。1 つしか付かない部位は入れ替わり、いくつでも付く部位は増える。上の「ランダム」や、右の「見本」から始めてもよい。全身を AI に作ってもらうなら「AI で作る」</span></div>
+  <div class="step"><b>1</b><div>パーツを置く</div><span class="hint">左のタブ（頭・上半身・背中・腕・下半身・脚・武器）から押す。1 つしか付かない部位は入れ替わり（位置・角度・大きさは前のパーツのまま）、いくつでも付く部位は増える。上の「ランダム」や、右の「見本」から始めてもよい。全身を AI に作ってもらうなら「AI で作る」</span></div>
   <div class="step"><b>2</b><div>整える</div><span class="hint">右の「寸法の調整」で首・腕・脚の長さや肩の位置、「色」で塗り。置いたパーツは 3D で押して、移動・回転・拡大</span></div>
   <div class="step"><b>3</b><div>カタログに無い形を作る</div><span class="hint">左下の「新しいパーツを作る」でパーツエディタが開く（箱 1 個から始めて、ブロックを足す・引く、角や面を動かす）。「AI にパーツを作ってもらう」でもよい。できたパーツはカタログに ★ で入る。武器・艦・AI の機体のブロックには「あたり（下書き）」の印を付けられる：あたりで大きさを決め、それに沿って装甲を付け、最後に「あたりを消す」</span></div>
   <div class="step"><b>4</b><div>動かして確かめる</div><span class="hint">右の「動かして確かめる」で、ゲームの動き・姿勢を付けて、外れる所・めり込む所が無いか見る</span></div>
@@ -456,6 +456,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=0c57709"></script>
+<script type="module" src="./v2.js?v=c908d44"></script>
 </body>
 </html>

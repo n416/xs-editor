@@ -94,11 +94,47 @@ const TRACK_CAT = 'キャタピラ';
 const ADD_MORE_KEY = 'xsv2.addMore';
 const addMore = () => !!document.querySelector('#addMore')?.checked;
 let addMoreLabel = () => {};
-/** 1 つだけの部位：置いてある同じ部位（同じ部分の、同じ部位名）のパーツを外す */
+/** 1 つだけの部位：置いてある同じ部位（同じ部分の、同じ部位名）のパーツを外す。外したパーツを返す（置き方を次のパーツへ写す：carryPlace） */
 function dropSameCat(def) {
-  const half = halfOf(def.id), n = items.length;
-  items = items.filter(it => !(halfOf(it.part) === half && byId[it.part]?.cat === def.cat));
-  if (items.length !== n) selected = -1;
+  const half = halfOf(def.id);
+  return dropItems(it => halfOf(it.part) === half && byId[it.part]?.cat === def.cat);
+}
+/** 当てはまる置いたパーツを外して返す */
+function dropItems(test) {
+  const out = items.filter(test);
+  if (out.length) { items = items.filter(it => !test(it)); selected = -1; }
+  return out;
+}
+/**
+ * 入れ替え：外したパーツ old の位置・角度・大きさを、これから置くパーツ add に写す（issue 1858、テスター ポッチャさん 2026-12-14「元の位置、角度、拡大を参照して配置してほしい」）。
+ * homeOf(外したパーツ)：そのパーツを、今カタログで押したら置く所（add と同じ並び）。add と同じなら、置き方をそのまま写す（頭のほかの部位はみなこれ）。
+ * 違う時（頭のパーツは、形ごとに殻に合わせた位置・倍率で置く）は、決まった所から動かした分（ずれ・回した分・倍率の比）だけを写す。
+ * 左右の対は、それぞれの側の物から。片側しか置いていなければ、もう片側はその鏡像。同じ側に 2 つ以上ある時（足した物）は、先に置いた物から
+ */
+function carryPlace(add, old, homeOf = () => add) {
+  if (!old.length) return;
+  const homes = homeOf(old[0]);
+  if (homes.length !== add.length) return;   // （左右の対と 1 つの物：決まった所に置く）
+  const left = old.slice(), take = f => { const i = left.findIndex(f); return i < 0 ? null : left.splice(i, 1)[0]; };
+  const flipped = v => v.scal[0] < 0;
+  // 鏡像の向き（拡大の x の符号）で左右を決める：真ん中を越えて動かしたパーツも、元の側のまま
+  const from = homes.map(h => take(it => flipped(it) === flipped(h)));
+  if (add.length === 2) {
+    homes.forEach((h, k) => { from[k] ??= take(it => sideOf(it) === sideOf(h)); });
+    if (!from[0] && from[1]) from[0] = mirrorOf(from[1]); else if (from[0] && !from[1]) from[1] = mirrorOf(from[0]);
+  } else from[0] ??= left[0];
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-6), quat = rot => new THREE.Quaternion().setFromRotationMatrix(rotMatrix(rot));
+  add.forEach((to, k) => {
+    const o = from[k], h = homes[k], t = { mov: to.mov.slice(), rot: to.rot.slice(), scal: to.scal.slice() };
+    if (!o) return;
+    to.mov = near(h.mov, t.mov) ? o.mov.slice() : t.mov.map((v, i) => round(v + o.mov[i] - h.mov[i], 4));
+    to.scal = near(h.scal, t.scal) ? o.scal.slice() : t.scal.map((v, i) => round(h.scal[i] ? v * o.scal[i] / h.scal[i] : v, 3));
+    if (o.tilt) to.tilt = o.tilt;   // （ひざ当てを自動で倒した分の覚え）
+    if (near(h.rot, t.rot)) { to.rot = o.rot.slice(); return; }
+    if (near(h.rot, o.rot)) return;   // 回していない
+    const e = new THREE.Euler().setFromQuaternion(quat(o.rot).multiply(quat(h.rot).invert()).multiply(quat(t.rot)), 'YXZ');
+    to.rot = [round(e.x / D, 1), round(e.y / D, 1), round(e.z / D, 1)];
+  });
 }
 // 塗り（paint.js）：機体が持つ色の組とビビッド
 let paint = DEFAULT_PAINT();
@@ -2139,11 +2175,12 @@ function placeHeadPart(def) {
     addItems([{ part: def.id, mov: [0, 0, -0.125], rot: [0, 0, 0], scal: [3, 3.1, 2.2] }]); return;
   }
   if (!headShell()) items.push({ part: HP + 'headshell', mov: [0, 0, -0.125], rot: [0, 0, 0], scal: [3, 3.1, 2.2] });
-  if (!isMulti(def) && !addOnly && !addMore()) dropSameCat(def);   // （「1 つだけの部位も足す」の時は外さない：テスター Wijick さん 2026-12-06、頭のタブだけ入れ替わっていた）
+  const old = !isMulti(def) && !addOnly && !addMore() ? dropSameCat(def) : [];   // （「1 つだけの部位も足す」の時は外さない：テスター Wijick さん 2026-12-06、頭のタブだけ入れ替わっていた）
   const placed = id => placementsFor(id, rawHead(headShell()), () => 0.5).map(it => asHead({ part: it.part, mov: it.mov.map(r4), rot: it.rot.map(v => round(v, 1)), scal: it.scal.map(v => round(v, 3)) }));
   // 首当ては首に足して付ける：首の無い頭に置いたら、標準の首も一緒に置く（首の無い頭にしない）
   if (def.cat === '首当て' && !addOnly && !items.some(it => isHead(it.part) && byId[it.part]?.cat === '首')) items.push(...placed('neck'));
   const add = placed(raw);
+  carryPlace(add, old, it => placed(it.part.slice(HP.length)));
   const same = m => items.some(it => it.part === def.id && Math.abs(it.mov[0] - m[0]) < 1e-6 && Math.abs(it.mov[1] - m[1]) < 1e-6 && Math.abs(it.mov[2] - m[2]) < 1e-6);
   for (let k = 0; k < 20 && add.some(it => same(it.mov)); k++) for (const it of add) it.mov[1] = round(it.mov[1] - 0.03, 4);
   addItems(add);
@@ -2174,15 +2211,20 @@ function placeFree(def) {
     return;
   }
   if (def.tab === 'head') {
-    if (!addOnly) { const n = items.length; items = items.filter(it => halfOf(it.part) !== 'head'); if (items.length !== n) selected = -1; }
-    addItems([{ part: def.id, mov: [0, round(S.neck.y + 0.02 + adj.up + adj.neck - (def.bottom ?? S.neck.y), 4), round(adj.headZ, 4)], rot: [0, 0, 0], scal: [1, 1, 1] }]);
+    const old = addOnly ? [] : dropItems(it => halfOf(it.part) === 'head');
+    const home = d => [{ part: d.id, mov: [0, round(S.neck.y + 0.02 + adj.up + adj.neck - (d.bottom ?? S.neck.y), 4), round(adj.headZ, 4)], rot: [0, 0, 0], scal: [1, 1, 1] }], add = home(def);
+    carryPlace(add, old.filter(it => byId[it.part]?.free), it => home(byId[it.part]));   // （頭のパーツで組んだ頭からは写さない：1 つの置き方が無い）
+    addItems(add);
   } else {
     // 脚・背中のタブの自由なパーツ（キャタピラの車体・大砲）：同じ部位のものと入れ替える。キャタピラの車体は脚そのものなので、置いてある脚の部品も外す
-    if (def.tab && !isMulti(def) && !addOnly && !addMore()) { dropSameCat(def); if (def.cat === TRACK_CAT) { const n = items.length; items = items.filter(it => !(halfOf(it.part) === 'leg' && !byId[it.part]?.free)); if (items.length !== n) selected = -1; } }
+    let old = [];
+    if (def.tab && !isMulti(def) && !addOnly && !addMore()) { old = dropSameCat(def); if (def.cat === TRACK_CAT) { const n = items.length; items = items.filter(it => !(halfOf(it.part) === 'leg' && !byId[it.part]?.free)); if (items.length !== n) selected = -1; } }
     // （タイヤ：いくつでも。同じ所に重ならないよう、空いている所まで後ろへずらす、issue 1785）
     const mov = [0, 0, 0];
     if (isMulti(def)) for (let k = 0; k < 20 && items.some(it => it.part === def.id && Math.abs(it.mov[2] - mov[2]) < 1e-6); k++) mov[2] = round(mov[2] - 0.54, 4);
-    addItems([{ part: def.id, mov, rot: [0, 0, 0], scal: [1, 1, 1] }]);
+    const add = [{ part: def.id, mov, rot: [0, 0, 0], scal: [1, 1, 1] }];
+    carryPlace(add, old.filter(it => byId[it.part]?.free));
+    addItems(add);
   }
 }
 function place(def) {
@@ -2194,10 +2236,9 @@ function place(def) {
   // 背中：バックパックと翼は一緒に付けられる（Ver2 から。前の画面は、どちらか片方だった）。バックパック・翼そのものはそれぞれ 1 つだけで、
   // 入れ替えると、置いてある装備は新しい付ける所へ移す
   const grp = BACK_GROUP[def.cat], base = def.cat === 'バックパック' || def.cat === '翼';
+  let old = [];   // 入れ替えで外したパーツ
   if (grp) {
-    const n = items.length;
-    if (!addOnly && !addMore()) items = items.filter(it => !(base && byId[it.part]?.cat === def.cat));   // （「1 つだけの部位も足す」の時は、バックパック・翼も入れ替えずに足す：Wijick さん 2026-12-06）
-    if (items.length !== n) selected = -1;
+    if (base && !addOnly && !addMore()) old = dropItems(it => byId[it.part]?.cat === def.cat);   // （「1 つだけの部位も足す」の時は、バックパック・翼も入れ替えずに足す：Wijick さん 2026-12-06）
     // 装備だけを置こうとして、付ける相手（バックパック・翼）が無ければ、標準のものを先に置く
     const baseCat = grp === 'pack' ? 'バックパック' : '翼';
     if (!base && !items.some(it => byId[it.part]?.cat === baseCat)) place(byId[grp === 'pack' ? 'backpack' : def.slot === 'dock' ? DEFAULT_RACK : 'wingblade']);
@@ -2213,7 +2254,7 @@ function place(def) {
   const { mov, pair, based, rot: rot0 = [0, 0, 0] } = placeOf(def);
   const shL = adjSide(adj, 'l'), shR = adjSide(adj, 'r');
   if (withUpper(def.id) && !based) { mov[1] += adj.up + (followsShoulder(def) ? shL.shY : 0); if (followsShoulder(def)) mov[0] += shL.sh; }
-  if (!isMulti(def) && !grp && !addOnly && !addMore()) dropSameCat(def);   // （背中の入れ替えは上で済んでいる）
+  if (!isMulti(def) && !grp && !addOnly && !addMore()) old = dropSameCat(def);   // （背中の入れ替えは上で済んでいる）
   if (halfOf(def.id) === 'leg' && !addOnly && !addMore()) { const n = items.length; items = items.filter(it => byId[it.part]?.cat !== TRACK_CAT); if (items.length !== n) selected = -1; }   // 脚の部品を置いたら、キャタピラの車体は外す
   const same = m => items.some(it => it.part === def.id && Math.abs(it.mov[0] - m[0]) < 1e-6 && Math.abs(it.mov[1] - m[1]) < 1e-6 && Math.abs(it.mov[2] - m[2]) < 1e-6);
   const at = mov.slice();
@@ -2223,11 +2264,14 @@ function place(def) {
     : [{ part: def.id, mov: at, rot: rot0.slice(), scal: [1, 1, 1] }];
   // 右側（鏡像）の肩の部品は、右の肩の寸法の所へ（左右で肩の寸法が違う時、issue 1383）
   if (pair && withUpper(def.id) && !based && followsShoulder(def)) add[1].mov = [round(add[1].mov[0] - (shR.sh - shL.sh), 4), round(add[1].mov[1] + shR.shY - shL.shY, 4), add[1].mov[2]];
+  // ひざ当て：前スカートに合わせて自動で倒した分（tilt）は、戻してから写す（新しいひざ当ての形で合わせ直す）。手で回してある時は、その角度のまま写し、合わせ直さない
+  const turned = def.cat === 'ひざ当て' && old.some(it => { const r = tilted(it, 0).rot; return r.some(v => Math.abs(v) > 0.05); });
+  carryPlace(add, def.cat === 'ひざ当て' && !turned ? old.map(it => tilted(it, 0)) : old);
   addItems(add);
   if (base && !addOnly && !addMore()) reseatGear(def);   // （足しただけなら、置いてある装備は前のバックパック・翼のまま）
   // ラック（ひれ付きの吊り柱）を置いたら、吊り柱の無い装備（タンク）をラックの下の端へ移す
   if (def.id === 'wgrack') { for (const it of items) { const g = byId[it.part]; if (!g?.bare) continue; const m = placementOfBack(g, items).mov; it.mov = [round(Math.sign(it.mov[0] || 1) * m[0], 4), round(m[1], 4), round(m[2], 4)]; } rebuild(); save(); }
-  if (!addOnly && (def.cat === 'ひざ当て' || def.cat === '前スカート')) fitKneeGuards();   // ひざ当ての角度は、前スカートに合わせる
+  if (!addOnly && !turned && (def.cat === 'ひざ当て' || def.cat === '前スカート')) fitKneeGuards();   // ひざ当ての角度は、前スカートに合わせる
 }
 /** 置いてある装備を、新しく置いたバックパック・翼（def）の付ける所へ移す（左右は今の側のまま） */
 function reseatGear(def) {
@@ -4261,7 +4305,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '0c57709';
+const BUILD = 'c908d44';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
