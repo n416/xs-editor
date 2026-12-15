@@ -400,7 +400,7 @@
     <div class="pose piv"><span>左右</span><input type="range" id="pivX" min="-30" max="30" step="0.5" value="0"><input type="number" id="pivXn" step="0.5" value="0"></div>
     <div class="pose piv"><span>上下</span><input type="range" id="pivY" min="-30" max="30" step="0.5" value="0"><input type="number" id="pivYn" step="0.5" value="0"></div>
     <div class="pose piv"><span>前後</span><input type="range" id="pivZ" min="-30" max="30" step="0.5" value="0"><input type="number" id="pivZn" step="0.5" value="0"></div>
-    <div class="hint">cm（1 cm = 0.01。機体の全高は 300）。左右は機体の左へ正、上下は上へ正、前後は前へ正。置いたパーツは動かず、その骨が回る中心（橙の印）だけが動く。寸法の調整で決まった位置からのずらしで、「動かして確かめる」の動き・チェック・保存・みんなの機体・ゲーム用の書き出し（骨の位置）に入る。数の欄は ±30 cm より先も打てる。手首は、ゲームでモーションの手首を回した時に手と持った物が回る中心（握る所・持った武器の位置は動かない。「動かして確かめる」に手首の動きは無い）。砲身1（左）・砲身2（右）は、その砲身の骨に付く部品がある時だけ出る：モーションエディタで砲身を回す中心（印は、その骨の部品の後ろの端の目安。付け根の部品は数えない。「動かして確かめる」に砲身の動きは無い）</div>
+    <div class="hint">cm（1 cm = 0.01。機体の全高は 300）。左右は機体の左へ正、上下は上へ正、前後は前へ正。置いたパーツは動かず、その骨が回る中心（橙の印）だけが動く。寸法の調整で決まった位置からのずらしで、「動かして確かめる」の動き・チェック・保存・みんなの機体・ゲーム用の書き出し（骨の位置）に入る。数の欄は ±30 cm より先も打てる。手首は、ゲームでモーションの手首を回した時に手と持った物が回る中心（握る所・持った武器の位置は動かない。「動かして確かめる」に手首の動きは無い）。砲身1（左）・砲身2（右）は、その砲身の骨に付く部品がある時だけ出る：モーションエディタで砲身を回す中心（印は、その骨の部品の後ろの端の目安。付け根の部品は数えない。「動かして確かめる」の「砲身1（左）」「砲身2（右）」のつまみで上下に回して見られる）</div>
     <div class="hint" id="pivotNow"></div>
     <div class="bar"><button class="small" id="bPivotReset">この骨を元に戻す</button><button class="small" id="bPivotAll">全部の骨を元に戻す</button></div>
     <label class="chk"><input type="checkbox" id="pivotMark" checked>選んだ骨の回る中心に印を出す</label>
@@ -424,6 +424,8 @@
     <div class="pose" title="付く骨を「肩アーマー」にした部品だけが、腕の回りの上にこの分だけ回る（前へ上げると正）"><span>右肩アーマー</span><input type="range" id="shR" min="-90" max="90" value="0"><span id="shRv">0°</span></div>
     <div class="pose" title="付く骨を「肩アーマー」にした部品だけが、腕の回りの上にこの分だけ外へ開く"><span>左肩アーマー外</span><input type="range" id="shLz" min="-60" max="60" value="0"><span id="shLzv">0°</span></div>
     <div class="pose" title="付く骨を「肩アーマー」にした部品だけが、腕の回りの上にこの分だけ外へ開く"><span>右肩アーマー外</span><input type="range" id="shRz" min="-60" max="60" value="0"><span id="shRzv">0°</span></div>
+    <div class="pose" title="砲身1（左）の骨に付く部品だけが、モーションエディタ・ゲームと同じ骨の回る点を中心に上下に回る（砲口を上げると正）。砲身1 の骨に付く部品がある時だけ出る"><span>砲身1（左）</span><input type="range" id="barL" min="-90" max="90" value="0"><span id="barLv">0°</span></div>
+    <div class="pose" title="砲身2（右）の骨に付く部品だけが、モーションエディタ・ゲームと同じ骨の回る点を中心に上下に回る（砲口を上げると正）。砲身2 の骨に付く部品がある時だけ出る"><span>砲身2（右）</span><input type="range" id="barR" min="-90" max="90" value="0"><span id="barRv">0°</span></div>
     <div class="pose"><span>左脚</span><input type="range" id="legL" min="-29" max="92" value="0"><span id="legLv">0°</span></div>
     <div class="pose"><span>右脚</span><input type="range" id="legR" min="-29" max="92" value="0"><span id="legRv">0°</span></div>
     <div class="pose" title="脚の付け根で、脚を外へ開く（負で内へ閉じる）"><span>左脚外</span><input type="range" id="legLz" min="-30" max="60" value="0"><span id="legLzv">0°</span></div>
@@ -471,6 +473,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=75ece97"></script>
+<script type="module" src="./v2.js?v=861469b"></script>
 </body>
 </html>

@@ -34,7 +34,7 @@ import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBa
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes, repackGlb } from './v2-weld.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, tfMatrix, tfFromMatrix, soloGeo } from './partgeo.js';
-import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, hasTrackSet, hasTireSet, setLegsDrive, setWheelsDrive, anyLegsDrive, anyWheelsDrive, driveOf, setDrive, DRIVES, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret, BARREL_OTHER, partOf } from './freeparts.js';
+import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, hasTrackSet, hasTireSet, setLegsDrive, setWheelsDrive, anyLegsDrive, anyWheelsDrive, driveOf, setDrive, DRIVES, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret, BARREL_OTHER, partOf, pivotOfPart } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
 import { AXIS_GLOW, axisGlowOf, DEFAULT_PAINT, ROLE_LABEL, GLOW_ROLES, colorOf, opacityOf, opacityAt, roleAlphaAt, setFormAlpha, paintFormsUsed, loadPaint, randomPalette, randomVivid, hexToHsl } from './paint.js';
 import { buildHull, hullReach } from './hull.js';
@@ -583,8 +583,11 @@ function placeLegJoints() {
   const y = 1.9 + (adj.thigh + adj.shin) / 2;
   if (Math.abs(AT.y - y) > 1e-6) { camera.position.y += y - AT.y; AT.y = y; orbit.target.copy(AT); orbit.update(); }
 }
-const SLIDERS = ['legL', 'legR', 'shinL', 'shinR', 'twist', 'pitch', 'roll', 'armL', 'armR', 'armLz', 'armRz', 'foreL', 'foreR', 'headY', 'headP', 'shL', 'shR', 'shLz', 'shRz', 'legLz', 'legRz', 'legLy', 'legRy'];   // 脚の外・ひねり（issue 1835）は後ろに足す（片膝・正座の並びを変えない）
+const SLIDERS = ['legL', 'legR', 'shinL', 'shinR', 'twist', 'pitch', 'roll', 'armL', 'armR', 'armLz', 'armRz', 'foreL', 'foreR', 'headY', 'headP', 'shL', 'shR', 'shLz', 'shRz', 'legLz', 'legRz', 'legLy', 'legRy', 'barL', 'barR'];   // 脚の外・ひねり（issue 1835）・砲身（issue 1903）は後ろに足す（片膝・正座の並びを変えない）
 const X1 = new THREE.Vector3(1, 0, 0);
+// 「動かして確かめる」の砲身1・砲身2 のつまみと、今つまみで回している部品（turnBarrels。issue 1903）
+const BARREL_SL = { cannon_l: 'barL', cannon_r: 'barR' };
+let barrelTurned = [];
 /** その側に 2 重関節の節（骨 elbow・knee）の部品があるか */
 const hasLink = (bone, s) => hasLinkIn(items, bone, s);
 const val = k => +$('#' + k).value;
@@ -654,6 +657,7 @@ function applyPose() {
     const at = h.sub.getWorldPosition(new THREE.Vector3());
     h.sub.rotation.x = -h.dir * pushAngle({ tris, hinge: [at.y, at.z], dir: h.dir, x }, legShapes);   // 脚ごとにその脚の幅にかかる所で調べる
   }
+  turnBarrels();
 }
 /** 置いた部品の中の 1 個ずつの、今の姿勢での横から見た形（y, z の凸包、x の帯ごと）。当たり判定の無い部品（動力パイプ）は入れない */
 function posedOutlines(g) {
@@ -2007,7 +2011,10 @@ const CANNON_MID = 0.05;
 let barrelCache = null;
 function barrelBoxes() {
   if (barrelCache?.groups === groups) return barrelCache.boxes;
-  const boxes = {}, bb = new THREE.Box3(), inv = new THREE.Matrix4();
+  // （数え直すのは、つまみで回していない形で：回していたら外して数え、数えた後に回し直す。issue 1903）
+  const turned = barrelTurned.length > 0;
+  unturnBarrels();
+  const boxes = {}, meshes = {}, mounts = {}, bb = new THREE.Box3(), inv = new THREE.Matrix4();
   root.updateMatrixWorld(true); inv.copy(torsoJ.inner.matrixWorld).invert();
   for (const g of groups ?? []) {
     if (!g) continue;
@@ -2017,6 +2024,13 @@ function barrelBoxes() {
     const each = o => {
       const pc = o.userData.pc;
       if (!o.isMesh || !pc || pc.blockout || !o.visible) return;
+      // 大砲の付け根の部品（回転の中心：大砲）：その側の砲身の骨の回る点（書き出しの xsengine.js の「joint parts win」と同じ。issue 1903）
+      if (pivotOfPart(pc) === 'cannon') {
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        bb.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld).applyMatrix4(inv);
+        const cx = (bb.min.x + bb.max.x) / 2, side = cx > CANNON_MID ? 'cannon_l' : cx < -CANNON_MID ? 'cannon_r' : null;
+        if (side) (mounts[side] ??= []).push(bb.getCenter(new THREE.Vector3()));
+      }
       const grp = def.free ? groupOfPart(pc, t) : it.bone ?? pc.bone ?? '';
       if (!/^cannon(_[lr])?$/.test(grp)) return;
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
@@ -2024,13 +2038,56 @@ function barrelBoxes() {
       if (b && def.free && pc.mirror) { const lb = o.geometry.boundingBox; if ((lb.min.x + lb.max.x) / 2 * (pc.tf?.p?.[0] ?? 0) < 0) b = BARREL_OTHER[b]; }
       bb.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld).applyMatrix4(inv);
       if (!b) { const cx = (bb.min.x + bb.max.x) / 2; b = cx > CANNON_MID ? 'cannon_l' : cx < -CANNON_MID ? 'cannon_r' : null; }
-      if (b) (boxes[b] ??= new THREE.Box3()).union(bb);
+      if (b) { (boxes[b] ??= new THREE.Box3()).union(bb); (meshes[b] ??= []).push(o); }
     };
     g.traverse(each);
     for (const e of g.userData.extra?.values() ?? []) e.traverse(each);
   }
-  barrelCache = { groups, boxes };
+  barrelCache = { groups, boxes, meshes, mounts };
+  if (turned) turnBarrels();
   return boxes;
+}
+// ---- 「動かして確かめる」の砲身1・砲身2（issue 1903 [テスター 赤味噌さん 2026-12-15 #色々なツールへの要望「機体エディタで「動かして確かめる」欄に砲身1、砲身2を上下に動かす項目が欲しいです」]）----
+// エディタでは砲身の部品は胴の入れ物の中にあり、砲身の関節の入れ物は無い：つまみの分だけ、その骨に付く部品（barrelBoxes と同じ決め方）を、
+// 書き出しがその骨を置く所（xsengine.js：その側の付け根の部品の真ん中（2 つ以上なら平均）、無ければその側の砲身の部品の範囲の真ん中の高さ・後ろの端。
+// 骨の原点のずらしを足す）を中心に、胴の x 軸で回す（砲口を上げると正。ゲーム・モーションエディタの骨の x の回しと同じ向き：エディタは前が +Z）。
+// 部品の置き方（位置・向き）は変えず、画面の形だけを回す（matrix を直に置く）。次に回す前・数え直す前に外す
+function unturnBarrels() { for (const o of barrelTurned) { o.matrixAutoUpdate = true; o.updateMatrix(); } barrelTurned = []; }
+/** 砲身の骨 key が回る点（胴の入れ物の座標）。その骨に付く部品が無ければ null */
+function barrelPivotAt(key) {
+  const bx = barrelBoxes()[key];
+  if (!bx) return null;
+  const m = barrelCache.mounts[key], d = pivotOf(key);
+  const c = m?.length ? m.reduce((a, b) => a.add(b), new THREE.Vector3()).multiplyScalar(1 / m.length)
+    : new THREE.Vector3((bx.min.x + bx.max.x) / 2, (bx.min.y + bx.max.y) / 2, bx.min.z);
+  return c.add(new THREE.Vector3(...d));
+}
+function turnBarrels() {
+  unturnBarrels();
+  barrelBoxes();
+  const { meshes } = barrelCache;
+  let toTorso = null;
+  for (const [key, id] of Object.entries(BARREL_SL)) {
+    const row = $('#' + id).closest('.pose'), list = meshes[key] ?? [];
+    row.style.display = list.length ? '' : 'none';   // （砲身の骨に付く部品がある時だけ出す：骨の原点の欄の砲身と同じ）
+    const a = list.length ? val(id) * D : 0;
+    if (!a) continue;
+    if (!toTorso) { root.updateMatrixWorld(true); toTorso = torsoJ.inner.matrixWorld.clone().invert(); }
+    const c = barrelPivotAt(key), M = new THREE.Matrix4();
+    const R = new THREE.Matrix4().makeTranslation(c.x, c.y, c.z).multiply(new THREE.Matrix4().makeRotationX(-a)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+    const set = new Set(list);
+    for (const o of list) {
+      let up = o.parent, inSet = false;
+      while (up) { if (set.has(up)) { inSet = true; break; } up = up.parent; }
+      if (inSet) continue;   // （回る部品の子は、親と一緒に回る）
+      const P = M.copy(toTorso).multiply(o.parent.matrixWorld);   // 親の座標 → 胴の入れ物の座標
+      o.updateMatrix();
+      o.matrix.premultiply(P).premultiply(R).premultiply(P.clone().invert());
+      o.matrixAutoUpdate = false;
+      barrelTurned.push(o);
+    }
+  }
+  if (toTorso) root.updateMatrixWorld(true);
 }
 /** その骨の原点を、今の機体で動かせるか：2 重関節の節（issue 1390）は、その側に節の部品がある時だけ。砲身1・砲身2（issue 1743）は、その骨に付く部品がある時だけ */
 const pivotUsable = b => (b.barrel ? !!barrelBoxes()[b.key] : !b.link || hasLink(b.link, b.s));
@@ -4449,7 +4506,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '75ece97';
+const BUILD = '861469b';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -4613,7 +4670,8 @@ save();
 showUnitName();
 requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
-window.__asm = { aiExtra: () => aiExtra(), place: id => place(byId[id]), midDocAt: (k, n) => midDocAt(k, n), bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null };
+window.__asm = { aiExtra: () => aiExtra(), place: id => place(byId[id]), midDocAt: (k, n) => midDocAt(k, n), bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null,
+  barrelPivot: k => { const c = barrelPivotAt(k); if (!c) return null; root.updateMatrixWorld(true); return c.applyMatrix4(torsoJ.inner.matrixWorld).toArray(); }, barrelMeshes: k => (barrelBoxes(), barrelCache.meshes[k] ?? []) };   // （砲身のつまみ、issue 1903：回る点（世界の座標）と回る部品）
 // ?unit=<機体ファイル（この画面からの相対パス）>：開いたときにその機体を読み込む（試作を見せる用。&save=<名前> を付けると「つづきから」の保存を別の場所にする）
 {
   const u = new URLSearchParams(location.search).get('unit');
