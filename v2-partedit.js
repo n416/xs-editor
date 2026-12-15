@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { buildHull, hullReach, movePlanes, hasSmoothMarks, smoothSets, smoothFollow, markPlane } from './hull.js';
 import { planesFromPoints } from './xsasm-lib.js';
 import { ROLE_LABEL, ROLE_COLOR, GLOW_ROLES, roleOf } from './paint.js';
-import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs } from './partgeo.js';
+import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs, cuttersOf } from './partgeo.js';
 import { BONE_CHOICES, PIVOT_CHOICES, groupOfPart, pivotOfPart, isGlowPart, isTrackedSet, markTurret } from './freeparts.js';
 import { profileEditor, symOk, symTwin, symInsert, symRemove, mirrorRight } from './v2-profile.js';
 import { FORM_DELAY_MAX, FORM_MAX, formDelayOf, formOf, setForm, ownWhenHtml, wireOwnWhen, setOwnWhen, FORM_WHEN } from './v2-forms.js';
@@ -571,14 +571,127 @@ export function initPartEdit(ctx) {
     if (!st || st.sel < 0) return [];
     return [...new Set([...(st.blocks ?? []), st.sel])].filter(i => i >= 0 && i < st.def.pieces.length);
   }
-  /** ブロック i を選ぶ。add（Ctrl・Shift）なら選び足す。もう選んでいれば、選ぶのをやめる（角・辺・面の選び方 choose と同じ） */
-  function chooseBlock(i, add) {
-    if (!add) { selectBlock(i); return; }
-    const list = blocksOf();
-    if (list.includes(i)) { const rest = list.filter(x => x !== i); st.sel = rest.length ? rest[rest.length - 1] : -1; st.blocks = rest.slice(0, -1); }
-    else { st.blocks = list; st.sel = i; }
+  /** ブロック i を選ぶ。add（Ctrl・Shift）なら選び足す。もう選んでいれば、選ぶのをやめる（角・辺・面の選び方 choose と同じ）。
+   *  グループのブロックは、グループのぜんぶをまとめて選ぶ・外す（i が最後に選んだ物）。one（Alt を押しながら）：グループでも i だけ（issue 1907） */
+  function chooseBlock(i, add, one = false) {
+    const grp = one ? [i] : groupIx(i);
+    if (!add && grp.length < 2) { selectBlock(i); return; }
+    const list = add ? blocksOf() : [];
+    if (add && list.includes(i)) { const rest = list.filter(x => !grp.includes(x)); st.sel = rest.length ? rest[rest.length - 1] : -1; st.blocks = rest.slice(0, -1); }
+    else { st.blocks = [...new Set([...list, ...grp])].filter(x => x !== i); st.sel = i; }
     st.mode = 'block'; st.corner = st.face = st.edge = -1; st.more = [];
     refresh(); flashBlock();
+  }
+  // ---- グループ・合体（issue 1907、ポッチャさん 2026-12-15 #色々なツールへの要望「複数のブロックを結合できる機能が欲しい」
+  //      「両方です、ジョイント付きのパーツを作ろうとすると今の状態だとめんどくさいので」）----
+  // グループ：選んだブロックに同じ印 pc.grp（'g1' など）を付ける。グループのブロックを押すと、グループのぜんぶを選ぶ（まとめて動かす・回す・
+  //   大きさを変える・ジョイントにつなぐ・消す）。Alt を押しながら押すと、その 1 つだけ。1 個だけになったグループは印を外す（tidyGroups、commit のたび）
+  // 合体：選んだブロック（足す物）を 1 つのブロック（種類 fused、partgeo.js）にする。どのブロックも三角形にして（ミラー・繰り返しの写しも入れて）
+  //   1 つに集めるだけで、重なった所の中の面は残す（消す所は issue に分けて書く）。まとめる前のブロックは fusedFrom に残し、「合体を解く」で戻す
+  /** i と同じグループのブロックの番号（グループに入っていなければ i だけ） */
+  function groupIx(i) {
+    const ps = st.def.pieces, g = ps[i]?.grp;
+    return g ? ps.map((p, k) => (p.grp === g ? k : -1)).filter(k => k >= 0) : [i];
+  }
+  /** 1 個だけになったグループの印を外す */
+  function tidyGroups() {
+    const n = new Map(); for (const p of st.def.pieces) if (p.grp) n.set(p.grp, (n.get(p.grp) ?? 0) + 1);
+    for (const p of st.def.pieces) if (p.grp && n.get(p.grp) < 2) delete p.grp;
+  }
+  function makeGroup() {
+    const ps = st.def.pieces, ix = blocksOf(); if (ix.length < 2) return;
+    let k = 1; while (ps.some(p => p.grp === `g${k}`)) k++;
+    for (const i of ix) ps[i].grp = `g${k}`;
+    commit(); refresh();
+    ctx.note(`ブロック ${ix.length} 個をグループ g${k} にしました。どれかを押すと、グループのぜんぶが選ばれます（Alt を押しながら押すと、その 1 つだけ）`);
+  }
+  function ungroup(ix, what) {
+    for (const i of ix) delete st.def.pieces[i].grp;
+    commit(); refresh(); ctx.note(what);
+  }
+  // 合体の時に、ブロックごとに違ってよい物（形・置き方・名前・グループ・形態のずれ）。ほかの設定（色・色の役・付く骨・はたらき・あたり など）はそろっている時だけ合体する
+  const FUSE_OWN = new Set(['name', 'kind', 'planes', 'pts', 'depth', 'bevel', 'bevelSegs', 'corner', 'cornerSegs', 'taper', 'tiltY', 'ridge', 'arc', 'arcC', 'segments', 'secs', 'steps',
+    'rings', 'rOut', 'rIn', 'len', 'bend', 'bendDir', 'ringN', 'ringSteps', 'capA', 'capB', 'capR', 'side', 'top', 'tf', 'pos', 'mirror', 'mirrorZ', 'arrayCount', 'arrayStep',
+    'smooth', 'smoothF', 'smoothE', 'grp', 'forms', 'tris', 'nors', 'fid', 'fusedFrom']);
+  const fuseRest = p => Object.fromEntries(Object.entries(p).filter(([k]) => !FUSE_OWN.has(k)).sort(([a], [b]) => (a < b ? -1 : 1)));
+  const FUSE_NAMES = { color: '色', role: '色の役', glow: '発光', keepGlow: '発光', bone: '付く骨', pivot: '回転の中心', op: 'はたらき（足す・引く）', blockout: 'あたり', jt: 'つながるジョイント',
+    cg: '削る相手の組', hinge: '蝶番', bendJoint: '関節で曲げる', blendTo: '蛇腹の先の骨', formDelay: '形態の遅れ', team: '陣営の色', noHit: '当たり判定なし', metal: '金属感', rough: '粗さ' };
+  const r5f = v => Math.round(v * 1e5) / 1e5, r4f = v => Math.round(v * 1e4) / 1e4;
+  /** 選んだブロックを 1 つの形に合体する。できない時は理由を知らせて何もしない */
+  function fuseBlocks() {
+    const d = st.def, ps = d.pieces, ix = blocksOf().sort((a, b) => a - b), pcs = ix.map(i => ps[i]);
+    const no = m => ctx.note(`合体できません：${m}`, true);
+    if (pcs.length < 2) return no('ブロックを 2 個以上選んでください');
+    if (pcs.some(isSub)) return no('引くブロックは合体できません（足すブロックだけを選んでください）');
+    if (pcs.some(p => kindOf(p) === 'mesh')) return no('取り込んだ形は合体できません');
+    if (pcs.some(p => jointsOn(p).length)) return no('ジョイントの付け根のブロックは合体できません（付け根は 1 つのブロックのまま、つなぐ側のブロックを合体してください）');
+    // そろっているか：ブロックの設定（形・置き方のほか）と、名前から決まる付く骨・回転の中心・発光、色の役、削られる「引く」ブロック
+    const tracked = isTrackedSet(ps), rest = pcs.map(fuseRest);
+    const keys = [...new Set(rest.flatMap(r => Object.keys(r)))].filter(k => new Set(rest.map(r => JSON.stringify(r[k] ?? null))).size > 1);
+    const derived = [['付く骨', p => groupOfPart(p, tracked)], ['回転の中心', p => pivotOfPart(p) ?? null], ['発光', p => !!isGlowPart(p)], ['色の役', p => roleNow(p, d)], ['削る「引く」ブロック', p => cuttersOf(d, p).map(c => ps.indexOf(c))]]
+      .filter(([, f]) => new Set(pcs.map(p => JSON.stringify(f(p)))).size > 1).map(([t]) => t);
+    const diff = [...new Set([...derived, ...keys.map(k => FUSE_NAMES[k] ?? k)])];
+    if (diff.length) return no(`選んだブロックで ${diff.join('・')} が違います（そろえてから合体するか、グループにしてください）`);
+    // 形態のずれ：ジョイントにつながっていれば計算し直すので捨てる。そうでなければ、どれも同じで回さない物（ずらすだけ）の時だけ残す
+    const fk = new Set(pcs.map(p => JSON.stringify(p.forms ?? null)));
+    const keepForms = !pcs[0].jt && pcs[0].forms ? pcs[0].forms : null;
+    if (!pcs[0].jt && (fk.size > 1 || (keepForms && Object.values(keepForms).some(f => (f?.r ?? []).some(v => Math.abs(v) > 1e-9)))))
+      return no('形態 2 からの「ずらす・回す」がブロックで違います（形態のずれを 0 にしてから合体し、合体した形に決め直してください）');
+    // 三角形を 1 つに集める（パーツの座標。ミラー・繰り返しの写しも入る。引くブロックの削りは、合体した形をまた削る）
+    const geos = pcs.map(p => soloGeo(p));
+    let n = 0; for (const g of geos) n += g.attributes.position.count;
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+    let o = 0;
+    for (const g of geos) {
+      if (!g.attributes.normal) g.computeVertexNormals();
+      pos.set(g.attributes.position.array, o); nor.set(g.attributes.normal.array, o); o += g.attributes.position.count * 3; g.dispose();
+    }
+    const bb = new THREE.Box3().setFromArray(pos), c = bb.getCenter(new THREE.Vector3()).toArray().map(r5f);
+    const tris = Array.from(pos, (v, k) => r5f(v - c[k % 3])), nors = Array.from(nor, r4f), tf = { p: c, r: [0, 0, 0], s: [1, 1, 1] };
+    const g0 = pcs[0].grp, keepGrp = g0 && pcs.every(p => p.grp === g0) && ps.some(p => p.grp === g0 && !pcs.includes(p));
+    const nb = { ...structuredClone(rest[0]), name: pcs[0].name, kind: 'fused', tris, nors, fid: `f${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, tf, pos: [0, 0, 0],
+      ...(keepForms ? { forms: structuredClone(keepForms) } : {}), ...(keepGrp ? { grp: g0 } : {}), fusedFrom: { pieces: structuredClone(pcs), tf: structuredClone(tf) } };
+    // 置く所：選んだブロックのいちばん下（その下の「引く」ブロックは、今までどおり合体した形を削る）
+    const last = pcs[pcs.length - 1], next = ps.flatMap(p => (p === last ? [nb] : pcs.includes(p) ? [] : [p]));
+    ps.splice(0, ps.length, ...next);
+    st.sel = ps.indexOf(nb); clearSel();
+    changed(true); flashBlock();
+    const nt = tris.length / 9;
+    ctx.note(`ブロック ${pcs.length} 個を 1 つの形「${nb.name}」に合体しました（三角形 ${nt.toLocaleString()} 個。重なった所の中の面は残っています）。右の欄の「合体を解く」か ↶ で戻せます${nt > 20000 ? '。三角形が多いので、機体ぜんぶの上限（30,000）に気を付けてください' : ''}`);
+  }
+  /** 合体した形 pc を、まとめる前のブロックに戻す（合体した後で変えた色の役・付く骨などは、戻したブロックにも入れる） */
+  function unfuse(pc) {
+    const F = pc.fusedFrom, ps = st.def.pieces, no = m => ctx.note(`合体を解けません：${m}`, true);
+    if (!F?.pieces?.length) return no('まとめる前のブロックが残っていません');
+    if (JSON.stringify(pc.tf) !== JSON.stringify(F.tf)) return no('合体した後で動かした・回した・大きさを変えた形は解けません（↶ 戻すで、合体の前に戻せます）');
+    if (pc.mirror || pc.mirrorZ || val(pc, 'arrayCount') > 1 || isSub(pc)) return no('合体した後でミラー・繰り返し・引くにした形は解けません（外してから解いてください）');
+    if (!pc.jt && JSON.stringify(pc.forms ?? null) !== JSON.stringify(F.pieces[0].forms ?? null)) return no('合体した後で形態の「ずらす・回す」を変えた形は解けません（元に戻してから解いてください）');
+    const now = fuseRest(pc), back = structuredClone(F.pieces);
+    back.forEach((b, k) => {
+      for (const key of Object.keys(fuseRest(b))) delete b[key];
+      Object.assign(b, structuredClone(now));
+      if (k) delete b.joint;   // （合体した後で付け根にしていたら、そのジョイントは 1 個めに）
+      if (pc.jt) delete b.forms;   // （つながっていれば、形態のずれは計算し直す）
+      if (pc.grp) b.grp = pc.grp; else delete b.grp;
+    });
+    const at = ps.indexOf(pc);
+    ps.splice(at, 1, ...back);
+    for (const b of back) b.name = uniqueName(b.name, b);
+    st.sel = at + back.length - 1; clearSel(); st.blocks = back.slice(0, -1).map(b => ps.indexOf(b));
+    changed(true); flashBlock();
+    ctx.note(`合体を解いて、ブロック ${back.length} 個に戻しました`);
+  }
+  /** いくつも選んだ時の「グループ・合体」の欄 */
+  function groupFuseHtml() {
+    const ps = st.def.pieces, ix = blocksOf(), g = ps[ix[0]]?.grp, whole = !!g && ix.every(i => ps[i].grp === g) && groupIx(ix[0]).length === ix.length;
+    return `<h2>グループ・合体</h2>
+      <div class="pebar">${whole ? `<button id="peUngroup" title="グループの印を外す（ブロックはそのまま）">グループ ${esc(g)} を解く</button>` : '<button id="peGroup" title="選んだブロックを 1 つのグループにする。どれかを押すと、グループのぜんぶが選ばれる（Alt を押しながら押すと、その 1 つだけ）">グループにする</button>'}<button id="peFuse" title="選んだブロック（足す物）を、1 つのブロック（合体した形）にする。重なった所の中の面は残る。「合体を解く」か ↶ で戻せる">1 つの形に合体</button></div>
+      <div class="hint">グループ：押すとグループのぜんぶが選ばれ、まとめて動かす・回す・大きさを変える・ジョイントにつなぐ（Alt を押しながら押すと、その 1 つだけ。Ctrl か Shift も一緒なら、その 1 つを選び足す）。合体：選んだブロックの形（ミラー・繰り返しの写しも）を三角形にして、1 つのブロックにまとめる。重なった所の中の面は残る。合体した形は角・面・断面では直せなくなるが、位置・回転・拡大・色の役・ミラー・形態・ジョイントは今までどおり。色の役・付く骨・はたらきなどがそろっている足すブロックだけ合体できる</div>`;
+  }
+  function wireGroupFuse() {
+    if ($('#peGroup')) $('#peGroup').onclick = makeGroup;
+    if ($('#peUngroup')) $('#peUngroup').onclick = () => { const g = st.def.pieces[st.sel]?.grp; ungroup(groupIx(st.sel), `グループ ${g} を解きました（ブロックはそのまま）`); };
+    if ($('#peFuse')) $('#peFuse').onclick = fuseBlocks;
   }
   /** pc と同じ「色の役」のブロック（足す物）をぜんぶ選ぶ（issue 1077）。add なら今の選びに足す。pc が最後に選んだ物（st.sel）になる */
   function selectSameRole(pc, add = false) {
@@ -666,6 +779,7 @@ export function initPartEdit(ctx) {
   const snapshot = () => JSON.stringify({ name: st.def.name, pieces: st.def.pieces });
   /** 操作が 1 つ終わった：元に戻すの 1 区切りにして、このブラウザにも保存する（閉じても、直したところまで残る） */
   function commit() {
+    tidyGroups();   // （1 個だけになったグループの印を外す：issue 1907）
     jointsSync();
     const s = snapshot();
     if (st.hist[st.hpos]?.s === s) { st.hist[st.hpos].sel = st.sel; return; }
@@ -711,9 +825,9 @@ export function initPartEdit(ctx) {
     const sb = block(), srt = sb && jointable(sb) ? jointRoot(d.pieces, sb) : null, rowMk = jointRowMarks(d.pieces, sb, srt ? shownJ(sb, srt) : null);
     E.left.innerHTML = `
       <h2>ブロック <i style="font-style:normal;font-weight:400">${d.pieces.length} 個</i></h2>
-      <div class="pelist">${d.pieces.map((p, i) => `<div data-i="${i}" class="${blocksOf().includes(i) ? 'sel' : ''}"${rowMk.has(p) ? ` style="box-shadow:inset 4px 0 0 ${rowMk.get(p)}"` : ''}><span class="bd ${isSub(p) ? 'sub' : ''}" ${p.blockout ? 'style="background:#7fbfff" title="あたり（下書き）"' : ''}>${p.blockout ? 'あ' : isSub(p) ? '−' : '+'}</span>${isSub(p) ? '' : `<span class="sw" style="background:${ctx.colorOf(p, d)}"></span>`}<span class="nm">${esc(p.name)}</span><span class="mk">${p.mirror ? '⇋' : ''}${val(p, 'arrayCount') > 1 ? ` ×${val(p, 'arrayCount')}` : ''}${jointsOn(p).length ? ` ⚙${jointsOn(p).map(j => esc(j.id)).join('・')}` : ''}${p.jt ? ` ↳${esc(p.jt)}` : ''}</span></div>`).join('')}</div>
+      <div class="pelist">${d.pieces.map((p, i) => `<div data-i="${i}" class="${blocksOf().includes(i) ? 'sel' : ''}"${rowMk.has(p) ? ` style="box-shadow:inset 4px 0 0 ${rowMk.get(p)}"` : ''}><span class="bd ${isSub(p) ? 'sub' : ''}" ${p.blockout ? 'style="background:#7fbfff" title="あたり（下書き）"' : ''}>${p.blockout ? 'あ' : isSub(p) ? '−' : '+'}</span>${isSub(p) ? '' : `<span class="sw" style="background:${ctx.colorOf(p, d)}"></span>`}<span class="nm">${esc(p.name)}</span><span class="mk">${p.mirror ? '⇋' : ''}${val(p, 'arrayCount') > 1 ? ` ×${val(p, 'arrayCount')}` : ''}${jointsOn(p).length ? ` ⚙${jointsOn(p).map(j => esc(j.id)).join('・')}` : ''}${p.jt ? ` ↳${esc(p.jt)}` : ''}${p.grp ? ` ▣${esc(p.grp)}` : ''}${kindOf(p) === 'fused' ? ' ◆' : ''}</span></div>`).join('')}</div>
       <div class="pebar"><button id="peUp" title="一覧の上へ">↑</button><button id="peDown" title="一覧の下へ">↓</button><button id="peDup" title="同じブロックをもう 1 つ（Ctrl+D）">複製</button><button id="peMir" title="左右（x）を反転した写しを足す">反転の複製</button><button id="peDel" title="選んだブロックを消す（Delete）">消す</button></div>
-      <div class="hint">「−」は引くブロック：自分より上に並ぶブロックを削る。Ctrl か Shift を押しながら押すと、いくつも選べる</div>
+      <div class="hint">「−」は引くブロック：自分より上に並ぶブロックを削る。Ctrl か Shift を押しながら押すと、いくつも選べる。▣ はグループ（押すとグループのぜんぶを選ぶ。Alt を押しながらで 1 つだけ）、◆ は合体した形</div>
       <h2>ブロックを足す</h2>
       ${GROUPS.map(([title, names, how]) => `<div class="hint">${title}</div><div class="pegrid">${(how === 'shape' && names[0] === '面取り箱' && st.def.free ? ['あたり箱', ...names] : names).map(k => `<button data-${how === 'prim' ? 'prim' : how === 'loft' ? 'loft' : how === 'bellows' ? 'bellows' : 'shape'}="${k}" class="${SHAPES[k]?.op === 'sub' || k === '箱で削る' ? 'subp' : ''}">${k}</button>`).join('')}</div>`).join('')}
       <div class="hint">足した形は、選んでいるブロックに合わせた大きさで出る。削る形は、選んでいるブロックの前の面に埋めて出る</div>
@@ -723,7 +837,7 @@ export function initPartEdit(ctx) {
       $('#peRecat').onclick = () => recat(false);
       $('#peSplit').onclick = () => recat(true);
     }
-    for (const el of E.left.querySelectorAll('[data-i]')) el.onclick = e => chooseBlock(+el.dataset.i, e.ctrlKey || e.shiftKey || e.metaKey);
+    for (const el of E.left.querySelectorAll('[data-i]')) el.onclick = e => chooseBlock(+el.dataset.i, e.ctrlKey || e.shiftKey || e.metaKey, e.altKey);
     for (const el of E.left.querySelectorAll('[data-prim]')) el.onclick = () => addPrim(el.dataset.prim);
     for (const el of E.left.querySelectorAll('[data-loft]')) el.onclick = () => addLoft(el.dataset.loft);
     for (const el of E.left.querySelectorAll('[data-bellows]')) el.onclick = () => addBellows(el.dataset.bellows);
@@ -1012,6 +1126,8 @@ export function initPartEdit(ctx) {
         <div class="hint">選んだブロック（青い枠）を、まとめてつまみで動かす（W）・回す（E）・大きさを変える（R）。つまみは選んだブロックぜんぶの真ん中、向きは左右・上下・前後。Ctrl か Shift を押しながら押す（3D でも左の一覧でも）と、選び足す・外す。1 つだけ押すと、そのブロックだけを選ぶ</div>
         <div class="pebar"><button id="peBlocksDel" title="選んだブロックをぜんぶ消す（Delete）">選んだ ${nBlocks} 個を消す</button></div>`;
       $('#peBlocksDel').onclick = removeBlock;
+      // グループにする・合体（issue 1907）
+      E.right.insertAdjacentHTML('beforeend', groupFuseHtml()); wireGroupFuse();
       // ジョイントを作る・足す（issue 1293）：最後に選んだブロックが付け根
       E.right.insertAdjacentHTML('beforeend', jointMakeHtml()); wireJointMake();
       // 形態：選んだブロック（足す物だけ）に、まとめて同じように掛ける（issue #811）
@@ -1071,6 +1187,8 @@ export function initPartEdit(ctx) {
       ${sub ? '' : free ? `<div class="row"><label>色の役</label><select id="peFreeRole">${freeRoleRows(pc)}</select></div>` + (freeRoleOf(pc) !== 'keep' ? `<div class="hint">色は機体の塗りの「${ROLE_LABEL[freeRoleOf(pc)]}」の色（塗りの欄で変えると、このブロックも変わる）。ブロックの色・陣営色で塗るは「塗らない」を選んだ時に使う</div>` : `<div class="row"><label>色</label><input type="color" id="peColor" value="${/^#[0-9a-f]{6}$/i.test(pc.color ?? '') ? pc.color : '#c3c9d2'}" style="width:48px;height:24px;padding:0"><label class="chk" style="width:auto;flex:1"><input type="checkbox" id="peTeam" ${pc.team ? 'checked' : ''}>陣営色で塗る</label></div><div class="hint">色の役（主装甲・副装甲など）を選ぶと、このブロックは機体の塗りの色になる（塗りの欄で変えると付いて変わる）</div>`)
         : `<div class="row"><label>色の役</label><select id="peRole">${roleRows(pc, d)}</select></div>`}
       ${sub ? '' : `<div class="pebar"><button id="peSameRole" class="small" title="このパーツの中で、「${esc(roleLabel(roleNow(pc, d)))}」のブロック（足す物）をぜんぶ選び、色の役をまとめて替えられるようにする。Ctrl か Shift を押しながら押すと、選び足す（issue 1077）">「${esc(roleLabel(roleNow(pc, d)))}」をぜんぶ選ぶ</button></div>`}`);
+    // グループの 1 つ（issue 1907）：Alt を押しながら押して 1 つだけ選んだ時
+    if (pc.grp) html.push(`<div class="pebar"><span class="hint" style="flex:1">グループ ${esc(pc.grp)}（${groupIx(st.sel).length} 個）の 1 つ</span><button id="peGrpAll" class="small" title="このグループのブロックをぜんぶ選ぶ">グループを選ぶ</button><button id="peGrpOut" class="small" title="このブロックだけ、グループの印を外す">グループから外す</button></div>`);
     // 位置と大きさ
     html.push('<h2>位置と大きさ</h2>');
     if (hullEdit(pc)) {
@@ -1164,6 +1282,10 @@ export function initPartEdit(ctx) {
         '<h2>分割</h2>', slider('まわり', 'segments', 3, 64, 1), slider('断面の間', 'steps', 1, 12, 1),
         `<div class="hint">高さの範囲 ${fmt(shown[0]?.y ?? 0)} 〜 ${fmt(shown[shown.length - 1]?.y ?? 0)}。向きを変えるには上の「回転」で</div>`,
         '<div class="pebar"><button id="peToHull" title="この形の外側を、角と面を動かせる形（凸）に変える。へこみは埋まり、断面の設定は使えなくなる">角と面を動かせる形に変える</button></div>');
+    } else if (kind === 'fused') {   // 合体した形（issue 1907）
+      const F = pc.fusedFrom;
+      html.push(`<h2>合体した形</h2><div class="hint">ブロック ${F?.pieces?.length ?? '?'} 個を合体した形（三角形 ${((pc.tris?.length ?? 0) / 9).toLocaleString()} 個。重なった所の中の面は残っている）。形そのもの（角・面・断面）は直せない。位置・回転・拡大・色の役・ミラー・形態・ジョイントは、ほかのブロックと同じに使える</div>`,
+        F?.pieces?.length ? `<div class="pebar"><button id="peUnfuse" title="まとめる前のブロックに戻す（合体した後で動かした・回した・大きさを変えた形は戻せない。その時は ↶ で）">合体を解く（${F.pieces.length} 個のブロックに戻す）</button></div>` : '');
     } else {
       const ex = kind === 'extrude';
       if (ex) {
@@ -1288,6 +1410,9 @@ export function initPartEdit(ctx) {
     // ---- つなぐ ----
     $('#peBlockName').oninput = e => { if (e.target.value) pc.name = uniqueName(e.target.value, pc); };
     $('#peBlockName').onchange = () => { commit(); renderLeft(); };
+    if ($('#peUnfuse')) $('#peUnfuse').onclick = () => unfuse(pc);
+    if ($('#peGrpAll')) $('#peGrpAll').onclick = () => chooseBlock(st.sel, false);
+    if ($('#peGrpOut')) $('#peGrpOut').onclick = () => ungroup([st.sel], `「${pc.name}」をグループから外しました`);
     for (const el of E.right.querySelectorAll('[data-op]')) el.onclick = () => { if ((el.dataset.op === 'sub') === sub) return; if (el.dataset.op === 'sub') { if (d.pieces.filter(p => !isSub(p)).length <= 1) { ctx.note('足すブロックが 1 個も残らなくなります', true); return; } pc.op = 'sub'; } else delete pc.op; changed(true); };
     if ($('#peColor')) { $('#peColor').oninput = e => { pc.color = e.target.value; ctx.repaint(); dimOthers(); }; $('#peColor').onchange = () => { commit(); renderLeft(); }; $('#peTeam').onchange = e => { pc.team = e.target.checked; commit(); }; }
     if ($('#peFreeRole')) $('#peFreeRole').onchange = e => { setFreeRole(pc, e.target.value); ctx.rebuild(); dimOthers(); commit(); renderLeft(); renderRight(); };
@@ -1618,6 +1743,7 @@ export function initPartEdit(ctx) {
     //  「複製したブロックなどが元のブロックと位置がズレて配置されます」「位置をズレずに複製するようにしてほしい」］。選ばれるのは写しの方）
     const c = structuredClone(pc);
     delete c.joint; delete c.jt;   // （写しはジョイントを外し、形態のずれだけ残す：issue 1293。機体の「反対側にも」と同じ）
+    delete c.grp;   // （写しはグループに入れない：issue 1907）
     c.name = uniqueName(pc.name + (mirror ? '（反転）' : '（写し）'));
     if (hullEdit(pc)) { if (mirror) { c.planes = pc.planes.map(p => [-p[0], p[1], p[2], p[3]]); if (c.smoothF) c.smoothF = c.smoothF.map(n => [-n[0], n[1], n[2]]); if (c.smoothE) c.smoothE = c.smoothE.map(e => e.map(n => [-n[0], n[1], n[2]])); } }
     else if (mirror) c.tf = { p: [-pc.tf.p[0], pc.tf.p[1], pc.tf.p[2]], r: [pc.tf.r[0], -pc.tf.r[1], -pc.tf.r[2]], s: [-pc.tf.s[0], pc.tf.s[1], pc.tf.s[2]], ...(pc.tf.pre ? { pre: pc.tf.pre.slice() } : {}) };   // （左右の反転は左から掛かるので、pre はそのまま）
@@ -1837,7 +1963,7 @@ export function initPartEdit(ctx) {
 
   // ---- 3D の操作（v2.js から呼ばれる） ----
   /** クリック：角の印 → 角を選ぶ。面を選ぶ動きなら面。それ以外はブロックを選ぶ。add（Ctrl・Shift を押しながら）：角・辺・面を選び足す・外す（issue #242） */
-  function pick(ndc, add = false) {
+  function pick(ndc, add = false, one = false) {
     ray.setFromCamera(ndc, camera);
     holder.updateMatrixWorld(true);   // （作り直したばかりの角の丸は、描くまで大きさが位置の行列に入っていない：続けて押すと、ほかの丸に当たる）
     if (st.mode === 'corner' && st.handles.length) {
@@ -1864,7 +1990,7 @@ export function initPartEdit(ctx) {
       if (best >= 0) choose(best, add);
       return;
     }
-    if (st.mode === 'block') chooseBlock(i, add); else selectBlock(i);
+    if (st.mode === 'block') chooseBlock(i, add, one); else selectBlock(i);
   }
   /** つまみを動かしている間 */
   function onGizmoChange() {

@@ -903,7 +903,7 @@ canvas.addEventListener('pointerup', e => {
   downAt = null;
   const r = canvas.getBoundingClientRect();
   const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  if (PE.active()) { PE.pick(ndc, e.ctrlKey || e.shiftKey || e.metaKey); return; }   // パーツを直している間は、ブロック・角・辺・面を選ぶ（Ctrl・Shift で選び足す）
+  if (PE.active()) { PE.pick(ndc, e.ctrlKey || e.shiftKey || e.metaKey, e.altKey); return; }   // パーツを直している間は、ブロック・角・辺・面を選ぶ（Ctrl・Shift で選び足す。Alt：グループでもその 1 つだけ、issue 1907）
   if (decalWait) { placeDecal(ndc); return; }   // デカールを貼る面を待っている（issue 1751）
   const i = hitAt(ndc);
   if (e.altKey) selectOne(i); else select(i, e.ctrlKey || e.shiftKey || e.metaKey);   // Ctrl・Shift で選び足す・外す。Alt はグループの中の 1 つだけ
@@ -4506,7 +4506,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '01c1a8a';
+const BUILD = '1ae6901';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

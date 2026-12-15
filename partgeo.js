@@ -21,6 +21,9 @@
 //           受け・輪・受けを 1 本のつながった管として回す（三角形の数：輪の数 × ringSteps × segments × 2 ほど。ゲームの近距離の上限は機体ぜんぶで 30,000）
 //           blendTo：曲がる蛇腹（ひじ・ひざ・足首をまたぐ）。根元はブロックの骨、先は blendTo の骨（'fore' 前腕・'shin' すね・'foot' 足）。
 //           書き出しで頂点ごとに、根元から先へ割合を移す（blendOf）。その骨はこの蛇腹の真ん中で回る
+//   fused   合体した形：パーツエディタでいくつものブロックを 1 つにまとめた形（issue 1907、ポッチャさん 2026-12-15 #色々なツールへの要望「複数のブロックを結合できる機能が欲しい」）。
+//           tris・nors = 三角形そのもの（ブロックの座標、9 個の数で 1 つ。置き方 tf を掛ける前）。重なった所の中の面は残る（消さない）。
+//           fid = 形の印（tris は作った後に変えないので、形が変わったかはこの印で見る）。fusedFrom = { pieces: まとめる前のブロック, tf: 作った時の置き方 }（「合体を解く」用）
 // どの種類にも：
 //   op      'add'（足す）か 'sub'（引く：同じパーツの中で、自分より上に並ぶブロックを削る）
 //   cg      削る相手の組（文字。「1 つに統合」が付ける、issue 1433）。組のある「引く」は、上に並ぶブロックのうち、同じ組か、その下の組
@@ -72,7 +75,7 @@ function toCreasedNormals(geo, crease) {
   g.setAttribute('normal', new THREE.BufferAttribute(out, 3));
   return g;
 }
-export const KIND_LABEL = { hull: '面で囲った形', extrude: '押し出し', lathe: '回転体', loft: '断面をつなぐ形', bellows: '蛇腹' };
+export const KIND_LABEL = { hull: '面で囲った形', extrude: '押し出し', lathe: '回転体', loft: '断面をつなぐ形', bellows: '蛇腹', fused: '合体した形' };
 /** ブロックの設定の既定値（持っていない項目はこれ） */
 export const BLOCK0 = { op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, arrayStep: [0, 0.05, 0], bevel: 0, bevelSegs: 1, corner: 0, cornerSegs: 1, taper: 1, tiltY: 0, ridge: 0, arc: 0, arcC: 0, depth: 0.1, segments: 24, steps: 4, side: null, top: null,
   rings: 10, rOut: 0.05, rIn: 0.04, len: 0.15, bend: 0, bendDir: 0, ringN: 2, ringSteps: 3, capA: 0, capB: 0, capR: 1.12, blendTo: null };
@@ -404,7 +407,12 @@ function baseGeo(pc, lod = 0, { raw = false, dx = 0 } = {}) {
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(0), 3));
     return g;
   }
-  if (kind === 'hull') {
+  if (kind === 'fused') {   // 合体した形：作った時の三角形そのまま（遠くの LOD も同じ）
+    g = new THREE.BufferGeometry();
+    const t = pc.tris ?? [];
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(t), 3));
+    if (pc.nors?.length === t.length) g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(pc.nors), 3)); else g.computeVertexNormals();
+  } else if (kind === 'hull') {
     // 滑らかな陰の印（smoothF・smoothE、issue 1750）：選んだ面・辺だけ法線をならす（角度でつなぐ smooth がある時はそちら）
     const h = buildHull(pc.planes ?? [], { bevel: lod ? 0 : fine(pc, 'bevel'), bevelSegs: capOf(pc, 'bevelSegs', 4), reach: hullReach(pc.planes ?? []), marks: !lod && !(pc.smooth > 0) && hasSmoothMarks(pc) ? pc : null });
     g = new THREE.BufferGeometry();
@@ -602,7 +610,7 @@ function merge(geos, keep = false) {
 }
 
 // ---- できあがりの形（削った後）。ブロックごとに覚えておき、設定が変わったら作り直す ----
-const shapeKey = pc => JSON.stringify([kindOf(pc), pc.planes, pc.pts, pc.depth, pc.bevel, pc.bevelSegs, pc.corner, pc.cornerSegs, pc.taper, pc.tiltY, pc.ridge, pc.arc, pc.arcC, pc.segments, pc.secs, pc.steps, pc.rings, pc.rOut, pc.rIn, pc.len, pc.bend, pc.bendDir, pc.ringN, pc.ringSteps, pc.capA, pc.capB, pc.capR, pc.side, pc.top, pc.tf, pc.mirror, pc.mirrorZ, pc.arrayCount, pc.arrayStep, pc.pos, pc.smooth, pc.smoothF, pc.smoothE]);   // （smooth・smoothF・smoothE：陰の付け方も形のうち。issue 1750）
+const shapeKey = pc => JSON.stringify([kindOf(pc), pc.planes, pc.pts, pc.depth, pc.bevel, pc.bevelSegs, pc.corner, pc.cornerSegs, pc.taper, pc.tiltY, pc.ridge, pc.arc, pc.arcC, pc.segments, pc.secs, pc.steps, pc.rings, pc.rOut, pc.rIn, pc.len, pc.bend, pc.bendDir, pc.ringN, pc.ringSteps, pc.capA, pc.capB, pc.capR, pc.side, pc.top, pc.tf, pc.mirror, pc.mirrorZ, pc.arrayCount, pc.arrayStep, pc.pos, pc.smooth, pc.smoothF, pc.smoothE, pc.fid]);   // （smooth・smoothF・smoothE：陰の付け方も形のうち。issue 1750。fid：合体した形の三角形の印、issue 1907）
 const FINAL = new WeakMap();   // ブロック → { key, geo }
 const STALE = new Set();       // 作り直して要らなくなった形（画面が付け替えた後で捨てる）
 /** 作り直す前の形を捨てる（置いてあるメッシュを新しい形に付け替えた後で呼ぶ） */
