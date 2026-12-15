@@ -361,21 +361,38 @@ export function initPartEdit(ctx) {
   // ---- 枠・影・つまみ ----
   function clearHelpers() {
     gizmo.detach();
+    dropOutline();
     for (const o of [...holder.children]) { holder.remove(o); if (o.userData.own) o.geometry?.dispose(); }
-    outline = null;
     if (st) { st.handles = []; st.helper = null; st.multi = null; st.ghosts = new Map(); }
   }
   const moved = (g, p) => g.translate(p[0], p[1], p[2]);
   /** 選んだブロック（いくつも選んでいれば、そのどれも）の枠 */
+  // 枠はブロックごとの線で、描かれたブロックの今の形態の置き方（placeNow）に付いて行く（issue 1904、もちゅなさん 2026-12-15「形態１でジョイントも初期値なのに
+  // オブジェクトがずれて表示されています」：前は形態 1 の形の所に 1 本の線で描き、形態 2 のずらす・回す・ジョイントで開いた蓋を選ぶと、枠だけ閉じた所に残った）。
+  // つまみ・角の印は前のまま形態 1 の形の所（形を直すのは形態 1 の形）
   function drawOutline() {
-    if (outline) { holder.remove(outline); outline.geometry.dispose(); outline = null; }
+    dropOutline();
     const pcs = blocksOf().map(i => st.def.pieces[i]);
     if (!pcs.length) return;
-    const pos = [];
-    for (const pc of pcs) { const g = moved(soloGeo(pc), posOf(pc)), e = new THREE.EdgesGeometry(g, 20); pos.push(...e.attributes.position.array); e.dispose(); g.dispose(); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    outline = new THREE.LineSegments(g, outlineMat); outline.renderOrder = 9; outline.userData.own = true;
+    outline = new THREE.Group();
+    for (const pc of pcs) {
+      const g = moved(soloGeo(pc), posOf(pc)), e = new THREE.EdgesGeometry(g, 20); g.dispose();
+      const l = new THREE.LineSegments(e, outlineMat); l.renderOrder = 9; l.matrixAutoUpdate = false; l.userData.pc = pc;
+      outline.add(l);
+    }
     holder.add(outline);
+    outlineTick();
+  }
+  function dropOutline() {
+    if (!outline) return;
+    holder.remove(outline);
+    for (const l of outline.children) l.geometry.dispose();
+    outline = null;
+  }
+  /** 枠の線を、ブロックの今の形態の置き方へ（形態の移る途中・「変形の途中」のつまみでも付いて行く。毎コマ tick から） */
+  function outlineTick() {
+    if (!outline) return;
+    for (const l of outline.children) { l.matrix.copy(placeNow(l.userData.pc)); l.matrixWorldNeedsUpdate = true; }
   }
   /** 引くブロックの影（赤く薄い形）。見せる設定のときと、選んでいるとき */
   function drawGhost(pc) {
@@ -1456,7 +1473,8 @@ export function initPartEdit(ctx) {
     const ins = instance(); let m = null;
     if (ins?.group) for (const t of [ins.group, ...ins.group.userData.extra.values()]) t.traverse(o => { if (!m && o.isMesh && o.userData.pc === p && !(o.userData.inst > 0)) m = o; });
     if (!m?.userData.fb || !m.userData.formed) return new THREE.Matrix4();
-    const fb = m.userData.fb; m.updateMatrix();
+    // （画面で見た回し方で置いたメッシュ（v2-forms.js showForms の formSeen）は行列をじかに持つ：位置・向き・拡大から作り直さない）
+    const fb = m.userData.fb; if (m.matrixAutoUpdate) m.updateMatrix();
     return m.matrix.clone().multiply(new THREE.Matrix4().compose(fb.p, fb.q, fb.s).invert());
   }
   /** 付け根 rt のジョイント j の軸の点（パーツの座標、今の形態） */
@@ -1478,7 +1496,7 @@ export function initPartEdit(ctx) {
   }
   function tick(now = performance.now()) {
     sizeHandles();
-    if (st) jointMarkTick(); else jMark.visible = jLinks.visible = false;
+    if (st) { jointMarkTick(); outlineTick(); } else jMark.visible = jLinks.visible = false;
     if (!fl) return;
     const t = (now - fl.t0) / 900;
     if (t >= 1) endFlash(); else flashMat.opacity = 0.55 * Math.abs(Math.sin(t * Math.PI * 2));
