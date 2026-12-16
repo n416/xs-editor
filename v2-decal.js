@@ -8,6 +8,7 @@
 // 形は three の DecalGeometry（面へ投影した薄い形）を、貼った点の近くの部品の形から作る。光らない・当たり判定なし・押せない（押すと下のパーツ）。
 import * as THREE from 'three';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const DECAL_PX = 256;          // 画像の長い辺の上限（px）[独自：要望「画像の解像度に上限を設ける」]
 export const DECAL_MAX = 32;          // 1 つの機体に貼れる数 [独自]
@@ -133,7 +134,7 @@ function frontOnly(geo, nW) {
   geo.dispose();
   return out;
 }
-/** 1 枚のデカールを、その入れ物の中の部品の面に作る。部品の入れ物（蝶番など）ごとに 1 つのメッシュ。作れた数を返す */
+/** 1 枚のデカールを、その入れ物の中の部品の面に作る。部品の入れ物（蝶番など）ごとに 1 つのメッシュ（部品ごとの形はつないで 1 回で描く）。作れた数を返す */
 function buildOne(d, holder) {
   const W = holder.matrixWorld;
   const pW = new THREE.Vector3(...d.p).applyMatrix4(W), nW = new THREE.Vector3(...d.n).transformDirection(W);
@@ -164,8 +165,10 @@ function buildOne(d, holder) {
   let n = 0;
   for (const [par, gs] of byParent) {
     const inv = new THREE.Matrix4().copy(par.matrixWorld).invert();
-    for (const g of gs) {
-      g.applyMatrix4(inv);
+    for (const g0 of gs) g0.applyMatrix4(inv);
+    const one = gs.length > 1 ? mergeGeometries(gs) : gs[0];
+    if (one !== gs[0] && one) for (const g0 of gs) g0.dispose();
+    for (const g of one ? [one] : gs) {
       const m = new THREE.Mesh(g, matOf(tex));
       m.raycast = () => {};   // （押すと下のパーツ）
       Object.assign(m.userData, { decal: true, noHit: true });
@@ -190,3 +193,69 @@ export function buildDecals(items, groups, root) {
 }
 /** 見せる・隠す（みんなの機体の小さな絵には写さない） */
 export function hideDecals(on) { hidden = !!on; for (const m of made) m.visible = !hidden; }
+
+// ---- まとめる（依頼主 2026-12-16「ゲームに出せるのは4枚にしなよ」「複数を1枚にまとめる機能は、エディタ自体に実装すべきでしょ」）----
+// エディタでは何枚でも貼れる（DECAL_MAX）。ゲームに出せるのは 1 機体 GAME_DECAL_MAX 枚まで：多い時は、同じパーツに貼った何枚かを、
+// その並びのまま 1 枚の画像デカールに描き直す（1 枚 = ゲームで 1 回の描画・1 つの絵）。
+export const GAME_DECAL_MAX = 4;      // ゲームに出せる数（1 つの機体）[依頼主 2026-12-16]
+export const MERGE_PX = 1024;         // まとめた画像の長い辺の上限（px）[独自：元の細かさを保ち、保存の大きさに収まる所]
+const MERGE_TILT = 60;                // まとめられる面の向きの開き（度）：これより違う向きの面どうしは、1 枚の投影では写らない [独自]
+
+/** 面の向き n（入れ物の座標）と角度 rot の時の、デカールの横（x）と縦（y）：buildOne の lookAt と同じ決め方 */
+function axesOf(n, rot) {
+  const z = n.clone().normalize(), up = new THREE.Vector3(0, 1, 0);
+  if (Math.abs(up.dot(z)) > 0.98) up.set(0, 0, -1);
+  const x = new THREE.Vector3().crossVectors(up, z).normalize(), y = new THREE.Vector3().crossVectors(z, x);
+  const a = (rot ?? 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  return { x: x.clone().multiplyScalar(c).addScaledVector(y, s), y: x.multiplyScalar(-s).addScaledVector(y, c) };
+}
+/** デカールの元の絵（canvas か読み終えた Image）と縦横の px */
+async function sourceOf(d) {
+  if (d.kind !== 'img') { const cv = textCanvas(d); return { src: cv, iw: cv.width, ih: cv.height }; }
+  const img = new Image();
+  await new Promise((ok, ng) => { img.onload = ok; img.onerror = () => ng(new Error('画像を読めませんでした')); img.src = d.img; });
+  return { src: img, iw: img.naturalWidth, ih: img.naturalHeight };
+}
+/** 同じパーツ・同じ入れ物に貼った何枚か（並びの順に下から上へ重ねる）を、見た目のまま 1 枚の画像デカールにする → { d } か { error } */
+export async function mergeDecals(list) {
+  if (list.length < 2) return { error: '2 枚以上選んでください' };
+  const on = list[0].on ?? 'main';
+  if (list.some(d => (d.on ?? 'main') !== on || !d.p || !d.n)) return { error: '同じパーツの、同じ動く所（骨）に貼ったものだけまとめられます' };
+  const nAvg = new THREE.Vector3(), c = new THREE.Vector3();
+  for (const d of list) { nAvg.add(new THREE.Vector3(...d.n).normalize()); c.add(new THREE.Vector3(...d.p)); }
+  if (nAvg.lengthSq() < 1e-6) return { error: '向きが逆の面どうしはまとめられません' };
+  nAvg.normalize(); c.multiplyScalar(1 / list.length);
+  const cosMax = Math.cos(MERGE_TILT * Math.PI / 180);
+  if (list.some(d => new THREE.Vector3(...d.n).normalize().dot(nAvg) < cosMax)) return { error: `向きが ${MERGE_TILT}° より違う面のデカールは、1 枚にまとめられません（同じ向きの面のものを選んでください）` };
+  const { x: U, y: V } = axesOf(nAvg, 0);
+  // 1 枚ずつ：元の絵・平面の上の中心と横・縦の向き・幅と高さ
+  const parts = [];
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity, dens = 0;
+  for (const d of list) {
+    const s = await sourceOf(d), ax = axesOf(new THREE.Vector3(...d.n), d.rot ?? 0);
+    const w = Math.max(0.005, d.size ?? 0.12), aspect = d.kind === 'img' ? (d.w || 1) / (d.h || 1) : s.iw / s.ih, h = w / aspect;
+    const q = new THREE.Vector3(...d.p).sub(c);
+    const P = [q.dot(U), q.dot(V)], X = [ax.x.dot(U), ax.x.dot(V)], Y = [ax.y.dot(U), ax.y.dot(V)];
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const u = P[0] + sx * w / 2 * X[0] + sy * h / 2 * Y[0], v = P[1] + sx * w / 2 * X[1] + sy * h / 2 * Y[1];
+      minU = Math.min(minU, u); maxU = Math.max(maxU, u); minV = Math.min(minV, v); maxV = Math.max(maxV, v);
+    }
+    dens = Math.max(dens, s.iw / w);
+    parts.push({ ...s, w, h, P, X, Y });
+  }
+  const spanU = maxU - minU, spanV = maxV - minV, k = Math.min(dens, MERGE_PX / Math.max(spanU, spanV));
+  const cw = Math.max(1, Math.round(spanU * k)), ch = Math.max(1, Math.round(spanV * k));
+  const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+  const g = cv.getContext('2d'), sx = cw / spanU, sy = ch / spanV;
+  g.imageSmoothingQuality = 'high';
+  for (const p of parts) {
+    // 絵の px (ix, iy) → デカールの上の (x, y) = (-w/2 + ix·w/iw, h/2 - iy·h/ih) → 平面 (u, v) → まとめた絵の px (cx, cy) = ((u - minU)·sx, (maxV - v)·sy)
+    const kx = p.w / p.iw, ky = p.h / p.ih, x0 = -p.w / 2, y0 = p.h / 2;
+    g.setTransform(sx * kx * p.X[0], -sy * kx * p.X[1], -sx * ky * p.Y[0], sy * ky * p.Y[1],
+      sx * (p.P[0] + x0 * p.X[0] + y0 * p.Y[0] - minU), sy * (maxV - (p.P[1] + x0 * p.X[1] + y0 * p.Y[1])));
+    g.drawImage(p.src, 0, 0);
+  }
+  const mid = c.clone().addScaledVector(U, (minU + maxU) / 2).addScaledVector(V, (minV + maxV) / 2);
+  const r = v => Math.round(v * 1e5) / 1e5;
+  return { d: { kind: 'img', img: cv.toDataURL('image/png'), w: cw, h: ch, size: r(spanU), rot: 0, on, p: mid.toArray().map(r), n: nAvg.toArray().map(r), merged: list.length } };
+}

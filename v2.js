@@ -29,7 +29,7 @@ import { stampFrom, joinOrigins, setOrigins, makersOf, originLines, isLegacy, sa
 import { PART_RECIPES, keptPieces, recipeText, canAsk, SLOT_WORD, HEAD_WHOLE, headWholeText } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
-import { FONTS as DECAL_FONTS, DECAL_MAX, DECAL_BYTES, DECAL_TEXT_MAX, newText as newDecalText, readImage as readDecalImage, decalLoad, holderOfHit, spotOf, buildDecals, clearDecals, hideDecals } from './v2-decal.js';
+import { FONTS as DECAL_FONTS, DECAL_MAX, DECAL_BYTES, DECAL_TEXT_MAX, newText as newDecalText, readImage as readDecalImage, decalLoad, holderOfHit, spotOf, buildDecals, clearDecals, hideDecals, mergeDecals, GAME_DECAL_MAX } from './v2-decal.js';
 import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBase, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, hasSysPurgeBlock, sysPurgedDoc, SYS_KINDS, hasForm1, hasForm1Hide, HIDE_S, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, formWhenNOf, setFormWhenN, gameForms, needsFormMerge, mergeGameForms, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes, repackGlb } from './v2-weld.js';
@@ -1427,7 +1427,8 @@ $('#fRoman').onchange = () => {
 // 「文字を貼る」「画像を貼る」を押してから 3D の面を押すと、押したパーツ（item.decals）に貼る。欄で文字・書体・色・大きさ・角度、貼り直す・複製・消す。
 // 今はエディタの中だけの見た目（ゲーム用の書き出し・みんなの機体には入らない）
 var decalWait = null;   // （var：ほかの所から先に呼ばれても困らないように）面を押すのを待っている：{ add: 新しいデカール } か { move: 貼り直すデカール }
-var decalSel = { it: null, k: -1 };   // 欄に出しているデカール（置いたパーツと、その何番目か）
+var decalSel = { it: null, k: -1 };
+var decalPick = new Set();   // 一覧でチェックした（まとめる）デカール   // 欄に出しているデカール（置いたパーツと、その何番目か）
 $('#fDecalFont').innerHTML = DECAL_FONTS.map(([v, l]) => `<option value='${v}'>${l}</option>`).join('');
 const decalNow = () => (decalSel.it && decalSel.it === items[selected] ? decalSel.it.decals?.[decalSel.k] ?? null : null);
 function waitDecal(w, msg) {
@@ -1468,16 +1469,24 @@ function fillDecal() {
   if (!box || !decalSel) return;
   box.hidden = !it || picked.length > 1;
   if (!it) return;
-  if (decalSel.it !== it) decalSel = { it, k: it.decals?.length ? 0 : -1 };
+  if (decalSel.it !== it) { decalSel = { it, k: it.decals?.length ? 0 : -1 }; decalPick = new Set(); }
+  for (const d of [...decalPick]) if (!it.decals?.includes(d)) decalPick.delete(d);
   const list = $('#decalList'); list.innerHTML = '';
   list.hidden = !it.decals?.length;
   (it.decals ?? []).forEach((d, k) => {
     const r = document.createElement('div'); r.className = k === decalSel.k ? 'sel' : '';
-    const sp = document.createElement('span'); sp.textContent = `${k + 1}. ${d.kind === 'img' ? `画像（${d.w}×${d.h}）` : `文字「${d.text}」`}`;
-    r.appendChild(sp);
+    const ck = document.createElement('input'); ck.type = 'checkbox'; ck.checked = decalPick.has(d); ck.title = 'まとめる物に選ぶ';
+    ck.onclick = e => { e.stopPropagation(); if (ck.checked) decalPick.add(d); else decalPick.delete(d); fillDecal(); };
+    const sp = document.createElement('span'); sp.textContent = `${k + 1}. ${d.kind === 'img' ? `${d.merged ? `まとめた ${d.merged} 枚` : '画像'}（${d.w}×${d.h}）` : `文字「${d.text}」`}`;
+    r.appendChild(ck); r.appendChild(sp);
     r.onclick = () => { decalSel = { it, k }; fillDecal(); };
     list.appendChild(r);
   });
+  $('#decalMergeBar').hidden = (it.decals?.length ?? 0) < 2;
+  $('#bDecalMerge').disabled = decalPick.size < 2;
+  const n = decalLoad(kept()).n, gm = $('#decalGame');
+  gm.textContent = `ゲームに出せるのは 1 機体 ${GAME_DECAL_MAX} 枚まで（今 ${n} 枚）${n > GAME_DECAL_MAX ? '。多すぎます：同じ向きの面のものをチェックして「1 枚にまとめる」' : ''}`;
+  gm.style.color = n > GAME_DECAL_MAX ? '#f66' : '';
   const d = decalNow();
   $('#decalEdit').hidden = !d;
   if (!d) return;
@@ -1504,6 +1513,20 @@ $('#fDecalBold').onchange = () => { const d = decalNow(); if (d) { d.bold = $('#
 $('#fDecalColor').oninput = () => { const d = decalNow(); if (d) { d.color = $('#fDecalColor').value; decalChanged(); } };
 $('#fDecalSize').oninput = () => { const d = decalNow(), v = parseFloat($('#fDecalSize').value); if (d && Number.isFinite(v) && v > 0) { d.size = Math.min(2, v); decalChanged(); } };
 $('#fDecalRot').oninput = () => { const d = decalNow(), v = parseFloat($('#fDecalRot').value); if (d && Number.isFinite(v)) { d.rot = v; decalChanged(); } };
+$('#bDecalMerge').onclick = async () => {
+  const it = decalSel.it; if (!it?.decals) return;
+  const list = it.decals.filter(d => decalPick.has(d));   // （一覧の並び＝重なりの順）
+  let r;
+  try { r = await mergeDecals(list); } catch (e) { r = { error: String(e?.message ?? e) }; }
+  if (r.error) { note(r.error, true); return; }
+  const others = decalLoad(kept()).bytes - list.reduce((s, d) => s + (d.kind === 'img' ? d.img?.length ?? 0 : 0), 0);
+  if (others + r.d.img.length > DECAL_BYTES) { note(`まとめた画像が大きすぎます（画像のデカールは合わせて ${Math.round(DECAL_BYTES / 1e6 * 10) / 10} MB まで）。範囲の狭いものだけでまとめてください`, true); return; }
+  const at = it.decals.indexOf(list[0]);
+  it.decals = it.decals.filter(d => !decalPick.has(d)); it.decals.splice(at, 0, r.d);
+  decalPick = new Set(); decalSel = { it, k: at };
+  decalChanged(true);
+  note(`${list.length} 枚を 1 枚にまとめました（${r.d.w}×${r.d.h} px）。元に戻す（Ctrl+Z）でばらした状態に戻ります`);
+};
 $('#bDecalMove').onclick = () => { const d = decalNow(); if (d) waitDecal({ move: d }, '3D で、このデカールを新しく貼りたい面を押してください（Esc でやめる）'); };
 $('#bDecalDup').onclick = () => { const d = decalNow(); if (!d || !decalRoom(d.kind === 'img' ? d.img.length : 0)) return; const c = structuredClone(d); delete c.on; delete c.p; delete c.n; waitDecal({ add: c }, '3D で、写しを貼りたい面を押してください（Esc でやめる）'); };
 $('#bDecalDel').onclick = () => {
@@ -4506,7 +4529,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '1ae6901';
+const BUILD = '3d40eff';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

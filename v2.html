@@ -300,12 +300,14 @@
       <div id="decalBox" class="decal">
         <div class="bar"><b style="color:var(--dim);font-weight:400" title="文字・画像を、このパーツの面に貼る（issue 1751）">デカール</b><button id="bDecalText" class="small" title="文字を貼る：押してから、3D の機体の貼りたい面を押す（Esc でやめる）">文字を貼る</button><button id="bDecalImg" class="small" title="PNG 画像（透けもそのまま）を貼る：画像を選んでから、3D の機体の貼りたい面を押す。長い辺は 256 px まで縮める">画像を貼る</button><input type="file" id="fDecalFile" accept="image/png,image/webp,image/jpeg" hidden></div>
         <div id="decalList" class="items"></div>
+        <div class="bar" id="decalMergeBar" hidden><button id="bDecalMerge" class="small" title="一覧でチェックした何枚か（このパーツの、同じ向きの面に貼ったもの）を、見た目のまま 1 枚の画像デカールにする。ゲームでは 1 枚が 1 回の描画になる。元に戻す（Ctrl+Z）でばらした状態に戻せる">チェックした物を 1 枚にまとめる</button></div>
         <div id="decalEdit" hidden>
           <div class="row" id="decalTextRow"><label>文字</label><input type="text" id="fDecalText" maxlength="24"></div>
           <div class="row" id="decalFontRow"><label>書体</label><select id="fDecalFont"></select><label class="chk"><input type="checkbox" id="fDecalBold">太字</label><input type="color" id="fDecalColor" title="文字の色"></div>
           <div class="row"><label>大きさ</label><input type="number" step="0.01" min="0.01" max="2" id="fDecalSize" title="幅（エディタの単位。機体の高さが 3）"><label>角度</label><input type="number" step="5" id="fDecalRot" title="面の上で回す角度（度）"></div>
           <div class="bar"><button id="bDecalMove" class="small" title="押してから、3D で新しく貼りたい面を押す（ほかのパーツの面でもよい）">貼り直す</button><button id="bDecalDup" class="small" title="同じデカールを、次に 3D で押した面にもう 1 枚貼る">複製</button><button id="bDecalDel" class="small" title="このデカールを消す">消す</button></div>
         </div>
+        <div class="hint" id="decalGame"></div>
         <div class="hint">今はエディタの中だけの見た目です（ゲーム用の書き出し・みんなの機体の投稿には入りません）</div>
       </div>
       <div id="itemForm"></div>
@@ -473,6 +475,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=1ae6901"></script>
+<script type="module" src="./v2.js?v=3d40eff"></script>
 </body>
 </html>
