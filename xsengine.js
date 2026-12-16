@@ -1739,7 +1739,7 @@ function buildGameModel(opt = {}) {
   const boneList = boneNames.map(n => bones[n]);
   const skeleton = new THREE.Skeleton(boneList);
   const boneIndex = Object.fromEntries(boneNames.map((n, i) => [n, i]));
-  const report = { tris: [], calls: [], materials: [], bones: boneNames, tracked, belts: [], ankle };
+  const report = { tris: [], calls: [], materials: [], bones: boneNames, tracked, belts: [], ankle, floor };   // （floor：足の裏の高さ（エディタの座標）。デカールを焼く時にゲームの座標へ直す：v2-decalglb.js）
 
   lods.forEach((pieces, level) => {
     // LOD0 of a tracked XS: the belts are their own meshes (track_l / track_r) so the game can scroll their texture

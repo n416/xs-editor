@@ -171,7 +171,7 @@ function buildOne(d, holder) {
     for (const g of one ? [one] : gs) {
       const m = new THREE.Mesh(g, matOf(tex));
       m.raycast = () => {};   // （押すと下のパーツ）
-      Object.assign(m.userData, { decal: true, noHit: true });
+      Object.assign(m.userData, { decal: true, noHit: true, decalOf: d });
       m.renderOrder = 2; m.visible = !hidden;
       par.add(m); made.push(m); n++;
     }
@@ -258,4 +258,27 @@ export async function mergeDecals(list) {
   const mid = c.clone().addScaledVector(U, (minU + maxU) / 2).addScaledVector(V, (minV + maxV) / 2);
   const r = v => Math.round(v * 1e5) / 1e5;
   return { d: { kind: 'img', img: cv.toDataURL('image/png'), w: cw, h: ch, size: r(spanU), rot: 0, on, p: mid.toArray().map(r), n: nAvg.toArray().map(r), merged: list.length } };
+}
+
+/** ゲームに焼くデカール（置いたパーツの順で先の GAME_DECAL_MAX 枚）の形と絵（v2-decalglb.js bakeDecals へ）。
+ *  形は root の座標（機体の座標。ゲーム用の書き出しと同じ）の三角形の並び → { shapes: [{ pos, uv, k（絵の番号） }], srcs: [canvas・Image] } */
+export async function gameDecals(items, root) {
+  const list = items.flatMap(it => it?.decals ?? []).slice(0, GAME_DECAL_MAX);
+  if (!list.length) return { shapes: [], srcs: [] };
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), shapes = [], srcs = [];
+  for (const d of list) {
+    const ms = made.filter(m => m.userData.decalOf === d);
+    if (!ms.length) continue;
+    const img = texOf(d).tex.image;
+    if (img instanceof HTMLImageElement && !img.complete) await img.decode().catch(() => {});
+    const k = srcs.push(img) - 1;
+    for (const m of ms) {
+      const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry, M = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
+      const pos = new Float32Array(g.attributes.position.count * 3), v = new THREE.Vector3();
+      for (let i = 0; i < g.attributes.position.count; i++) { v.fromBufferAttribute(g.attributes.position, i).applyMatrix4(M); pos.set([v.x, v.y, v.z], i * 3); }
+      shapes.push({ pos, uv: Float32Array.from(g.attributes.uv.array), k });
+    }
+  }
+  return { shapes, srcs };
 }

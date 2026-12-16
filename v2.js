@@ -29,7 +29,8 @@ import { stampFrom, joinOrigins, setOrigins, makersOf, originLines, isLegacy, sa
 import { PART_RECIPES, keptPieces, recipeText, canAsk, SLOT_WORD, HEAD_WHOLE, headWholeText } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
 import { makeWeaponBench } from './v2-weapon.js';
-import { FONTS as DECAL_FONTS, DECAL_MAX, DECAL_BYTES, DECAL_TEXT_MAX, newText as newDecalText, readImage as readDecalImage, decalLoad, holderOfHit, spotOf, buildDecals, clearDecals, hideDecals, mergeDecals, GAME_DECAL_MAX } from './v2-decal.js';
+import { FONTS as DECAL_FONTS, DECAL_MAX, DECAL_BYTES, DECAL_TEXT_MAX, newText as newDecalText, readImage as readDecalImage, decalLoad, holderOfHit, spotOf, buildDecals, clearDecals, hideDecals, mergeDecals, GAME_DECAL_MAX, gameDecals } from './v2-decal.js';
+import { atlasOf, bakeDecals } from './v2-decalglb.js';
 import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBase, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, hasSysPurgeBlock, sysPurgedDoc, SYS_KINDS, hasForm1, hasForm1Hide, HIDE_S, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, formWhenNOf, setFormWhenN, gameForms, needsFormMerge, mergeGameForms, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes, repackGlb } from './v2-weld.js';
@@ -3610,7 +3611,16 @@ async function exportGame0(id, onStep, opt = {}) {
     const wd = weldShapes(b64bytes(out.glb), b64bytes(out.glb), [], { simplify: { simp, ratio: opt.simplify, err: opt.simplifyErr ?? 0.002, flags: opt.simplifyFlags ?? [] } });
     out.glb = bytesB64(wd.base);
   }
-  return { ...out, purged, form, midInfo, floating: chk.floating, loose: chk.loose, depths: chk.depths, weapons: applied.weapons, own, frame: body ?? frame };   // （frame：関節の位置。検査が首の回る中心と比べる：tools/v2neckpivottest.ts）
+  // デカール（先の 4 枚）を形態 1・外れた後・形態 2 の模型に焼く（v2-decalglb.js、issue 1751 [依頼主 2026-12-16]）。opt.noDecal で焼かない
+  let baked = { glb: out.glb, purged, form, decalTris: 0 };
+  if (!opt.noDecal) {
+    const gd = await gameDecals(kept(), root);
+    if (gd.shapes.length) {
+      const { png, cells } = await atlasOf(gd.srcs);
+      baked = bakeDecals(baked, gd.shapes.map(s => ({ ...s, cell: cells[s.k] })), png, out.report.floor, b64bytes, bytesB64);
+    }
+  }
+  return { ...out, glb: baked.glb, purged: baked.purged, form: baked.form, decalTris: baked.decalTris, midInfo, floating: chk.floating, loose: chk.loose, depths: chk.depths, weapons: applied.weapons, own, frame: body ?? frame };   // （frame：関節の位置。検査が首の回る中心と比べる：tools/v2neckpivottest.ts）
 }
 const GAME_LIMIT = [30000, 5000, 800];
 $('#bGame').onclick = async () => {
@@ -3877,9 +3887,9 @@ function unitThumb() {
   resize(); setView('threeq'); camera.position.lerp(orbit.target, 0.1); camera.updateMatrixWorld();
   showForms(formRoots(), 1, 1, 1, formMat); placeItemForms(null);   // （小さな絵は形態 1）
   flamesHidden = true; flameTick(0);   // （炎の見本は写さない）
-  hideDecals(true);   // （デカールは投稿の小さな絵にも写さない：issue 1751）
+  // （デカールは小さな絵にも写す：申請を見る人が絵で見る。issue 1751）
   renderer.render(scene, camera);
-  flamesHidden = false; hideDecals(false);
+  flamesHidden = false;
   showFormNow();
   const cv = document.createElement('canvas'), src = renderer.domElement, side = Math.min(src.width, src.height);
   cv.width = cv.height = 220;
@@ -4415,9 +4425,11 @@ const AI = initAi({
 $('#bAi').onclick = () => AI.open();
 // ---- みんなの機体（v2-share.js）：投稿するのは機体の JSON（Ver2 の形）。名前に使えない文字（< > " ' ` と制御文字）は抜いて送る ----
 const IMPORT_SAMPLES = ['./samples/wings-import.json'];
+// （デカールの画像（PNG の data URL）は切らずにそのまま：central の models.ts cleanUnit が形を確かめて受ける。issue 1751）
+const DECAL_IMG = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/;
 const postText = v => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f<>"'`]/g, '').slice(0, 120)
-  : Array.isArray(v) ? v.map(postText) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, postText(x)])) : v;
-const postDoc = () => { const d = postText(structuredClone(unitDoc())); delete d.name; for (const it of d.items ?? []) delete it.decals; return d; };   // （デカールはみんなの機体へは出さない：人の上げた画像を出してよいかは依頼主の決めを待つ。issue 1751）
+  : Array.isArray(v) ? v.map(postText) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'img' && typeof x === 'string' && DECAL_IMG.test(x) ? x : postText(x)])) : v;
+const postDoc = () => { const d = postText(structuredClone(unitDoc())); delete d.name; return d; };   // （デカールも載せる：出してよいかは機体の申請の時に、デカールを写した小さな絵で見る [依頼主 2026-12-16「機体申請時に見れるようにすればいいだけでは」]。issue 1751）
 /** 取り込んだ形（kind 'mesh'）が中身に入る、置いたパーツ（投稿できない物）：[{ i 番号, game ゲームの武器の模型を写した物だけか }]。サーバー（models.ts cleanUnit）も
  *  中身に mesh があれば断る。「武器」のタブの模型そのまま（直していない物）は番号だけを送るので、ここには入らない（issue 1772） */
 const meshItems = () => {
@@ -4529,7 +4541,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '3d40eff';
+const BUILD = '9bca996';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
