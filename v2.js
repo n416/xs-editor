@@ -816,6 +816,20 @@ $('#bPurged').onclick = () => {
   showPurged = !showPurged; $('#bPurged').classList.toggle('on', showPurged); applyPurgeView();
   if (showPurged) { const c = purgeCount(), n = c.items + c.blocks; note(n ? `パージで外れた後の姿（外れる部品 ${c.items} 個${c.blocks ? `・パーツの中のブロック ${c.blocks} 個` : ''}を隠しています）。もう一度押すと戻る` : '「パージで外れる」の印を付けた部品がありません（部品を選んで、右の欄のチェックで付ける。パーツの中のブロックだけなら、パーツエディタの「ゲーム用」で）', !n); }
 };
+/**
+ * 関節の入れ物を置き直す：腕・脚・頭の入れ物・自由な機体の骨・首、最後に骨の原点のずらし（placePivots は今の位置に足すので、先に全部を置き直す）。
+ * 組み立て直す時（rebuildMain）と、置いたパーツの置き方だけを変えた時（位置の欄・まとめて動かす）の両方で、同じ順で置く。
+ * （issue 1926、とりさん 2026-12-16「上腕、前腕の原点の初期位置が極端に下」：前は置き方だけを変えた時に腕の関節だけを置き直し、
+ *  前腕の関節が骨格図の所（肩から 0.55 下）へ戻って、骨の原点のずらしと、自由な機体の形から決めた位置が、次に組み直すまで消えていた）
+ */
+function placeJoints() {
+  placeArmJoints();
+  placeLegJoints();
+  placeHead();
+  placeFreeJoints();
+  placeHeadJoint();
+  placePivots();
+}
 function rebuildMain() {
   setWheelsDrive(anyWheelsDrive(adj));   // （装輪式の形態があるか、issue 1785）
   setLegsDrive(anyLegsDrive(adj));   // （履帯の機体を足関節で動かす形態があるか：脚の部品の付く骨が変わる、issue 1721）
@@ -825,12 +839,7 @@ function rebuildMain() {
   multiAt = null;
   for (const g of groups) { g.parent?.remove(g); for (const e of g.userData.extra.values()) e.parent?.remove(e); }
   groups = items.map((it, i) => { const g = groupOf(it, i); holderOf(it).add(g); for (const [b, e] of g.userData.extra) holderFor(b, it).add(e); return g; });
-  placeArmJoints();
-  placeLegJoints();
-  placeHead();
-  placeFreeJoints();
-  placeHeadJoint();
-  placePivots();
+  placeJoints();
   attachGizmo();
   renderList();
   fillFields();
@@ -989,7 +998,7 @@ function pivotMove() {
     _m.decompose(g.position, g.quaternion, g.scale);
     readBackFromGroup(items[i], g); applyToGroup(items[i], g);
   });
-  multiAt = null; placeArmJoints(); applyPose(); fillFields();
+  multiAt = null; placeJoints(); applyPose(); fillFields();
 }
 const newGrp = () => { for (let n = 1; ; n++) if (!items.some(it => it.grp === `g${n}`)) return `g${n}`; };
 /** 選んでいるもの（2 つ以上）を 1 つのグループに（中に別のグループがあれば、それも含めて 1 つに） */
@@ -1392,7 +1401,7 @@ for (const [id, [k, j]] of Object.entries(FIELDS)) $('#' + id).oninput = () => {
   if (selected < 0) return;
   const it = items[selected], v = parseFloat($('#' + id).value);
   if (!Number.isFinite(v)) return;
-  it[k][j] = v; applyToGroup(it, groups[selected]); placeArmJoints(); applyPose(); save();
+  it[k][j] = v; applyToGroup(it, groups[selected]); placeJoints(); applyPose(); save();
 };
 $('#fName').oninput = () => { if (selected >= 0) { items[selected].name = $('#fName').value; renderList(); save(); } };
 // 付ける骨：立った姿勢の位置はそのまま（骨の入れ物は、どれも立った姿勢の世界の座標）、動かす時にその骨と一緒に動く
@@ -1577,7 +1586,7 @@ function moveMulti(Dl) {
     const e = new THREE.Euler().setFromQuaternion(q0.invert().multiply(q), 'XYZ');
     setForm(it, n, { p: pos.sub(new THREE.Vector3(...f.mov)).toArray().map(v => round(v, 4)), r: [e.x, e.y, e.z].map(v => round(v / D, 2)) });
   }
-  if (n === 1) { placeArmJoints(); applyPose(); } else showFormNow();
+  if (n === 1) { placeJoints(); applyPose(); } else showFormNow();
   attachGizmo(); save();
 }
 {
@@ -4541,7 +4550,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '9bca996';
+const BUILD = '5fde163';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
