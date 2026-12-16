@@ -977,7 +977,9 @@ function attachPoints(pieces) {
     // (脚の口は、ブロックが左右のある骨（shin_l など）に付いていれば、その骨の側だけ：すねのブロックは 1 本の脚の中で左右の組になっている物が多く、
     // 2 つの塊に分けると片脚の口が左右両方になった。issue 1435)
     // (アンカーの口も同じ：前腕のブロックは左右の組の 1 つの形の物があり、分けると右の塊の口が左の骨 forearm_l に付いた。issue 1709)
-    if (MOUTH_SIDED.has(k) && !((k === 'leg' || k === 'anchor') && /_[lr]$/.test(pc.bone))) {
+    // (腕の口 arm も同じ：左右の腕に同じ前腕の部品を置き、その中の砲口のブロックが部品の真ん中の両側にあると、分けた右の塊の口 arm_muzzle_r が
+    // 左の骨 forearm_l に付き、両腕の箱を合わせた真ん中（体の前の低い所）になった。エクスケヴィンの 3 連装ロケット・ランチャーが股の高さから出た、issue 1932)
+    if (MOUTH_SIDED.has(k) && !((k === 'leg' || k === 'anchor' || k === 'arm') && /_[lr]$/.test(pc.bone))) {
       pc.part.proxy.updateMatrixWorld();
       const mid = new THREE.Vector3().setFromMatrixPosition(pc.part.proxy.matrixWorld).x, pos = pc.geo.attributes.position, L = new THREE.Box3(), R = new THREE.Box3(), v = new THREE.Vector3();
       for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i); (v.x >= mid ? L : R).expandByPoint(v); }
