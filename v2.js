@@ -922,7 +922,9 @@ canvas.addEventListener('pointerup', e => {
 function hitAt(ndc) {
   ray.setFromCamera(ndc, camera);
   const shown = o => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };   // （「パージ後を見る」で隠した部品は押せない）
-  const hits = ray.intersectObjects(groups, true).filter(h => shown(h.object));
+  // （骨ごとの別の入れ物 userData.extra に分けたブロックも押せる：「頭まるごと」などの自由なパーツは、形が全部 extra の側にあり、g には何も無い。
+  //  前は g だけを見ていて、頭を押すと後ろの襟・胸が選ばれ、頭が動かせなかった。issue 1927）
+  const hits = ray.intersectObjects(groups.flatMap(g => [g, ...(g.userData.extra?.values() ?? [])]), true).filter(h => shown(h.object));
   return hits.length ? hits[0].object.userData.index : -1;
 }
 canvas.addEventListener('dblclick', e => {   // ダブルクリック：グループの中の 1 つだけを選ぶ
@@ -4550,7 +4552,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '5fde163';
+const BUILD = 'de570c6';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
