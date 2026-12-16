@@ -94,8 +94,11 @@ export const isSub = pc => pc.op === 'sub';
 /** カタログのパーツと同じ、そのままの凸の形（引かれもしない）か */
 export const isPlain = pc => kindOf(pc) === 'hull' && !pc.mirror && !pc.mirrorZ && !(pc.arrayCount > 1) && !isSub(pc) && !pc.tf;
 /** ブロック pc を削るブロック：同じパーツの中で、pc より下に並ぶ「引く」（組 cg のある物は、pc がその組の時だけ） */
-/** 「引く」ブロック s が、ブロック pc を削る相手にするか（組 cg：組の無い s は全部、組のある s は同じ組かその下の組だけ。issue 1433） */
-export const cutsOf = (s, pc) => s.cg == null || pc.cg === s.cg || (typeof pc.cg === 'string' && pc.cg.startsWith(s.cg + '.'));
+/** 「引く」ブロック s が、ブロック pc を削る相手にするか（組 cg：組の無い s は全部、組のある s は同じ組かその下の組だけ。issue 1433）。
+ *  組の無いブロック pc（統合の後にパーツエディタで置いた物）は、組のある s にも削られる：統合で付いた組は画面に出ないので、
+ *  統合したパーツに後から置いたブロックが、写した削る箱（組を持ったまま）では削られず、置き直した削る箱（組なし）でだけ削られた
+ *  [テスター とりろばさん 2026-12-16「順番を変えても削られないんです」、issue 1928] */
+export const cutsOf = (s, pc) => s.cg == null || pc.cg == null || pc.cg === s.cg || (typeof pc.cg === 'string' && pc.cg.startsWith(s.cg + '.'));
 export const cuttersOf = (def, pc) => { const i = def.pieces.indexOf(pc); return i < 0 || kindOf(pc) === 'mesh' ? [] : def.pieces.slice(i + 1).filter(p => isSub(p) && !p.blockout && cutsOf(p, pc)); };
 /** 形として描く・書き出すブロックか（引くブロック・あたり（下書き）・取り込んだ形（mesh。まだ Ver2 では描けない）は描かない） */
 export const drawn = pc => !isSub(pc) && !pc.blockout && kindOf(pc) !== 'mesh';
