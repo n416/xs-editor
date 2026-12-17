@@ -16,7 +16,7 @@ import { doubleJoint, ELBOW_AXES, KNEE_AXES, BEND } from './doublejoint.js';
 import { MESHES, ensureMeshes, applyJoints, meshGeometry, IMPORT_BONES } from './meshparts.js';
 import { registerUnit, unitParts } from './unitparts.js';
 import { setLegsDrive, setWheelsDrive, isTirePart } from './freeparts.js';
-import { bodyParts, register, byId, pivotOffsets, WRIST_LABEL, HAND_LABEL, wristCentre } from './bodyparts.js';
+import { bodyParts, register, byId, pivotOffsets, WRIST_LABEL, HAND_LABEL, wristCentre, isHandName } from './bodyparts.js';
 
 const deg = THREE.MathUtils.degToRad;
 
@@ -951,8 +951,8 @@ function attachPoints(pieces) {
   const out = {};
   // the right hand: a part named 手 / 手の甲, else the middle of every part of the right forearm with 手 in its name
   // but not 手首 (the wrist). (It used to be the first such part, which for a unit of 機体エディタ Ver2 was the wrist:
-  // the blade and the hand weapons came out of the wrist)
-  const handPieces = pieces.filter(pc => pc.bone === 'forearm_r' && /手/.test(pc.part.name) && !/手首/.test(pc.part.name) && !isHeld(pc.part));
+  // the blade and the hand weapons came out of the wrist). Not 籠手 either (the gauntlet of 増加装甲, issue 1942: bodyparts.js isHandName)
+  const handPieces = pieces.filter(pc => pc.bone === 'forearm_r' && isHandName(pc.part.name) && !isHeld(pc.part));
   out.hand_r = find(/^手$|^手の甲$/, 'forearm_r')
     || (handPieces.length ? { pos: handPieces.reduce((b, c) => b.union(c.geo.boundingBox), new THREE.Box3()).getCenter(new THREE.Vector3()), bone: 'forearm_r' } : null);
   // a skinned import: its right hand is in its rig
@@ -2113,7 +2113,7 @@ function applyBody(list, anchors, opt = {}) {
   const boxOf = (ps, pick = () => true) => { const b = new THREE.Box3(); for (const p of ps) for (const g of worldGeometries(p)) if (pick(g)) b.union(g.boundingBox); return b; };
   const solid = parts.filter(p => p.op === 'add' && !p.blockout);
   const stays = p => p.blockout || (!opt.replaceHead && boneGroupOf(p) === 'head') || isHeld(p);   // (replaceHead: the new parts bring their own head)
-  const oldHand = opt.weaponHand ? new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(...opt.weaponHand), new THREE.Vector3(1e-4, 1e-4, 1e-4)) : boxOf(solid.filter(p => !isHeld(p) && boneGroupOf(p) === 'fore' && /手/.test(p.name) && !/手首/.test(p.name)), g => g.boundingBox.min.x + g.boundingBox.max.x < 0);
+  const oldHand = opt.weaponHand ? new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(...opt.weaponHand), new THREE.Vector3(1e-4, 1e-4, 1e-4)) : boxOf(solid.filter(p => !isHeld(p) && boneGroupOf(p) === 'fore' && isHandName(p.name)), g => g.boundingBox.min.x + g.boundingBox.max.x < 0);
   const head = boxOf(solid.filter(p => boneGroupOf(p) === 'head' && !/^首/.test(p.name)));
   const gone = new Set(parts.filter(p => !stays(p)).map(p => p.id));
   for (const p of parts) if (gone.has(p.id)) p._geo?.dispose();
@@ -2189,7 +2189,7 @@ export const XS = {
   weapons: () => {
     rebuild();
     const b = new THREE.Box3();
-    for (const p of parts) if (p.op === 'add' && !p.blockout && !isHeld(p) && boneGroupOf(p) === 'fore' && /手/.test(p.name) && !/手首/.test(p.name))
+    for (const p of parts) if (p.op === 'add' && !p.blockout && !isHeld(p) && boneGroupOf(p) === 'fore' && isHandName(p.name))
       for (const g of worldGeometries(p)) if (g.boundingBox.min.x + g.boundingBox.max.x < 0) b.union(g.boundingBox);
     return { hand_r: b.isEmpty() ? null : b.getCenter(new THREE.Vector3()).toArray(), parts: parts.filter(p => !p.blockout && isHeld(p)).map(serialize) };
   },

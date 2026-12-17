@@ -81,6 +81,11 @@ export const PIVOTS = [
  * 頂点の真ん中。無ければ「腕・手（…）」の部品の頂点のうち、ひじ（前腕の骨の所）にいちばん近い物。
  */
 export const WRIST_LABEL = /^腕・前腕.*・手首/, HAND_LABEL = /^腕・手[（(]/;
+/**
+ * 右手（武器を持たせる所）を名前で探す時の「手」の部品か：「手」を含み「手首」を含まない名前。「籠手」の「手」は数えない
+ * （増加装甲（前腕の籠手）の部品の名前「…・籠手の殻」が手に数えられ、右手の点が籠手の箱まで広がってひじの方へ動いた。issue 1942）
+ */
+export const isHandName = s => { const n = String(s ?? ''); return !/手首/.test(n) && /手/.test(n.replace(/籠手/g, '')); };
 /** 頂点の並び（[x, y, z] の Vector3 の配列）の組 { wrist, hand } と、ひじ → 手首の回る中心（無ければ null） */
 export function wristCentre({ wrist, hand }, elbow) {
   if (wrist.length) return wrist.reduce((a, v) => a.add(v), new THREE.Vector3()).multiplyScalar(1 / wrist.length);
@@ -197,7 +202,7 @@ export function bodyParts(items, adj = {}, colorOf = null) {
     if (def.free) {   // 自由な部品（機体エディタの形式）：元の部品の並びへ戻す
       // 右手（武器を持たせる所）：前腕・手に付く「手」という名前の部品のうち、機体の右（−x）にあるもの（機体エディタの書き出しと同じ探し方）
       const tracked = isTrackedSet(def.pieces), M = new THREE.Matrix4().compose(new THREE.Vector3(...src.mov), new THREE.Quaternion().setFromRotationMatrix(rotMatrix(src.rot)), new THREE.Vector3(...src.scal));
-      for (const pc of def.pieces) if (drawn(pc) && !isHeldPart(pc) && groupOfPart(pc, tracked) === 'fore' && /手/.test(pc.name ?? '') && !/手首/.test(pc.name ?? '')) for (const g of instGeosOf(def, pc)) {
+      for (const pc of def.pieces) if (drawn(pc) && !isHeldPart(pc) && groupOfPart(pc, tracked) === 'fore' && isHandName(pc.name)) for (const g of instGeosOf(def, pc)) {
         if (!g.boundingBox) g.computeBoundingBox();
         const b = g.boundingBox.clone().applyMatrix4(M);
         if (!g.boundingBox.isEmpty() && b.min.x + b.max.x < 0) hand.union(b);
