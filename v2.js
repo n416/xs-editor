@@ -759,7 +759,32 @@ document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => setVie
 /** 視点を開いた時の位置へ戻す（issue 1382）：機体は機体全体が入る斜めから（開いた時の setView('threeq')）、パーツエディタはそのパーツが入る斜めから。向き・距離・見る先だけを変え、形・選択・表示は変えない */
 function resetView() { if (PE.active()) PE.home(); else setView('threeq'); }
 $('#bViewHome').onclick = resetView;
+{   // 左右のペインを畳む（ブラウザに覚える）
+  const set = (side, on) => { document.body.classList.toggle('fold' + side, on); const b = document.getElementById('fold' + side), open = side === 'L' ? '›' : '‹', shut = side === 'L' ? '‹' : '›'; b.textContent = on ? open : shut; b.title = on ? (side === 'L' ? '左のペインを開く' : '右のペインを開く') : (side === 'L' ? '左のペインを畳む' : '右のペインを畳む'); try { localStorage.setItem('xsv2.fold' + side, on ? '1' : ''); } catch {} };
+  for (const side of ['L', 'R']) { let on = false; try { on = localStorage.getItem('xsv2.fold' + side) === '1'; } catch {} set(side, on); document.getElementById('fold' + side).addEventListener('click', () => set(side, !document.body.classList.contains('fold' + side))); }
+}
 { const el = document.getElementById('views'); new ResizeObserver(() => document.documentElement.style.setProperty('--viewsH', el.offsetHeight + 'px')).observe(el); }   // 視点のボタンが折り返したら、パーツエディタの道具の列をその下へ
+// ▾ で開く箱（上の段の ファイル・ランダム・色、3D の上の 視点・見せ方。依頼主 2026-12-18「ヘッダーのボタン群がカオス」）：▾ で開き、外を押すと閉じる。
+// 中のボタンを押すと閉じる（「見せ方」= .stay は開いたまま、続けて切り替えられる）。中で入っている切り替え（.tog.on）があれば ▾ を青く
+{
+  const close = () => document.querySelectorAll('.menu.open').forEach(m => m.classList.remove('open'));
+  for (const m of document.querySelectorAll('.menu')) {
+    const btn = m.querySelector(':scope > .mbtn'), pop = m.querySelector(':scope > .pop');
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const was = m.classList.contains('open'); close(); if (was) return;
+      m.classList.add('open');
+      const b = m.getBoundingClientRect();   // （開いた所に fixed で：スマホで横に送る上の段の中でも切れない）
+      pop.style.left = Math.max(4, Math.min(b.left, innerWidth - pop.offsetWidth - 4)) + 'px'; pop.style.top = (b.bottom + 4) + 'px';
+    });
+    pop.addEventListener('click', e => { if (!m.classList.contains('stay') && e.target.closest('button')) close(); });
+    const lit = () => btn.classList.toggle('lit', !!pop.querySelector('button.tog.on'));
+    new MutationObserver(lit).observe(pop, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); lit();
+  }
+  document.addEventListener('pointerdown', e => { if (!e.target.closest('.menu')) close(); });
+  addEventListener('resize', close);
+  addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.menu.open')) close(); }, true);
+}
 
 /** 頭の殻（部位「頭蓋」）の置いたパーツ。無ければ null */
 const headShell = () => headShellIn(items);
@@ -3149,7 +3174,7 @@ function showPaint() {
     + `<h2>ビビッド</h2>` + (paint.vivid.colors.length
       ? paint.vivid.colors.map((c, k) => `<div class="pal"><input type="color" data-vivid="${k}" value="${c}"><span>${Object.keys(paint.vivid.on).filter(cat => paint.vivid.on[cat] === k).join('・') || '差し色だけ'}</span></div>`).join('')
         + '<div class="hint">部位名のパーツは、主装甲をその色で塗る。差し色のブロックもビビッドの色になる</div>'
-      : '<div class="hint">なし（「ビビッドを差す」で、鮮やかな色を 1〜3 色、目を引く部位に入れる）</div>');
+      : '<div class="hint">なし（上の「色 ▾」の「ビビッドを差す」で、鮮やかな色を 1〜3 色、目を引く部位に入れる）</div>');
   for (const i of el.querySelectorAll('[data-role]')) i.oninput = () => { paint.pal[i.dataset.role] = i.value; paint.type = ''; applyPaint(); save(); };
   for (const i of el.querySelectorAll('[data-alpha]')) i.oninput = () => {
     const r = i.dataset.alpha, t = +i.value;
@@ -4552,7 +4577,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '59f7e6a';
+const BUILD = '2a19b6f';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
