@@ -1991,6 +1991,8 @@ function buildVehicle(kind) {
 //   into the model as one morph target on each mesh (the game moves the weapon from 0 to 1 when its mode changes), and its points as
 //   the nodes `muzzle_2`, `blade_tip_2`, `blade_base_2` and `grip_2` (where the hand holds it in 形態 2, in the model's frame).
 //   A mesh whose 形態 2 does not have the same vertices gets no morph (report.form2.ok false, report.form2.why).
+// opt.scale: [across, up, along] — the model drawn that much smaller or bigger round the grip, each way on its own (a tester's
+//   weapon whose size did not fit: tools/exportweapon.ts reads it from the sample's `scale`, e.g. w_a_bullpup_gun).
 function weaponGroups(h) {
   const pieces = lodPieces(0), groups = new Map();
   for (const pc of pieces) {
@@ -2044,6 +2046,7 @@ function buildWeapon(hand, opt = {}) {
   const h = hand ?? [0, 0, 0];
   const root = new THREE.Group(); root.name = 'weapon';
   const groups = weaponGroups(h), pts = weaponPoints(h, opt.points);
+  const sc = Array.isArray(opt.scale) && opt.scale.length === 3 ? opt.scale.map(Number) : null;
   // 形態 2：その形の部品を読み直して、同じ材質の組ごとに同じ数の頂点か見る（同じなら動き（モーフ）にする）
   let g2 = null, pts2 = null, form2 = null;
   if (opt.form2) {
@@ -2054,6 +2057,12 @@ function buildWeapon(hand, opt = {}) {
     parts = keep;
     const bad = [...groups].filter(([k, g]) => g2.get(k)?.P.length !== g.P.length).map(([k]) => k);
     form2 = bad.length ? { ok: false, why: `形態 2 で頂点の数が変わる組: ${bad.join(', ')}` } : { ok: true };
+  }
+  if (sc) {   // (向き（法線）は倍率で割ってから長さ 1 に戻す：方向ごとに違う倍率でも面の向きが合う)
+    const scP = P => { for (let i = 0; i < P.length; i++) P[i] *= sc[i % 3]; };
+    const scN = N => { if (!N) return; for (let i = 0; i < N.length; i += 3) { const x = N[i] / sc[0], y = N[i + 1] / sc[1], z = N[i + 2] / sc[2], l = Math.hypot(x, y, z) || 1; N[i] = x / l; N[i + 1] = y / l; N[i + 2] = z / l; } };
+    for (const gm of [groups, g2]) if (gm) for (const g of gm.values()) { scP(g.P); scN(g.N); }
+    for (const q of [pts, pts2]) if (q) for (const k of Object.keys(q)) if (Array.isArray(q[k])) q[k] = q[k].map((v, i) => v * sc[i]);
   }
   let tris = 0, gi = 0;
   const mats = [], box = new THREE.Box3(), _p = new THREE.Vector3();
@@ -2098,7 +2107,7 @@ function buildWeapon(hand, opt = {}) {
     node('blade_base_2', pts2.base);
     node('blade_tip_2', pts2.tip);
     const h2 = opt.form2.hand;
-    node('grip_2', h2 ? [-(h2[0] - h[0]) * UNIT_M, (h2[2] - h[2]) * UNIT_M, (h2[1] - h[1]) * UNIT_M] : [0, 0, 0]);
+    node('grip_2', h2 ? [-(h2[0] - h[0]) * UNIT_M * (sc?.[0] ?? 1), (h2[2] - h[2]) * UNIT_M * (sc?.[1] ?? 1), (h2[1] - h[1]) * UNIT_M * (sc?.[2] ?? 1)] : [0, 0, 0]);
   }
   const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
   return { root, report: { len: -pts.tip[2], behind: box.isEmpty() ? 0 : box.max.z, width: size.x, height: size.y, tris: Math.round(tris), calls: groups.size, materials: mats, muzzle: !!pts.muzzle, points: pts, ...(form2 ? { form2: { ...form2, points: pts2 } } : {}) } };
@@ -2345,7 +2354,7 @@ export const XS = {
     }, reject, { binary: true });
   }),
   /** a weapon's document { parts, hand_r } → its model (tools/exportweapon.ts) */
-  exportWeaponDoc: doc => { XS.load({ parts: doc.parts, ai: '', role: '' }); return XS.exportWeapon(doc.hand_r, { points: doc.points, form2: doc.form2 }); },
+  exportWeaponDoc: doc => { XS.load({ parts: doc.parts, ai: '', role: '' }); return XS.exportWeapon(doc.hand_r, { points: doc.points, form2: doc.form2, scale: doc.scale }); },
   /** a document { parts, ai, role } → the game's model (tools/exportxs.ts) */
   exportGame: (doc, id) => { XS.load({ ...doc, role: doc.role ?? id.replace(/^[ab]_/, '') }); return XS.exportNow(id); },
 };
