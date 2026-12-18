@@ -60,7 +60,7 @@ const S = makeSheet();
 
 // 部品の目次（byId）・どの部分か（halfOf：upper・back・lower・arm・leg）・動力パイプの登録（register）は bodyparts.js（機体エディタと共通）
 // 頭のパーツ：頭の組み立てのカタログを、id に「h·」を付けて同じ目次に入れる（上半身の襟と id が重なるものがある）
-const boneOf = def => (isHead(def.id) ? 'head' : def.free ? 'hips' : boneOf0(def));
+const boneOf = def => (isHead(def?.id) ? 'head' : def?.free ? 'hips' : boneOf0(def));
 /** 頭の見本：どれも依頼主が自分で組んだ置き方（顔はこちらで推し量って作らない）。
  *  1 番目は機体エディタ Ver2 で組んだ頭（2026-10-02 に貼ってもらった機体の JSON から）。最初に出る頭もこれ。2 番目は DoGA で組んだ頭。
  *  3 番目は連合の強襲の頭（機体エディタ 1 の形式の頭を部品に分けたもの：parts/peakhelm.js。置き方は元の頭のまま。tools/headgen/e1head.mjs が出す） */
@@ -684,7 +684,7 @@ function posePairs() {
  * 前スカートを押さない、いちばん小さい角度にする。置いた部品の mov・rot を書き換える（あとで手で動かしてもよい）
  */
 function fitKneeGuards() {
-  const isGuard = it => byId[it.part]?.cat === 'ひざ当て' && byId[it.part].pieces[0].bone === 'shin' && !byId[it.part].fixed;   // fixed：倒さないひざ当て（ひざの真ん前に付く盾。parts/leg/vw.js）
+  const isGuard = it => byId[it.part]?.cat === 'ひざ当て' && byId[it.part].pieces?.[0]?.bone === 'shin' && !byId[it.part].fixed;   // fixed：倒さないひざ当て（ひざの真ん前に付く盾。parts/leg/vw.js）
   if (!items.some(isGuard)) return;
   const { pairs, moves } = posePairs();
   for (const g of groups) for (const h of g.userData.hinges) h.sub.rotation.x = 0;
@@ -3991,15 +3991,23 @@ function adoptUserParts(d) {
 function openDoc(d, name = '', id = '') {
   const list = Array.isArray(d) ? d : d.items;
   if (!Array.isArray(list)) throw new Error('機体の JSON の形が違います');
-  adoptUserParts(d); registerUnit(d); for (const def of Object.values(d.userParts ?? {})) if (def?.id && byId[def.id] === def) userParts[def.id] = def;
-  persistUser(); renderCatalog(); showTab(tab);
-  adj = { ...ADJ0, ...(d.adj ?? {}) };
-  paint = loadPaint(d.paint); showPaint();
-  items = tidy(list); selected = -1; resetForms();
-  const fixed = toNewBody(items, adj); showAdj();   // 前の頭身の機体は新しい頭身へ（保存してある方は、保存し直すまで前のまま）
-  unitName = name || d.name || ''; saveId = id; savedHash = '';
-  rebuild(); save();
-  if (id) { savedHash = fixed ? '' : docHash(); persist(); showUnitName(); }
+  // 開く途中で投げた時に戻す、前の機体（パーツだけ出て動かせない、半分だけ替わった画面を残さない。issue 1973）
+  const was = { items: structuredClone(items), adj, paint, unitName, saveId, savedHash };
+  try {
+    adoptUserParts(d); registerUnit(d); for (const def of Object.values(d.userParts ?? {})) if (def?.id && byId[def.id] === def) userParts[def.id] = def;
+    persistUser(); renderCatalog(); showTab(tab);
+    adj = { ...ADJ0, ...(d.adj ?? {}) };
+    paint = loadPaint(d.paint); showPaint();
+    items = tidy(list); selected = -1; resetForms();
+    const fixed = toNewBody(items, adj); showAdj();   // 前の頭身の機体は新しい頭身へ（保存してある方は、保存し直すまで前のまま）
+    unitName = name || d.name || ''; saveId = id; savedHash = '';
+    rebuild(); save();
+    if (id) { savedHash = fixed ? '' : docHash(); persist(); showUnitName(); }
+  } catch (e) {
+    ({ items, adj, paint, unitName, saveId, savedHash } = was); selected = -1;
+    try { resetForms(); showPaint(); showAdj(); rebuild(); persist(); showUnitName(); } catch { /* 前の機体も描けない時は、そのまま知らせる */ }
+    throw e;
+  }
 }
 const safeName = n => String(n || '機体').replace(/[\\/:*?"<>|]/g, '_');
 function saveFile(doc = unitDoc(), name = `${safeName(unitName)}.xsunit.json`) {
@@ -4577,7 +4585,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '2a19b6f';
+const BUILD = 'ede5755';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

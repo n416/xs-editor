@@ -27,7 +27,7 @@ export const byId = { ...lowerById, ...upperById, ...backById, ...armById, ...le
 export const halfOf = id => (armById[id] ? 'arm' : legById[id] ? 'leg' : backById[id] ? 'back' : upperById[id] || String(id).startsWith('pipegen') ? 'upper' : 'lower');
 export const register = list => { for (const it of list) if (it.gen) byId[it.part] = pipeDef(it.gen); return list; };
 /** 部品が付く骨（部品の最初の piece の bone。無ければ半身ごとの既定：上半身は胸、下半身は腰） */
-export const boneOf = def => def.pieces[0].bone ?? (['upper', 'back'].includes(halfOf(def.id)) ? 'torso' : 'hips');
+export const boneOf = def => def?.pieces?.[0]?.bone ?? (['upper', 'back'].includes(halfOf(def?.id)) ? 'torso' : 'hips');   // （部品の無いパーツも既定の骨に：issue 1973）
 export const SIDED = ['arm', 'shoulder', 'elbow', 'fore', 'leg', 'knee', 'shin', 'foot'];   // （shoulder：肩アーマーの骨、issue 1376）
 export const sideOf = item => (item.mov[0] >= 0 ? 'l' : 'r');
 /** 足首（ひざの中心の 0.87 下） */
@@ -141,7 +141,7 @@ export function fitItem(it, adj0) {
   else if (c === '手') dy -= adj.foreArm || 0;
   else if (c === '太もも') seg(kT, STRETCH.太もも[0]);
   else if (c === 'すね') seg(kS, STRETCH.すね[0]);
-  else if ((c === 'ひざ当て' && def.pieces[0].bone === 'shin') || c === 'すねの増加装甲') { ky = kS; dy += STRETCH.すね[0] * (1 - kS) * sy; }   // すねに付くひざ当ては、すねと一緒に伸び縮みする（付け根が離れない）
+  else if ((c === 'ひざ当て' && def.pieces?.[0]?.bone === 'shin') || c === 'すねの増加装甲') { ky = kS; dy += STRETCH.すね[0] * (1 - kS) * sy; }   // すねに付くひざ当ては、すねと一緒に伸び縮みする（付け根が離れない）
   else if (c === '足') dy -= adj.shin || 0;
   if (!dy && !dx && ky === 1) return it;
   return { ...it, mov: [it.mov[0] + dx, it.mov[1] + dy, it.mov[2]], scal: [it.scal[0], it.scal[1] * ky, it.scal[2]] };

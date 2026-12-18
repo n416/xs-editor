@@ -187,7 +187,7 @@ export function buildDecals(items, groups, root) {
     const g = groups[i]; if (!g || !it.decals?.length) return;
     for (const d of it.decals) {
       const h = d.on === 'main' || !d.on ? g : g.userData.extra.get(d.on);
-      if (h && h.parent) buildOne(d, h);
+      if (h && h.parent && Array.isArray(d?.p) && Array.isArray(d?.n)) buildOne(d, h);   // （貼った点・向きの無い物は描かない：issue 1973）
     }
   });
 }

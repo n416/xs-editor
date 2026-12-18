@@ -65,6 +65,7 @@ export function refreshDecos() { for (const d of DECO) { const w = byId[d.src]; 
 // ---- 自分のパーツを目次に入れる・外す ----
 const LISTS = { free: [FREE, freeById], lower: [LOWER, lowerById], upper: [UPPER, upperById], back: [BACK, backById], arm: [ARM, armById], leg: [LEG, legById] };
 export function registerUser(def) {
+  if (Array.isArray(def.pieces) && def.pieces.some(p => !p || typeof p !== 'object')) def.pieces = def.pieces.filter(p => p && typeof p === 'object');   // （壊れた部品 null などは捨てる：issue 1973）
   if (def.tab === 'weapon') registerDeco(def);
   byId[def.id] = def;
   if (def.half === 'head') {   // 頭：頭の組み立ての目次（h· の無い id）にも入れる。ブロックの並びは同じものを指す
