@@ -87,7 +87,10 @@ const segsOf = (pc, lod, lodMax) => Math.min(lod ? Math.min(val(pc, 'segments'),
 // 角の丸め（cornerSegs・bevelSegs）と蛇腹の輪の断面（ringSteps）も同じ上限から：回りの 12 分割（1 つの角 30°）なら、90° の角の丸めは 3 つまで、輪の断面は 6 つまで
 // ゲームへの書き出しでは、見えない細さの面取り・角の丸め（XS の部品の大きさ 1 に対して 0.012 未満：18 m の XS で数 cm）は付けない：
 // キャタピラの 1 枚ずつの帯・面取り箱がそれぞれ角ごとに面を足し、ネッカートは 1 機で 6 万三角形だった（ふつうの XS は 1.3〜1.5 万）[独自: 0.012]
-const fine = (pc, k) => { const x = val(pc, k); return segCap() < Infinity && x < 0.012 ? 0 : x; };
+// 名前に globalThis.__xsKeepBevel の語を含む部品は細くても残す（tools/sharexs.ts --keep-bevel）：パーツ分割を見せる面取り
+// [作者 WonD さん 2026-12-19「ニャーノ娘の耳パーツ前面のベベルが残ってるとパーツ分割部が見えやすくなって嬉しい」]
+const keepBevel = pc => (globalThis.__xsKeepBevel ?? []).some(w => (pc.name ?? '').includes(w));
+const fine = (pc, k) => { const x = val(pc, k); return segCap() < Infinity && x < 0.012 && !keepBevel(pc) ? 0 : x; };
 const capOf = (pc, k, per) => Math.min(val(pc, k), Math.max(1, Math.round(segCap() / per)));
 export const kindOf = pc => pc.kind ?? 'hull';
 export const isSub = pc => pc.op === 'sub';
