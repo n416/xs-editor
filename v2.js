@@ -3630,9 +3630,20 @@ async function exportGame0(id, onStep, opt = {}) {
       await X.applyUnit({ ...bakeForm(midDocAt(k, opt.form, !!opt.timeline), opt.form, blockBox, { shape: true, stretch: partStretch }), headAt: headPlace(), ...sib }, { weaponHand: w.hand_r });
       mids.push(b64bytes((await X.exportNow(id, true, { frame, lodPlan, noMerge: true })).glb));
     }
+    // （opt.extraForms：形態 2 のほかに、形態 n（3〜）の形も同じ骨・床・高さで、まとめる前の（三角形ごとの頂点の）形で書き出し、形態 1・2 のまとめる前の形と一緒に
+    //  out.raw に入れる（まとめた模型は前と同じ）。tools/formdelta.ts が、まとめた模型の頂点を形態 1・2 の位置で照らし合わせて形態 n の位置を取り、形態 2 の模型に
+    //  2 つ目の行き先として入れる（client/src/models.ts formExtraOf）。形態 2 と同じ部品が別の向きへ動く形態のため：エアラートの形態 3（射撃時の体勢）・
+    //  形態 4（索敵時）は、形態 2（飛行形態）と同じ背の部品を動かす [テスター こひかぐさん・作者 わかやまさん、依頼主 2026-12-19「作り始めて」]）
+    const extra = [];
+    for (const n of joint ? (opt.extraForms ?? []) : []) {
+      X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
+      await X.applyUnit({ ...bakeForm(unitDoc(), n, blockBox, { shape: true, shrinkHidden: true, stretch: partStretch }), headAt: headPlace(), ...sib }, { weaponHand: w.hand_r });
+      extra.push(b64bytes((await X.exportNow(id, true, { frame, lodPlan, noMerge: true })).glb));
+    }
     if (joint) {
       let wopt = {};
       if (opt.simplify) { const { MeshoptSimplifier: simp } = await import('https://cdn.jsdelivr.net/npm/meshoptimizer@1.1.1/meshopt_simplifier.js'); await simp.ready; wopt = { simplify: { simp, ratio: opt.simplify, err: opt.simplifyErr ?? 0.002, flags: opt.simplifyFlags ?? [] } }; }   // （頂点を減らす：v2-weld.js opt.simplify。tools/sharexs.ts --simplify）
+      if (extra.length) out.raw = { base: out.glb, form, extra: Object.fromEntries(opt.extraForms.map((n, i) => [n, bytesB64(extra[i])])) };
       const wd = weldShapes(b64bytes(out.glb), b64bytes(form), mids, wopt);
       out.glb = bytesB64(wd.base);
       form = bytesB64(wd.form);
@@ -4585,7 +4596,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'd2afdbc';
+const BUILD = '242de73';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

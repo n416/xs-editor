@@ -542,6 +542,12 @@ export const FORM_WHEN = {
   anchor: 'アンカー系の武器を選んでいる間（ハンドアンカー。撃たなくても、選んでいる間ずっと）',
   water: '水中にいる間（体の真ん中が水面より下）',
   stealth: '水中ステルスを発動している間',
+  // （腕のビーム・ガンを選んでいる間・索敵システムを選んでいる間：わかやまさんのエアラートの形態 3（射撃時の体勢）・形態 4（索敵時）[テスター こひかぐさん 2026-12-19、
+  //   依頼主「作り始めて」]。エアラートは形態 2 が飛行形態で、同じ部品が形態 3・4 でも動くので、取り込み（tools/sharexs.ts --extra-forms・tools/formdelta.ts）で
+  //   形態 2 の模型に 2 つ目の行き先として入れる（client/src/models.ts formExtraOf）。腕のビーム・ガンは腕から撃つビーム・ライフル系、索敵システムはしゃがむか
+  //   変形している間だけ動く武器。ゲームはサーバーの選んだ武器で決める。並びの最後に足した：印 formWhenCode のビットの順を変えない（client/src/models.ts FORM_WHEN_KEYS））
+  armGun: '腕のビーム・ガンを選んでいる間（腕から撃つビーム。撃たなくても、選んでいる間ずっと）',
+  scan: '索敵システムを選んでいる間（撃たなくても、選んでいる間ずっと）',
 };
 /** 機体の adj から、形態 2 になる時の並び（知らない物は除く。書いていなければ ['sys']） */
 export const formWhenOf = adj => (Array.isArray(adj?.formWhen) ? adj.formWhen.filter(k => k in FORM_WHEN) : ['sys']);
