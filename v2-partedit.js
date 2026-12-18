@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { buildHull, hullReach, movePlanes, hasSmoothMarks, smoothSets, smoothFollow, markPlane } from './hull.js';
 import { planesFromPoints } from './xsasm-lib.js';
 import { ROLE_LABEL, ROLE_COLOR, GLOW_ROLES, roleOf } from './paint.js';
-import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs, cuttersOf } from './partgeo.js';
+import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs, cuttersOf, setOp } from './partgeo.js';
 import { BONE_CHOICES, PIVOT_CHOICES, groupOfPart, pivotOfPart, isGlowPart, isTrackedSet, markTurret } from './freeparts.js';
 import { profileEditor, symOk, symTwin, symInsert, symRemove, mirrorRight } from './v2-profile.js';
 import { FORM_DELAY_MAX, FORM_MAX, formDelayOf, formOf, setForm, ownWhenHtml, wireOwnWhen, setOwnWhen, FORM_WHEN } from './v2-forms.js';
@@ -215,6 +215,7 @@ body.pe #undoGrp { order: -2; }
 .pelist > div span.nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pelist .bd { width: 14px; height: 14px; border-radius: 3px; font-size: 10px; line-height: 14px; text-align: center; font-weight: 700; flex: none; color: #111; background: #7fd18b; }
 .pelist .bd.sub { background: #ff8b8b; }
+.pelist .cgk { flex: none; font-size: 10px; line-height: 14px; padding: 0 3px; margin-left: 2px; border-radius: 3px; color: #ffb3b3; border: 1px solid #ff8b8b; }   /* 統合の前からの「引く」（組の分だけ削る）：issue 1976 */
 .pelist .sw { width: 10px; height: 10px; border-radius: 2px; border: 1px solid #0006; flex: none; }
 .pelist .mk { color: var(--dim); font-size: 10.5px; flex: none; }
 .pebar { display: flex; flex-wrap: wrap; gap: 3px; margin: 4px 0; align-items: center; }
@@ -881,9 +882,9 @@ export function initPartEdit(ctx) {
     const sb = block(), srt = sb && jointable(sb) ? jointRoot(d.pieces, sb) : null, rowMk = jointRowMarks(d.pieces, sb, srt ? shownJ(sb, srt) : null);
     E.left.innerHTML = `
       <h2>ブロック <i style="font-style:normal;font-weight:400">${d.pieces.length} 個</i></h2>
-      <div class="pelist">${d.pieces.map((p, i) => `<div data-i="${i}" class="${blocksOf().includes(i) ? 'sel' : ''}"${rowMk.has(p) ? ` style="box-shadow:inset 4px 0 0 ${rowMk.get(p)}"` : ''}><span class="bd ${isSub(p) ? 'sub' : ''}" ${p.blockout ? 'style="background:#7fbfff" title="あたり（下書き）"' : ''}>${p.blockout ? 'あ' : isSub(p) ? '−' : '+'}</span>${isSub(p) ? '' : `<span class="sw" style="background:${ctx.colorOf(p, d)}"></span>`}<span class="nm">${esc(p.name)}</span><span class="mk">${p.mirror ? '⇋' : ''}${val(p, 'arrayCount') > 1 ? ` ×${val(p, 'arrayCount')}` : ''}${jointsOn(p).length ? ` ⚙${jointsOn(p).map(j => esc(j.id)).join('・')}` : ''}${p.jt ? ` ↳${esc(p.jt)}` : ''}${p.grp ? ` ▣${esc(p.grp)}` : ''}${kindOf(p) === 'fused' ? ' ◆' : ''}</span></div>`).join('')}</div>
+      <div class="pelist">${d.pieces.map((p, i) => `<div data-i="${i}" class="${blocksOf().includes(i) ? 'sel' : ''}"${rowMk.has(p) ? ` style="box-shadow:inset 4px 0 0 ${rowMk.get(p)}"` : ''}><span class="bd ${isSub(p) ? 'sub' : ''}" ${p.blockout ? 'style="background:#7fbfff" title="あたり（下書き）"' : ''}>${p.blockout ? 'あ' : isSub(p) ? '−' : '+'}</span>${isSub(p) && p.cg != null ? '<span class="cgk" title="統合の前から「引く」：元のパーツの分だけを削る（「足す」に替えて「引く」に戻すと、上に並ぶ全部を削る）">組</span>' : ''}${isSub(p) ? '' : `<span class="sw" style="background:${ctx.colorOf(p, d)}"></span>`}<span class="nm">${esc(p.name)}</span><span class="mk">${p.mirror ? '⇋' : ''}${val(p, 'arrayCount') > 1 ? ` ×${val(p, 'arrayCount')}` : ''}${jointsOn(p).length ? ` ⚙${jointsOn(p).map(j => esc(j.id)).join('・')}` : ''}${p.jt ? ` ↳${esc(p.jt)}` : ''}${p.grp ? ` ▣${esc(p.grp)}` : ''}${kindOf(p) === 'fused' ? ' ◆' : ''}</span></div>`).join('')}</div>
       <div class="pebar"><button id="peUp" title="一覧の上へ">↑</button><button id="peDown" title="一覧の下へ">↓</button><button id="peDup" title="同じブロックをもう 1 つ（Ctrl+D）">複製</button><button id="peMir" title="左右（x）を反転した写しを足す">反転の複製</button><button id="peDel" title="選んだブロックを消す（Delete）">消す</button></div>
-      <div class="hint">「−」は引くブロック：自分より上に並ぶブロックを削る。Ctrl か Shift を押しながら押すと、いくつも選べる。▣ はグループ（押すとグループのぜんぶを選ぶ。Alt を押しながらで 1 つだけ）、◆ は合体した形</div>
+      <div class="hint">「−」は引くブロック：自分より上に並ぶブロックを削る。「組」の付いた引くブロックは、統合の前からの物で、元のパーツの分だけを削る。Ctrl か Shift を押しながら押すと、いくつも選べる。▣ はグループ（押すとグループのぜんぶを選ぶ。Alt を押しながらで 1 つだけ）、◆ は合体した形</div>
       <h2>ブロックを足す</h2>
       ${GROUPS.map(([title, names, how]) => `<div class="hint">${title}</div><div class="pegrid">${(how === 'shape' && names[0] === '面取り箱' && st.def.free ? ['あたり箱', ...names] : names).map(k => `<button data-${how === 'prim' ? 'prim' : how === 'loft' ? 'loft' : how === 'bellows' ? 'bellows' : 'shape'}="${k}" class="${SHAPES[k]?.op === 'sub' || k === '箱で削る' ? 'subp' : ''}">${k}</button>`).join('')}</div>`).join('')}
       <div class="hint">足した形は、選んでいるブロックに合わせた大きさで出る。削る形は、選んでいるブロックの前の面に埋めて出る</div>
@@ -1475,7 +1476,7 @@ export function initPartEdit(ctx) {
     if ($('#peUnfuse')) $('#peUnfuse').onclick = () => unfuse(pc);
     if ($('#peGrpAll')) $('#peGrpAll').onclick = () => chooseBlock(st.sel, false);
     if ($('#peGrpOut')) $('#peGrpOut').onclick = () => ungroup([st.sel], `「${pc.name}」をグループから外しました`);
-    for (const el of E.right.querySelectorAll('[data-op]')) el.onclick = () => { if ((el.dataset.op === 'sub') === sub) return; if (el.dataset.op === 'sub') { if (d.pieces.filter(p => !isSub(p)).length <= 1) { ctx.note('足すブロックが 1 個も残らなくなります', true); return; } pc.op = 'sub'; } else delete pc.op; changed(true); };
+    for (const el of E.right.querySelectorAll('[data-op]')) el.onclick = () => { if ((el.dataset.op === 'sub') === sub) return; if (el.dataset.op === 'sub') { if (d.pieces.filter(p => !isSub(p)).length <= 1) { ctx.note('足すブロックが 1 個も残らなくなります', true); return; } setOp(pc, true); } else setOp(pc, false); changed(true); };   // （「引く」に替えると組を外す：issue 1976）
     if ($('#peColor')) { $('#peColor').oninput = e => { pc.color = e.target.value; ctx.repaint(); dimOthers(); }; $('#peColor').onchange = () => { commit(); renderLeft(); }; $('#peTeam').onchange = e => { pc.team = e.target.checked; commit(); }; }
     if ($('#peFreeRole')) $('#peFreeRole').onchange = e => { setFreeRole(pc, e.target.value); ctx.rebuild(); dimOthers(); commit(); renderLeft(); renderRight(); };
     if ($('#peBone')) { $('#peBone').onchange = e => { pc.bone = e.target.value; changed(true); }; $('#pePivot').onchange = e => { pc.pivot = e.target.value; changed(true); }; }

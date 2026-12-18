@@ -99,6 +99,13 @@ export const isPlain = pc => kindOf(pc) === 'hull' && !pc.mirror && !pc.mirrorZ 
  *  統合したパーツに後から置いたブロックが、写した削る箱（組を持ったまま）では削られず、置き直した削る箱（組なし）でだけ削られた
  *  [テスター とりろばさん 2026-12-16「順番を変えても削られないんです」、issue 1928] */
 export const cutsOf = (s, pc) => s.cg == null || pc.cg == null || pc.cg === s.cg || (typeof pc.cg === 'string' && pc.cg.startsWith(s.cg + '.'));
+/** ブロック pc のはたらきを替える（sub：「引く」に、でなければ「足す」に）。「引く」に替える時は組 cg を外し、ふつうの「引く」（上に並ぶ全部を削る）にする。
+ *  統合で付いた組を持ったまま「引く」に替えると、同じ組（統合の前に同じパーツだった物）しか削らず、どの段に置いても効かないように見えた
+ *  [テスター とりさん 2026-12-18 #不具合報告用「どの階層に配置しても『-引く』機能がうまく動作しなくなりました」、issue 1976]。
+ *  統合の前から「引く」だったブロックの組（issue 1433）は、ここを通らないので残る */
+export function setOp(pc, sub) {
+  if (sub) { pc.op = 'sub'; delete pc.cg; } else delete pc.op;
+}
 export const cuttersOf = (def, pc) => { const i = def.pieces.indexOf(pc); return i < 0 || kindOf(pc) === 'mesh' ? [] : def.pieces.slice(i + 1).filter(p => isSub(p) && !p.blockout && cutsOf(p, pc)); };
 /** 形として描く・書き出すブロックか（引くブロック・あたり（下書き）・取り込んだ形（mesh。まだ Ver2 では描けない）は描かない） */
 export const drawn = pc => !isSub(pc) && !pc.blockout && kindOf(pc) !== 'mesh';
