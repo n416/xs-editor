@@ -48,7 +48,7 @@ function clip(faces, n, d) {
         kept.push(q); capPts.push(q);
       }
     }
-    const kd = dedupe(kept); if (kd.length >= 3) out.push({ n: f.n, pts: kd, b: f.b });
+    const kd = dedupe(kept); if (kd.length >= 3) out.push(f.box ? { n: f.n, pts: kd, b: f.b, box: true } : { n: f.n, pts: kd, b: f.b });
   }
   if (capPts.length >= 3) {
     // 切り口の面：重複を除き、面の中で角度順に並べる
@@ -67,18 +67,27 @@ function clip(faces, n, d) {
  * bevel: 既定の面取り幅、bevelSegs: 面取りの段数、reach: 最初に切り出す箱の半径（部品の大きさより大きければよい）
  */
 export function buildHull(planes, { bevel = 0, bevelSegs = 1, reach = 4, marks = null } = {}) {
-  const R = reach;
-  let faces = [
-    { n: [1, 0, 0], pts: [[R, -R, -R], [R, R, -R], [R, R, R], [R, -R, R]] }, { n: [-1, 0, 0], pts: [[-R, -R, R], [-R, R, R], [-R, R, -R], [-R, -R, -R]] },
-    { n: [0, 1, 0], pts: [[-R, R, -R], [-R, R, R], [R, R, R], [R, R, -R]] }, { n: [0, -1, 0], pts: [[-R, -R, R], [-R, -R, -R], [R, -R, -R], [R, -R, R]] },
-    { n: [0, 0, 1], pts: [[-R, -R, R], [R, -R, R], [R, R, R], [-R, R, R]] }, { n: [0, 0, -1], pts: [[R, -R, -R], [-R, -R, -R], [-R, R, -R], [R, R, -R]] },
-  ];
   const own = [];   // the planes given, in order, with their bevel width
   for (const pl of planes) {
     const l = len(pl.slice(0, 3)) || 1, n = [pl[0] / l, pl[1] / l, pl[2] / l], dd = pl[3] / l;
-    faces = clip(faces, n, dd);
     own.push({ n, d: dd, b: pl.length > 4 ? pl[4] : bevel });
   }
+  const cut = R => {
+    let fs = [
+      { n: [1, 0, 0], pts: [[R, -R, -R], [R, R, -R], [R, R, R], [R, -R, R]] }, { n: [-1, 0, 0], pts: [[-R, -R, R], [-R, R, R], [-R, R, -R], [-R, -R, -R]] },
+      { n: [0, 1, 0], pts: [[-R, R, -R], [-R, R, R], [R, R, R], [R, R, -R]] }, { n: [0, -1, 0], pts: [[-R, -R, R], [-R, -R, -R], [R, -R, -R], [R, -R, R]] },
+      { n: [0, 0, 1], pts: [[-R, -R, R], [R, -R, R], [R, R, R], [-R, R, R]] }, { n: [0, 0, -1], pts: [[R, -R, -R], [-R, -R, -R], [-R, R, -R], [R, R, -R]] },
+    ].map(f => ({ ...f, box: true }));
+    for (const p of own) fs = clip(fs, p.n, p.d);
+    return fs;
+  };
+  // 箱の壁が形に残る（どの面にも重ならない箱の面がある）のは、面が形を閉じていないか、形が箱より遠くまで伸びているか。
+  // 斜めに強く伸ばした細長い形は先が箱（面の距離の 8 倍）を突き抜け、先端が箱で切られて偽の角が出ていた（パーツエディタで八角柱の角が 16 → 18。
+  // tools/hullgrowtest.mjs）：箱を 16 倍ずつ 2 回まで広げ、壁が消えれば（閉じた形）そちらを使う。消えなければ閉じていない面の集まりなので、今までどおり最初の箱で
+  const walls = fs => fs.some(f => f.box && !own.some(p => dot(p.n, f.n) > 0.9999 && Math.abs(p.d - dot(p.n, f.pts[0])) < 1e-6));
+  let faces = cut(reach);
+  if (walls(faces)) for (const k of [16, 256]) { const g = cut(reach * k); if (!walls(g)) { faces = g; break; } }
+  faces = faces.map(f => { if (!f.box) return f; const { box, ...rest } = f; return rest; });
   // the box's faces that no plane replaced count as sharp planes (bevel none) — a box(w, h, d) is given as planes anyway
   faces = faces.map(f => { const o = own.find(p => dot(p.n, f.n) > 0.9999 && Math.abs(p.d - dot(p.n, f.pts[0])) < 1e-6); return { ...f, b: o ? o.b : 0 }; });
   // 面取り：隣り合う 2 面の辺ごとに、間の向きの平面で角を落とす
