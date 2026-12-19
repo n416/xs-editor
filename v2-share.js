@@ -8,6 +8,12 @@
 //   openUnit(doc, title) Ver2 の機体を開く, xsRole() 機体の種別の用途（武器だけの作品でも。前のサーバーへの出し直し用）, openScene(parts, title, role, ai) 機体エディタ 1 の機体を開く, kinds 用途の名前 }
 const CENTRAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? (new URLSearchParams(location.search).get('central') || 'http://localhost:8787') : 'https://ex-online-central.tobira-sys.workers.dev';
 const TOKEN_KEY = 'xs_token';
+// ゲームの住所。ここのログインは、ゲームの住所の小さい窓（ゲームの client/src/motionstore.ts ?login&for=xs）で受け取る：住所のサイトが違い、
+// ブラウザが保存を共にさせないので、同じ印を窓から postMessage でもらう。1 つのアカウントで使えるログインは一番新しい 1 つだけなので、
+// 別に入るとゲームの方が切れる（issue 1989）
+const GAME = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? CENTRAL : 'https://play.extendsuit.com';
+// ゲームを開ける住所（このエディタを開いたゲームのタブが、印を渡してくる。client/src/xseditor.ts）
+const GAMES = [GAME, CENTRAL, 'https://play.lagoonport.com', 'https://play.scrapstep.com'].map(u => new URL(u).origin);
 import { LEVELS, PRESETS, permText, markEdited, safeText } from './v2-origin.js';
 const PROVIDER_NAMES = { google: 'Google', discord: 'Discord' };
 // （Ver2 の機体を受け取れない前のサーバーは、unit を読まずにこう答える）
@@ -123,7 +129,8 @@ export function initShare(ctx) {
     const a = $('#shAuth'); a.innerHTML = '';
     if (share.me) {
       const out = el('button', '', 'ログアウト');
-      out.onclick = () => { setTok(null); share.me = null; share.perms = null; $('#shPerm').hidden = true; renderAuth(); loadShare(); };
+      // （中央でも印を無効にする：同じ印のゲーム・モーションエディタも出る。/api/logout を知らない前の中央では、ここだけ出る）
+      out.onclick = () => { central('/api/logout', 'POST').catch(() => { /* つながらない・前の中央 */ }); setTok(null); share.me = null; share.perms = null; $('#shPerm').hidden = true; renderAuth(); loadShare(); };
       a.append(el('span', 'who', `ログイン中：${share.me.name}`), out);
       if (share.perms) {   // （許可をまだ知らないサーバーでは出さない）
         const b = el('button', 'acc', '使い方の許可'), n = share.perms.asks_in.filter(x => !x.state).length;
@@ -139,6 +146,15 @@ export function initShare(ctx) {
     a.append(btns, reg);
     providers().then(ok => {
       const list = ['google', 'discord'].filter(p => ok[p]);
+      if (ok.xsedit) {   // （ゲームの窓を知らない前の中央では、下の今までの入り方）
+        const b = el('button', 'acc', 'ログイン'); b.title = 'ゲームと同じログインを使う。ゲームで入っていれば、押すだけで入る';
+        b.onclick = async () => {
+          b.disabled = true;
+          try { const t = await gameLogin(); if (t) await answered({ kind: 'login', token: t }); } catch (e) { sNote(e.message, true); }
+          b.disabled = false;
+        };
+        btns.appendChild(b); return;
+      }
       if (!list.length) { btns.textContent = 'いまログインに使える入口がありません。'; return; }
       for (const p of list) {
         const b = el('button', 'acc', `${PROVIDER_NAMES[p]} でログイン`);
@@ -151,6 +167,26 @@ export function initShare(ctx) {
         btns.appendChild(b);
       }
     });
+  }
+  /** ゲームの住所の小さい窓から、ログインの印をもらう。答えなしに閉じられたら null。 */
+  function gameLogin() {
+    const w = open(`${GAME}/motionstore.html?login&for=xs&at=${encodeURIComponent(location.origin)}`, 'xs-auth', 'popup,width=520,height=700');
+    if (!w) throw new Error('窓を開けませんでした。ブラウザのポップアップを許してください。');
+    return new Promise(done => {
+      const finish = t => { removeEventListener('message', onMsg); clearInterval(watch); done(t); };
+      const onMsg = e => { if (e.source === w && e.origin === new URL(GAME).origin && typeof e.data?.xsToken === 'string') finish(e.data.xsToken); };
+      addEventListener('message', onMsg);
+      const watch = setInterval(() => { if (w.closed) setTimeout(() => finish(null), 800); }, 500);
+    });
+  }
+  // ゲームから開かれた時：開いたゲームのタブに聞き、ゲームで入っていればそのままここも入る
+  if (window.opener) {
+    addEventListener('message', async e => {
+      if (e.source !== window.opener || !GAMES.includes(e.origin) || typeof e.data?.xsToken !== 'string' || e.data.xsToken === getTok()) return;
+      setTok(e.data.xsToken);
+      if (!box.hidden) { await loadMe(); await loadShare(); }
+    });
+    window.opener.postMessage({ xsedit: 'hello' }, '*');   // （中身の無い呼びかけ。印は、ゲームがこの住所あてに送る）
   }
   // Google・Discord のログイン（中央の server/central/oauth.ts）。小さな別窓で入口へ行き、答えは auth.html が同じ住所の
   // BroadcastChannel で渡す（手元の中央なら、中央のページが postMessage で）。別窓が開けない時は、このページごと行って戻る（#auth=）。
