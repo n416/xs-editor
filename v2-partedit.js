@@ -82,9 +82,11 @@ const val = (pc, k) => pc[k] ?? BLOCK0[k];
 /** 平面の集まり → 角（頂点）の並び [[x, y, z], ...]。近い点（0.0002 以内）は 1 つに：4 枚以上の面が集まる角は、面の数値を丸めた分だけ
  *  ごく小さな面に割れて、ほぼ同じ所に点がいくつも出る */
 export function cornersOf(planes) {
+  // 角は面の切り口（faces、倍精度）から読む。3D の形（positions、float32）から読んでいた頃は、読み直すたびに 1e-7 ほどずれ、同じ面の上の点が
+  // planesOf で別の面に割れ、回す・大きさを変える・大きく動かすたびに面と角が増えて、球（点 114）が面 660・角 302 になり、選ぶだけで数秒止まった
+  // （テスター 匿名希望0907さん 2026-12-19「『球』を弄っている時にとてつもなく重くなる」、依頼主「頂点数が爆増して死ぬ」。tools/hullgrowtest.mjs）
   const h = buildHull(planes, { reach: hullReach(planes) }), out = [], T = 2e-4;
-  for (let i = 0; i < h.positions.length; i += 3) {
-    const x = h.positions[i], y = h.positions[i + 1], z = h.positions[i + 2];
+  for (const f of h.faces) for (const [x, y, z] of f.pts) {
     if (!out.some(q => Math.abs(q[0] - x) < T && Math.abs(q[1] - y) < T && Math.abs(q[2] - z) < T)) out.push([x, y, z]);
   }
   return out;
