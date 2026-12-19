@@ -552,7 +552,9 @@ const boneOfPart = (p, cx, cz = 0, cy = 0) => {
   const g = boneGroupOf(p);
   if (BARREL_OTHER[g]) return barrelSide(p, g, cx);
   if (g === 'tire') return tireBone(p, cx, cy, cz);
-  if (g !== 'track') return sided(g, cx, cz);
+  // （知らない骨の名前（古い保存・手で書いたファイル）は、画面（freeparts.js holderKey）と同じく胴に付ける：骨の位置が無く、関節のチェックが止まっていた、issue 1990。
+  //  盾の形（shield）は体の骨ではないのでそのまま）
+  if (g !== 'track') { const n = sided(g, cx, cz); return n === 'shield' || GAME_BONES.some(([b]) => b === n) ? n : 'torso'; }
   const k = trackRankOf(p);
   return k >= 0 && k < TRACK_MAX ? `track${k + 1}_${cx >= 0 ? 'l' : 'r'}` : 'hips';
 };
@@ -1319,7 +1321,10 @@ function* jointSteps(id, only = null) {
   // 形の壊れた部品（頂点の位置に数でない値：保存した機体の大きさ・位置・回転の数が壊れた時など）は調べない。箱が NaN になり、全高・
   // 関節の位置・どの姿勢の高さも NaN になって、片膝立ちの合わせ（fitKneel）で止まっていた。名前は結果の文に出す（reportText の __broken）
   // [テスター しゃりんさん 2026-12-10 「調べられませんでした：Cannot read properties of null (reading 'legL')」、issue 1708]
-  const all = currentPieces(), finite = pc => pc.geo.attributes.position.array.every(Number.isFinite);
+  // 頂点の無い部品（「引く」ブロックで削りきったブロックなど）も調べない：触れる所もめり込む所も無く、その骨（ひじ・ひざの節、履帯）にほかの部品が
+  // 無いと骨の位置も行列も無くて、行列を比べる所（same）で止まった [テスター クシャーナさん 2026-12-19「Cannot read properties of undefined
+  // (reading 'elements')（three.module.js:6728）」、issue 1990]
+  const all = currentPieces().filter(pc => pc.geo.attributes.position?.count), finite = pc => pc.geo.attributes.position.array.every(Number.isFinite);
   const pieces = all.filter(finite), broken = [...new Set(all.filter(pc => !finite(pc)).map(pieceLabel))];
   const { at, whole } = jointPositions(pieces);
   const H = whole.max.y - whole.min.y;
@@ -1640,7 +1645,8 @@ function buildGameModel(opt = {}) {
   if (typeof opt.axisGlow === 'string' && /^#[0-9a-f]{6}$/i.test(opt.axisGlow)) root.userData.axisGlow = opt.axisGlow.toLowerCase();   // (AXIS 発動中の発光の色 — Ver2's paint.axisGlow, issue 1533; the game reads it: client/src/models.ts XsInstance.axisGlow, axisfx.ts)
   if (Array.isArray(opt.formWhen)) root.userData.formWhen = opt.formWhen.slice();   // (形態 2's model: when the game wears it — Ver2's adj.formWhen, v2-forms.js FORM_WHEN; client/src/models.ts reads it)   // (opt.body: the soles are y = 0 though parts hang lower; the game stands the model there, client/src/models.ts fromGltf)
   // skeleton: a tracked XS has no leg bones; the cannon mount only when barrels ride on it
-  const gameBones = GAME_BONES.filter(([n]) => !(tracked && /^(leg|shin|foot)_/.test(n)) && (!OPTIONAL_BONES.has(n) || lods[0].some(pc => pc.bone === n || (n === 'cannon' && (pc.bone === 'cannon_l' || pc.bone === 'cannon_r')) || pc.part.rig?.[n] || ((pc.part.blend || pc.part.bendJoint) && blendOfPiece(pc)?.to === n))));
+  // (a bone with no place (at) is not made: only shapes cut away to nothing ride on it, issue 1990)
+  const gameBones = GAME_BONES.filter(([n]) => at[n] && !(tracked && /^(leg|shin|foot)_/.test(n)) && (!OPTIONAL_BONES.has(n) || lods[0].some(pc => pc.bone === n || (n === 'cannon' && (pc.bone === 'cannon_l' || pc.bone === 'cannon_r')) || pc.part.rig?.[n] || ((pc.part.blend || pc.part.bendJoint) && blendOfPiece(pc)?.to === n))));
   const bones = {};
   for (const [name, parent] of gameBones) {
     const b = new THREE.Bone(); b.name = name;
@@ -1649,7 +1655,7 @@ function buildGameModel(opt = {}) {
     bones[name] = b;
   }
   const attach = attachPoints(lods[0]);
-  for (const [name, a] of Object.entries(attach)) if (a) {
+  for (const [name, a] of Object.entries(attach)) if (a && bones[a.bone]) {
     const n = new THREE.Bone(); n.name = name;
     n.position.copy(toGame(a.pos, floor).sub(toGame(at[a.bone], floor)));
     bones[a.bone].add(n);
@@ -1805,7 +1811,7 @@ function buildGameModel(opt = {}) {
       for (const pc of list) {
         if (level === 0) partRanges.push([pieceLabel(pc), pc.bone, P.length / 9, pc.geo.attributes.position.count / 3, (isHeld(pc.part) ? 1 : 0) | (pc.part.noHit ? 2 : 0) | (isLight(pc.part) ? 4 : 0)]);
         const pos = pc.geo.attributes.position, nor = pc.geo.attributes.normal;
-        const col = cls === 'skin' ? new THREE.Color(0xffffff) : new THREE.Color(pc.part.color), bi = boneIndex[pc.orb] ?? boneIndex[pc.bone];
+        const col = cls === 'skin' ? new THREE.Color(0xffffff) : new THREE.Color(pc.part.color), bi = boneIndex[pc.orb] ?? boneIndex[pc.bone] ?? boneIndex[GAME_BONES.find(([b]) => b === pc.bone)?.[1]] ?? boneIndex.hips;   // （骨を作らなかった時は親の骨、issue 1990）
         const uv = cls === 'skin' ? pc.geo.attributes.uv : null;
         const si = pc.part.rig ? pc.geo.attributes.skinIndex : null, sw = si ? pc.geo.attributes.skinWeight : null;
         const bl = !si && pc.orb == null ? blendOfPiece(pc, at) : null, bt = bl?.A ? boneIndex[bl.to] : undefined, bw = bt !== undefined ? blendWeights(pc, bl) : null;   // a part bending over a joint
