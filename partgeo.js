@@ -698,6 +698,15 @@ export function boxOf(pc) {
   g.dispose();
   return b;
 }
+/** 画面に出る形（「引く」で削った後）の 1 個めの範囲（パーツの座標）。形態の「回す」は、画面でも書き出しでもこの真ん中で回る（v2-forms.js showForms・上の formXfs）。
+ *  削られないブロックは boxOf と同じ（issue 2013） */
+export function drawBoxOf(def, pc) {
+  if (isSub(pc) || !cuttersOf(def, pc).length) return boxOf(pc);
+  const g = instGeosOf(def, pc)[0];
+  if (!g?.attributes.position?.count) return boxOf(pc);   // （まるごと削られて形が無い）
+  g.computeBoundingBox();
+  return g.boundingBox.clone().translate(new THREE.Vector3(...(pc.pos ?? [0, 0, 0])));
+}
 /** ブロックの頂点（パーツの座標。同じ点は 1 つに。面で囲った形へ変えるとき用） */
 export function pointsOf(pc) {
   const g = firstGeo(pc), a = g.attributes.position, p = pc.pos ?? [0, 0, 0], seen = new Map();

@@ -63,6 +63,16 @@ export function jointOrder(items) {
   const roots = items.filter(it => jointsOn(it).length).map(it => ({ it, d: jointAncestors(items, it) }));
   return roots.filter(r => r.d).sort((a, b) => a.d.length - b.d.length).map(r => r.it);
 }
+/** 同じ id のジョイントが 2 つ以上の付け根にあれば、並びで最初の物だけ残す（外した物があれば true）。前は「複製」が付け根のジョイントごと写し、
+ *  つながるパーツが写しの方の付け根と角度で置かれて、決めていない形態でも開いた（issue 2013）。前に保存した機体もこれで直る */
+export function dropTwinJoints(items) {
+  const seen = new Set(); let changed = false;
+  for (const it of items) {
+    const all = jointsOn(it), keep = all.filter(j => !seen.has(j.id) && seen.add(j.id));
+    if (keep.length !== all.length) { putJoints(it, keep); changed = true; }
+  }
+  return changed;
+}
 /** 新しいジョイントの id（今の items に無い物） */
 export const newJointId = items => { for (let n = 1; ; n++) if (!items.some(it => jointsOn(it).some(j => j.id === `j${n}`))) return `j${n}`; };
 /** 新しいジョイント（ヒンジ、付け根の原点に x の軸） */
@@ -132,16 +142,16 @@ export function blockLerp(pc, from, to, k) {
 }
 /**
  * つながったブロック pc の、形態 from → to の途中の { p: Vector3（ずらす）, q: Quaternion（ブロックの真ん中で回す） }（つながっていなければ null）。
- * pieces：同じパーツのブロック、kOf(pc)：ブロックの進み、centerOf(pc)：ブロックの真ん中（syncBlockJoints と同じ物）、memo：1 回の描き直しの中の覚え
+ * pieces：同じパーツのブロック、kOf(pc)：ブロックの進み、centerOf(pc)・turnOf(pc)：ブロックの真ん中（syncBlockJoints と同じ物）、memo：1 回の描き直しの中の覚え
  */
-export function blockJointAt(pieces, pc, from, to, kOf, centerOf, memo = new Map()) {
+export function blockJointAt(pieces, pc, from, to, kOf, centerOf, memo = new Map(), turnOf = centerOf) {
   if (!pc?.jt || from === to) return null;
   if (memo.has(pc)) return memo.get(pc);
   memo.set(pc, null);   // （輪になったつながりでも止まる）
   const rt = jointParent(pieces, pc), j = rt && jointsOn(rt).find(x => x.id === pc.jt);
   if (!j) return null;
-  const Cr = centerOf(rt), Ck = centerOf(pc), r = blockJointAt(pieces, rt, from, to, kOf, centerOf, memo) ?? blockLerp(rt, from, to, kOf(rt));
-  const T = new THREE.Matrix4().makeTranslation(Cr.x + r.p.x, Cr.y + r.p.y, Cr.z + r.p.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(r.q)).multiply(new THREE.Matrix4().makeTranslation(-Cr.x, -Cr.y, -Cr.z))
+  const Cr = centerOf(rt), Tr = turnOf(rt), Ck = turnOf(pc), r = blockJointAt(pieces, rt, from, to, kOf, centerOf, memo, turnOf) ?? blockLerp(rt, from, to, kOf(rt));
+  const T = new THREE.Matrix4().makeTranslation(Tr.x + r.p.x, Tr.y + r.p.y, Tr.z + r.p.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(r.q)).multiply(new THREE.Matrix4().makeTranslation(-Tr.x, -Tr.y, -Tr.z))
     .multiply(blockMotion(j, jointValueAt(j, from, to, kOf(pc)), Cr));
   const out = { p: Ck.clone().applyMatrix4(T).sub(Ck), q: new THREE.Quaternion().setFromRotationMatrix(T) };
   memo.set(pc, out);
@@ -199,7 +209,8 @@ export function dropJoint(it) { delete it.joint; delete it.jt; return it; }
 //   付け根の軸の点 at は、付け根のブロックの真ん中からの、パーツの座標（向きもパーツの x・y・z）。
 //   形態 n のつながるブロックの置き方 ＝ 付け根の形態 n の置き方 × ジョイントの動き（真ん中から at の点を通る軸）。形態 1 は動かない（付け根もつながるブロックも元の所）。
 //   それを、つながるブロックの真ん中 Ck で回す形に直す：r ＝ 置き方の向き、p ＝ 置き方で Ck が行く所 − Ck。
-// ブロックの真ん中は bakeForm と同じ boxOf の真ん中（削る前の形、繰り返し・ミラーの写しは入れない）。ミラーの写しは形態のずれが左右に返るので、写しも鏡に写した所で回る。
+// 真ん中は 2 つ（issue 2013）：軸の点 at の元（centerOf）は boxOf の真ん中（削る前の形、繰り返し・ミラーの写しは入れない）、形態の「回す」の中心（turnOf）は
+// 画面・書き出しが回す所＝「引く」で削った後の形の真ん中（partgeo.js drawBoxOf）。前はどちらも削る前の形で計算したので、削られたブロックが軸から外れて開いた。ミラーの写しは形態のずれが左右に返るので、写しも鏡に写した所で回る。
 // 繰り返しの写しは、写しごとに自分の真ん中で回るので、回るジョイントではずれる（スライダーはずれない）
 const D = Math.PI / 180;
 /** ブロック pc の形態 n の置き方（パーツの座標の行列）。C：ブロックの真ん中 */
@@ -220,21 +231,21 @@ export function blockForm(T, Ck) {
 }
 /**
  * パーツのブロック pieces のつながるブロックの形態のずれ（とジョイントの遅れ）を、ジョイントから計算し直す（変わった物があれば true）。
- * top：形態の数、centerOf(pc)：ブロックの真ん中（THREE.Vector3、パーツの座標）、delayOf(pc)：ブロックの遅れ（ミリ秒）、maxDelay：遅れの上限。
+ * top：形態の数、centerOf(pc)：軸の点の元にするブロックの真ん中（THREE.Vector3、パーツの座標）、turnOf(pc)：形態の「回す」の中心（上の説明）、delayOf(pc)：ブロックの遅れ（ミリ秒）、maxDelay：遅れの上限。
  * 付け根の無いつながり・輪になるつながりは外す。親のジョイントから先に計算する（jointOrder）ので、ジョイントの先のジョイントも付いて回る
  */
-export function syncBlockJoints(pieces, top, centerOf, delayOf, maxDelay) {
-  let changed = false;
+export function syncBlockJoints(pieces, top, centerOf, delayOf, maxDelay, turnOf = centerOf) {
+  let changed = dropTwinJoints(pieces);
   for (const pc of pieces) if (pc.jt && (!jointParent(pieces, pc) || jointAncestors(pieces, pc) == null)) { delete pc.jt; changed = true; }
-  const C = new Map(), cen = pc => { if (!C.has(pc)) C.set(pc, centerOf(pc)); return C.get(pc); };
+  const memo = f => { const C = new Map(); return pc => { if (!C.has(pc)) C.set(pc, f(pc)); return C.get(pc); }; }, cen = memo(centerOf), turn = memo(turnOf);
   for (const rt of jointOrder(pieces)) for (const j of jointsOn(rt)) {
     const dl = jointDelayOf(j, delayOf(rt));
     for (const ct of pieces) {
       if (ct === rt || ct.jt !== j.id) continue;
       for (let n = 2; n <= top; n++) {
-        const T = blockPlace(rt, n, cen(rt)).multiply(blockMotion(j, jointValue(j, n), cen(rt)));
+        const T = blockPlace(rt, n, turn(rt)).multiply(blockMotion(j, jointValue(j, n), cen(rt)));
         const before = JSON.stringify(ct.forms?.[n] ?? null);
-        const all = { ...(ct.forms ?? {}) }, f = { ...(all[n] ?? {}), ...blockForm(T, cen(ct)) };
+        const all = { ...(ct.forms ?? {}) }, f = { ...(all[n] ?? {}), ...blockForm(T, turn(ct)) };
         for (const k of ['p', 'r']) if (f[k].every(v => !v)) delete f[k];
         if (Object.keys(f).length) all[n] = f; else delete all[n];
         if (Object.keys(all).length) ct.forms = all; else delete ct.forms;

@@ -197,7 +197,7 @@ export function showForms(roots, from0, to0, t, baseMat, opAt = null, jointAt = 
     o.position.copy(C).add(_w.copy(a.p).lerp(b.p, k)).sub(_v.copy(_c).multiply(o.scale).applyQuaternion(o.quaternion));
     // 印のある回す（上の seen）：縦横で違う倍率に置いたパーツの中なら、回りを画面で見た回りに直した行列で置く（位置・向き・拡大では表せない）。
     // 行列 = 真ん中 C を (C + ずらす) へ · S⁻¹·W·S · 縮める · C を原点へ · 形態 1 の置き方（W = fb.q·q·fb.q⁻¹：今までの回り方をパーツの座標で書いた物）
-    const S = !jm && (a.seen || b.seen) && o.parent ? stretchAt(o.parent) : null;
+    const S = !pc.jt && (a.seen || b.seen) && o.parent ? stretchAt(o.parent) : null;
     if (S) {
       const Rf = new THREE.Matrix4().makeRotationFromQuaternion(fb.q), W = Rf.clone().multiply(new THREE.Matrix4().makeRotationFromQuaternion(_q)).multiply(Rf.clone().invert());
       const s2 = Math.max(sc, 1e-4), to = _w.copy(C).add(_v.copy(a.p).lerp(b.p, k));
@@ -240,7 +240,7 @@ function seeAs(m, see, op) {
  * 形態 n の見た目を形に焼き込んだ機体の文書（ゲームへ形態 n の模型を書き出す：v2.js exportGame0 の opt.form）。doc は unitDoc() の写し。
  * 自分のパーツのブロックごとに、showForms と同じ置き方（ブロックの真ん中＝削る前の形の箱の中心で r 回し、p ずらす。ミラーの写しは
  * partgeo.js が焼き込んだ形を写すので逆へ動く）を、面で囲った形は面に、ほかは置き方 tf に入れる。色は color に、hide のブロックは除く。
- * boxOf：partgeo.js のブロックの範囲（パーツの座標、pos 込み）。opt.shape：形だけ（色は形態 1 のまま）。光の部品は色ごとに材質が分かれるので、
+ * boxOf(pc, def)：partgeo.js のブロックの範囲（パーツの座標、pos 込み。ジョイントにつながったブロックは削った後の形：v2.js formBox）。opt.shape：形だけ（色は形態 1 のまま）。光の部品は色ごとに材質が分かれるので、
  * 色を替えると模型の三角形の並びが形態 1 と変わる：ゲームは同じ並びの 2 つの模型の間を頂点ごとに動かす（client/src/models.ts axisMorph）
  */
 // opt.shrinkHidden：出さないブロックを除かず、真ん中へ HIDE_S まで縮めて残す（武器の形態 2：形態 1 と同じブロック・同じ並びの三角形にして、
@@ -272,14 +272,14 @@ export function bakeForm(doc, n, boxOf, opt = {}) {
       if (!p.some(v => v) && !r.some(v => v) && s === 1) continue;
       if (perInst?.has(pc)) {
         // （印のある回す（seen）：画面と同じく、置いたパーツの伸び S で S⁻¹·R·S にした回りの行列 L を渡す）
-        const S = f.seen && r.some(v => v) ? opt.stretch?.(id) ?? null : null;
+        const S = f.seen && !pc.jt && r.some(v => v) ? opt.stretch?.(id) ?? null : null;
         const L = S ? seenTurn(new THREE.Matrix4().makeRotationFromQuaternion(q.setFromEuler(_e.set(r[0] * D, r[1] * D, r[2] * D, 'XYZ'))), S).elements.slice() : null;
         pc.formAt = { p: p.slice(), r: r.slice(), s, ...(L ? { L } : {}) };
         continue;
       }
       // ブロックの座標（パーツの座標から pos を引いた物）で：x' = c + p + R (x − c)
       const pos = pc.pos ?? [0, 0, 0];
-      boxOf(pc).getCenter(c).sub(new THREE.Vector3(...pos));
+      boxOf(pc, def).getCenter(c).sub(new THREE.Vector3(...pos));
       q.setFromEuler(_e.set(r[0] * D, r[1] * D, r[2] * D, 'XYZ'));
       // 印のある回す（seen、issue 1493）：置いたパーツの伸び S（opt.stretch(パーツの id)。画面の showForms と同じ）で S⁻¹·R·S にする（ジョイントにつながったブロックは除く）
       const S = f.seen && !pc.jt && r.some(v => v) ? opt.stretch?.(id) ?? null : null;
@@ -403,7 +403,7 @@ export const canLiftPieces = (def, n, jointsOf) => !(def?.pieces ?? []).some(pc 
  * 塗らない役（role 'keep'）にして形態 n の色のまま見せ、色を持たなかったほかの形態には前の形態 1 の画面の色を書く
  */
 export function liftPieces(def, n, N, boxOf, stretch, jointsOf, sync, shown = pc => pc.color ?? null) {
-  const ps = def.pieces ?? [], S = stretch?.(def.id) ?? null, cen = pc => boxOf(pc).getCenter(new THREE.Vector3());
+  const ps = def.pieces ?? [], S = stretch?.(def.id) ?? null, cen = pc => boxOf(pc, def).getCenter(new THREE.Vector3());
   for (const pc of ps) dropForm1(pc);
   const keep = ps.filter(pc => !formOf(pc, n)?.hide);
   const plan = keep.map(pc => ({ pc, f: formOf(pc, n), c: cen(pc), color: shown(pc), old: pc.forms ?? {} }));

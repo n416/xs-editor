@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { buildHull, hullReach, movePlanes, hasSmoothMarks, smoothSets, smoothFollow, markPlane } from './hull.js';
 import { planesFromPoints } from './xsasm-lib.js';
 import { ROLE_LABEL, ROLE_COLOR, GLOW_ROLES, roleOf } from './paint.js';
-import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs, cuttersOf, setOp } from './partgeo.js';
+import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, drawBoxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs, cuttersOf, setOp } from './partgeo.js';
 import { BONE_CHOICES, PIVOT_CHOICES, groupOfPart, pivotOfPart, isGlowPart, isTrackedSet, markTurret } from './freeparts.js';
 import { profileEditor, symOk, symTwin, symInsert, symRemove, mirrorRight } from './v2-profile.js';
 import { FORM_DELAY_MAX, FORM_MAX, formDelayOf, formOf, setForm, ownWhenHtml, wireOwnWhen, setOwnWhen, FORM_WHEN } from './v2-forms.js';
@@ -999,7 +999,7 @@ export function initPartEdit(ctx) {
     if (!ps.some(p => p.joint || p.jt)) return false;
     const had = ps.map(p => !!p.forms);
     const top = Math.min(FORM_MAX, Math.max(ctx.forms(), ...ps.flatMap(p => jointsOn(p).flatMap(j => Object.keys(j.v ?? {}).map(Number).filter(Number.isFinite)))));
-    if (!syncBlockJoints(ps, top, centerOf, formDelayOf, FORM_DELAY_MAX)) return false;
+    if (!syncBlockJoints(ps, top, centerOf, formDelayOf, FORM_DELAY_MAX, p => drawBoxOf(d, p).getCenter(new THREE.Vector3()))) return false;
     // （カタログ型のパーツは、形態を持つブロックだけ写しを 1 つずつのメッシュにするので、持つ・持たないが変わったら作り直す：wireForms と同じ）
     if (!d.free && ps.some((p, i) => had[i] !== !!p.forms)) ctx.rebuild(); else ctx.showForms();
     return true;
