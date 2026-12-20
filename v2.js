@@ -3918,7 +3918,7 @@ $('#bWeaponGlb').onclick = async () => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([u8], { type: 'model/gltf-binary' })); a.download = file; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     box.innerHTML = `<b>${file} を書き出しました</b>（${(u8.length / 1024).toFixed(0)} KB）<br>握る所から先まで ${p.len.toFixed(2)} m・後ろへ ${p.behind.toFixed(2)} m、三角形 ${p.tris.toLocaleString()}、描画 ${p.calls} 回${p.muzzle ? '、弾の出る所あり' : ''}<br>`
         + (p.form2 ? (p.form2.ok ? '形態 2（変形）：動きとして入りました<br>' : `<span style="color:var(--warn)">形態 2（変形）：動きにできませんでした（${p.form2.why}）。削る部品が形態 2 で動くと、形が変わって動きにできません</span><br>`) : '')
-      + `<span class="hint">自分の画面だけで使うには：ゲームの設定の「自分のスキン」→「自分の武器のスキン」の「武器の .glb を選ぶ」でこのファイルを入れる（形の名前 ${shape} の武器が、次の出撃から自分の XS の手でこの見た目になる。ほかの人には見えない。当たり・性能・弾の出る所は今の武器のまま）。`
+      + `<span class="hint">自分の画面だけで使うには：ゲームの設定の「自分のスキン」→「自分の武器のスキン」の「武器の .glb を選ぶ」でこのファイルを入れる（形の名前 ${shape} の武器が、次の出撃から自分の XS の手でこの見た目になる。「当てる範囲」で、同じ系統だけ・武器 1 つだけにもできる。ほかの人には見えない。当たり・性能・弾の出る所は今の武器のまま）。`
       + `みんなのゲームに入れるのは、作品を「みんなの機体」に投稿して採用された時（運営が tools/sharewpn.ts で取り込む）</span>`;
   } catch (e) { box.textContent = '書き出せませんでした：' + (e?.message ?? e); }
 };
@@ -4631,7 +4631,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'cfc763d';
+const BUILD = '96e7199';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
