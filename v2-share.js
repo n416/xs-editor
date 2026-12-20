@@ -46,8 +46,10 @@ const CSS = `
 #shareBox .card .btns { display: flex; flex-wrap: wrap; gap: 4px; margin-top: auto; }
 #shareBox .card button.liked { color: #ff7a9a; border-color: #ff7a9a; }
 #shareBox .sep { grid-column: 1 / -1; color: var(--dim); border-top: 1px solid var(--line); padding-top: 6px; }
-#shareBox .foot { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+/* 知らせ（投稿できない理由など）は、一覧が長くても窓の下の端にいつも見える：一覧の下に置いたままだと、上の「投稿」を押した人には見えない（issue 2016） */
+#shareBox .foot { display: flex; gap: 8px; align-items: center; margin-top: 8px; position: sticky; bottom: -14px; z-index: 2; background: var(--panel); padding: 6px 0; }
 #shareBox #shNote { flex: 1; }
+#shareBox #shNote.warn { color: var(--warn); border: 1px solid var(--warn); border-radius: 6px; padding: 5px 8px; font-size: 13px; }
 #shareBox #shCheck { white-space: pre-line; margin: 4px 0; }
 #shareBox p.hint a { color: var(--acc); }
 #shareBox .card .meta.perm { color: #9fd3a8; }
@@ -121,7 +123,7 @@ export function initShare(ctx) {
   const group = r => r === 'weapon' ? 'weapon' : (ctx.ships ?? []).includes(r) ? 'ship' : 'xs';
   const tabGroup = () => share.tab === 'weapon' || share.tab === 'ship' ? share.tab : 'xs';
   const fits = m => (share.author ? m.user_id === share.author.id : share.tab === 'mine' || tabGroup() === group(m.role)) && found(m);
-  const sNote = (t, warn) => { const n = $('#shNote'); n.textContent = t; n.style.color = warn ? 'var(--warn)' : ''; };
+  const sNote = (t, warn) => { const n = $('#shNote'); n.textContent = t; n.classList.toggle('warn', !!warn && !!t); };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const close = () => { box.hidden = true; };
 
@@ -417,7 +419,7 @@ export function initShare(ctx) {
       for (const m of shown) grid.appendChild(card(m));
       $('#shMore').hidden = !r.more;
       sNote(shown.length || append ? '' : share.q ? `「${share.q}」に合う物はありません。` : share.tab === 'weapon' ? 'まだ武器がありません。' : share.tab === 'ship' ? 'まだ艦がありません。' : 'まだ機体がありません。');
-    } catch (e) { if (late()) return; sNote(e.message === '見つかりません。' ? 'みんなの機体は準備中です（サーバーがまだ対応していません）。' : e.message, true); }
+    } catch (e) { if (late()) return; sNote(e.message === '見つかりません。' ? 'みんなの機体は準備中です（サーバーがまだ対応していません）。' : e.message, true); return false; }   // （false：一覧を読めなかった）
   }
   $('#shMore').onclick = () => { share.page++; loadShare(true); };
   const find = () => { share.q = $('#shQ').value.trim().slice(0, 40); return loadShare(); };
@@ -454,6 +456,28 @@ export function initShare(ctx) {
     share.checkNote = c.ok ? '' : c.thrown ? 'つながり・関節のチェックができませんでした（上の欄）。そのまま出しました。' : 'つながり・関節のチェックで問題が出ています（上の一覧）。そのまま出しました。';
     return { unit: markEdited(ctx.doc()), ai: $('#shAi').value.trim().slice(0, 40), role: ctx.role(), thumb: ctx.thumb() };
   }
+  // 「投稿」「上書き」は、どの道で終わっても知らせを出す（issue 2016）。送っている間にもう一度押しても 1 回だけ
+  let sendingNow = false;
+  const notSent = (what, why) => sNote(`${what}していません：${why}`, true);
+  /** what（投稿・上書き）を送る：調べる → ask で確かめる → 送る。送れたらサーバーの答え、送らなかったら（知らせを出して）null */
+  async function send(what, ask, path, method, more = {}) {
+    if (sendingNow) return null;
+    sendingNow = true;
+    try {
+      const body = await ready(what);
+      if (!body) return null;
+      if (!confirm(ask)) { notSent(what, '確認の窓で「キャンセル」になりました。窓が出なかった時は、このページを開き直してください。'); return null; }
+      sNote(`${what}する機体を送っています…`);
+      return await sendModel(path, method, { ...more, ...body });
+    } catch (e) {
+      if (refused(e)) return null;
+      if (!e.status) console.error(what + 'の途中で例外', e);
+      notSent(what, OLD_SERVER.test(e.message) ? 'サーバーが、機体エディタ Ver2 の機体の投稿にまだ対応していません（サーバーの更新待ち）。' : e.message + (e.status ? '' : errWhere(e)));
+      return null;
+    } finally { sendingNow = false; }
+  }
+  /** 投稿した物がどのタブに出るか */
+  const whereShown = role => ({ weapon: '「武器」のタブ', ship: '「艦」のタブ' })[group(role)] ?? '「新着」のタブ';
 
   function card(m) {
     const c = el('div', 'card'), th = el('div', 'th'), img = el('img');
@@ -487,10 +511,10 @@ export function initShare(ctx) {
     if (m.mine) {
       heart.disabled = true; heart.title = '自分の機体にはイイネできません';
       button('上書き', async () => {
-        const body = await ready('上書き');
-        if (!body || !confirm(`「${m.title}」を今の機体で上書きしますか？`)) return;
-        try { await sendModel(`/api/models/${m.id}`, 'PUT', body); await loadShare(); sNote(`「${m.title}」を上書きしました。${share.checkNote ?? ''}`, !!share.checkNote); }
-        catch (e) { if (!refused(e)) sNote(OLD_SERVER.test(e.message) ? 'サーバーが、機体エディタ Ver2 の機体の投稿にまだ対応していません（サーバーの更新待ち）。' : e.message, true); }
+        if (!await send('上書き', `「${m.title}」を今の機体で上書きしますか？`, `/api/models/${m.id}`, 'PUT')) return;
+        await loadShare();
+        const at = m.hidden ? '（通報により非表示中なので、ほかの人の一覧には出ません）' : '「新着」での並びは、最初に投稿した時のままです。';
+        sNote(`「${m.title}」を上書きしました。${at}${share.checkNote ?? ''}`, !!share.checkNote);
       });
       if (m.perm) button('許可', () => openModelPerm(m)).title = 'この機体のパーツを、ほかの人がどこまで使ってよいか';
       button('削除', async () => {
@@ -526,14 +550,13 @@ export function initShare(ctx) {
     const title = $('#shTitle').value.trim();
     if (!title) { sNote('機体名を入れてください。', true); return; }
     if (share.me && share.perms && !share.perms.prefs) { openPerm(true); sNote('先に、使い方の許可を決めてください（1 回だけ）。', true); return; }
-    const body = await ready('投稿');
-    if (!body || !confirm(`「${title}」を公開します。\nだれでも見られるようになります。よろしいですか？`)) return;
-    try {
-      await sendModel('/api/models', 'POST', { title, ...body });
-      $('#shTitle').value = '';
-      await setTab('mine');
-      sNote(`「${title}」を投稿しました。${share.checkNote ?? ''}`, !!share.checkNote);
-    } catch (e) { if (!refused(e)) sNote(OLD_SERVER.test(e.message) ? 'サーバーが、機体エディタ Ver2 の機体の投稿にまだ対応していません（サーバーの更新待ち）。' : e.message, true); }
+    const role = ctx.role();
+    const r = await send('投稿', `「${title}」を公開します。\nだれでも見られるようになります。よろしいですか？`, '/api/models', 'POST', { title });
+    if (!r) return;
+    $('#shTitle').value = '';
+    share.q = $('#shQ').value = '';   // （探す言葉が残っていると、投稿した機体が一覧から外れて見えない。issue 2016）
+    const listed = await setTab('mine');
+    sNote(`「${title}」を投稿しました。${listed === false ? '一覧を読めませんでした。少し待って「自分の機体」を押してください。' : `「自分の機体」と${whereShown(role)}に出ます。`}${share.checkNote ?? ''}`, listed === false || !!share.checkNote);
   };
   $('#shClose').onclick = close;
   box.addEventListener('pointerdown', e => { if (e.target === box) close(); });
