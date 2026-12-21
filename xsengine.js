@@ -869,7 +869,9 @@ function autoNozzles(pieces) {
   const groups = new Map();
   for (const pc of pieces) {
     if (isHeld(pc.part)) continue;
-    const full = pc.part.name ?? '', own = full.split('・').pop();
+    // （パーツエディタの写し・反転が末尾に付ける印（v2-partedit.js copyBlock・uniqueName：「噴射口の光（反転）」「…（写し） 2」）は除いて読む。
+    //  除かないと、写した光や殻の 1 つずつが噴射口の本体と数えられ、横や真下へ余分な炎が出た。セルド・エクスキャノン（SMR仕様）、issue 2048）
+    const full = (pc.part.name ?? '').replace(/(（(反転|写し)）( \d+)?)+$/, ''), own = full.split('・').pop();
     let role = null, base = own;
     const m = own.match(/^(.*噴射口.*?)の(殻|輪|のど|奥|口|付け根|光|台)( ?\d+)?$/), ring = !m && own.match(/^(.*噴射口.*?)（\d+）$/);
     if (m) { base = m[1]; role = { 殻: 'shell', 輪: 'shell', のど: 'in', 奥: 'in', 口: 'mouth', 付け根: 'root', 光: 'light', 台: null }[m[2]]; }
