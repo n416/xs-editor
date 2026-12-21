@@ -2452,16 +2452,19 @@ function reseatGear(def) {
 }
 // 「同じ部位は入れ替える」の入り切りを覚える（この画面を開いた人のブラウザだけ）
 let thumbR = null, thumbScene = null;
-function thumbnail(def, cv) {
+/** カタログのボタンの絵。canvas のまま並べず、画像（PNG）にして img に入れる：canvas 600 枚ほどは、スマートフォンなどで GPU が失われると中身が全部空（真っ黒）になり、
+ *  3D の画面が戻っても戻らなかった [テスター WonD さん 2026-12-22 #不具合報告用「各パーツのサムネイル画像が見えなくなってしまっている（真っ黒に表示される）」, issue 2060] */
+function thumbnail(def, img) {
   const w = 192, h = 144;
-  cv.width = w; cv.height = h;
   if (!thumbR) {
     thumbR = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), antialias: true, alpha: true, preserveDrawingBuffer: true });
     thumbR.setSize(w, h, false);
     thumbScene = new THREE.Scene();
     thumbScene.add(new THREE.HemisphereLight(0xdde4f0, 0x1a1c22, 0.9));
     const k = new THREE.DirectionalLight(0xffffff, 1.3); k.position.set(1, 2, 1.5); thumbScene.add(k);
+    thumbR.domElement.addEventListener('webglcontextrestored', redrawAllThumbs);   // （three が戻した後に呼ばれる）
   }
+  if (thumbR.getContext().isContextLost()) return;   // 失われている間は描けない。今の絵を残し、戻った時に描き直す
   const g0 = groupOf({ part: def.id, mov: [0, 0, 0], rot: [0, 0, 0], scal: [1, 1, 1] }, -1), g = def.free ? new THREE.Group().add(g0, ...g0.userData.extra.values()) : g0;
   thumbScene.add(g);
   const b = new THREE.Box3().setFromObject(g);
@@ -2470,16 +2473,31 @@ function thumbnail(def, cv) {
   cam.position.copy(c).add(new THREE.Vector3(0.7, 0.3, 0.75).multiplyScalar(size * 1.9));
   cam.lookAt(c);
   thumbR.render(thumbScene, cam);
-  cv.getContext('2d').drawImage(thumbR.domElement, 0, 0);
+  img.src = thumbR.domElement.toDataURL();
   thumbScene.remove(g);
 }
 const catButtons = new Map();
+/** 絵を描く WebGL が失われて戻った：失われている間に描けなかった絵が残らないように、全部を 1 コマ 10 ms までに区切って描き直す */
+let thumbRun = 0;
+function redrawAllThumbs() {
+  const run = ++thumbRun, left = [...catButtons.keys()], cv = thumbR.domElement;
+  thumbR.setSize(cv.width, cv.height, false);   // GPU ごと落ちた後の Chrome は、大きさを入れ直すまで、描けても canvas から取り出す絵が空になる（tools/v2thumbtest.ts）
+  const step = () => {
+    if (run !== thumbRun || thumbR.getContext().isContextLost()) return;   // また失われたら、次に戻った時に初めから
+    for (const t0 = performance.now(); left.length && performance.now() - t0 < 10;) {
+      const id = left.shift(), def = byId[id], img = catButtons.get(id)?.querySelector('img');
+      if (def && img?.isConnected) try { thumbnail(def, img); } catch (e) { console.warn('thumbnail', id, e); }
+    }
+    if (left.length) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
 /** 形が読み込まれた：その形を使うカタログのボタンの絵を描き直す（ゲームの武器の模型 issue 1101 など、絵を描いた時にまだ形が無かった物は空の絵だった） */
 function redrawThumbs(meshId) {
   for (const def of FREE) {
     if (!def.pieces.some(pc => pc.mesh === meshId)) continue;
-    const cv = catButtons.get(def.id)?.querySelector('canvas');
-    if (cv?.isConnected) try { thumbnail(def, cv); } catch (e) { console.warn('thumbnail', def.id, e); }
+    const img = catButtons.get(def.id)?.querySelector('img');
+    if (img?.isConnected) try { thumbnail(def, img); } catch (e) { console.warn('thumbnail', def.id, e); }
   }
 }
 // 左のタブ：部位ごとにカタログを出す
@@ -2515,7 +2533,7 @@ function renderCatalog() {
       const grid = document.createElement('div'); grid.className = 'cat'; sec.appendChild(grid);
       for (const def of list.filter(p => p.cat === cat)) {
         const b = document.createElement('button');
-        const cv = document.createElement('canvas'); b.appendChild(cv);
+        const img = document.createElement('img'); img.alt = ''; img.draggable = false; b.appendChild(img);
         const s = document.createElement('span'); s.textContent = (def.user ? '★ ' : '') + def.name; b.appendChild(s);
         b.title = def.name + (placeOf(def).pair ? '（左右の対）' : '');
         if (def.user) {   // だれの機体から来たパーツか（出どころの記録がある物だけ）
@@ -2536,7 +2554,7 @@ function renderCatalog() {
         }
         grid.appendChild(b);
         catButtons.set(def.id, b);
-        try { thumbnail(def, cv); } catch (e) { console.warn('thumbnail', def.id, e); }
+        try { thumbnail(def, img); } catch (e) { console.warn('thumbnail', def.id, e); }
       }
     }
   }  addMoreLabel(); fillMakers();
@@ -4631,7 +4649,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '31a0b39';
+const BUILD = '1c7e8e3';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
