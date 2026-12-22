@@ -791,6 +791,8 @@ $('#bViewHome').onclick = resetView;
     new MutationObserver(lit).observe(pop, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); lit();
   }
   document.addEventListener('pointerdown', e => { if (!e.target.closest('.menu')) close(); });
+  // カタログの ★ の ⋯ メニューも、外を押すと閉じる
+  document.addEventListener('pointerdown', e => { if (!e.target.closest('.cat .ops')) document.querySelectorAll('.cat .ops.open').forEach(o => o.classList.remove('open')); });
   addEventListener('resize', close);
   addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.menu.open')) close(); }, true);
 }
@@ -2552,7 +2554,9 @@ function renderCatalog() {
         // 自分のパーツ（★）：カタログから直接、直す・複製・消す（機体に置かなくてもできる）
         if (def.user && !def.deco) {   // （武器の飾りは、元の武器を直す・消すと一緒に変わる）
           const ops = document.createElement('span'); ops.className = 'ops';
-          ops.innerHTML = '<span class="name" title="名前を変える・だれの機体から来たパーツかを見る">名前</span><span class="edit" title="このパーツをパーツエディタで開いて直す">直す</span><span class="dup" title="このパーツの写しを、カタログの同じ部位に ★ 付きで作る（元のパーツは変わらない。写しを「直す」で派生品にする）">複製</span><span class="del" title="このパーツをカタログから消す">消す</span>';
+          ops.innerHTML = '<span class="more" title="このパーツの名前・直す・複製・消す">⋯</span><span class="opsmenu"><span class="name" title="名前を変える・だれの機体から来たパーツかを見る">名前</span><span class="edit" title="このパーツをパーツエディタで開いて直す">直す</span><span class="dup" title="このパーツの写しを、カタログの同じ部位に ★ 付きで作る（元のパーツは変わらない。写しを「直す」で派生品にする）">複製</span><span class="del" title="このパーツをカタログから消す">消す</span></span>';
+          ops.querySelector('.more').onclick = e => { e.stopPropagation(); const on = !ops.classList.contains('open'); document.querySelectorAll('.cat .ops.open').forEach(o => o.classList.remove('open')); ops.classList.toggle('open', on); };
+          ops.querySelector('.opsmenu').addEventListener('click', e => { e.stopPropagation(); ops.classList.remove('open'); });
           ops.querySelector('.name').onclick = e => { e.stopPropagation(); if (!busy()) openPartName(def); };
           ops.querySelector('.edit').onclick = e => { e.stopPropagation(); if (busy()) return; selected = -1; gizmo.detach(); PE.startDef(def); };
           ops.querySelector('.dup').onclick = e => { e.stopPropagation(); dupUserPart(def); };
@@ -4664,7 +4668,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '3989766';
+const BUILD = 'b59c92c';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
