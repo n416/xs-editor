@@ -5,45 +5,79 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>機体エディタ</title>
 <script src="./i18n.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Extra+Condensed:wght@500;800;900&family=Chakra+Petch:wght@500;700&family=Share+Tech+Mono&family=Zen+Kaku+Gothic+New:wght@400;700;900&display=swap">
 <style>
-  :root { --bg: #14161a; --panel: #1d2026; --line: #2c3038; --text: #e2e5ec; --dim: #9aa0aa; --acc: #6fb3ff; }
+  /* LP（extendsuit.com、lp/style.css）と同じ色・字・形 [依頼主 2026-12-22「LPのトンマナに合わせて」] */
+  :root {
+    --bg: #0a0d12; --panel: #151b25; --ink: #eef2f7; --soft: #c2ccd9; --muted: #7f8b9c; --line: #263140; --accent: #f0b43c; --blue: #3d7bff;
+    --wide: "Saira Extra Condensed", "Chakra Petch", "Zen Kaku Gothic New", sans-serif;
+    --display: "Chakra Petch", "Zen Kaku Gothic New", system-ui, sans-serif;
+    --body: "Zen Kaku Gothic New", "Hiragino Sans", "Yu Gothic", system-ui, sans-serif;
+    --mono: "Share Tech Mono", ui-monospace, monospace;
+    --out: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  :root:lang(zh-Hant) { --body: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif; }
+  :root:lang(ko) { --body: "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.8 system-ui, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: 48px 16px 64px; }
-  h1 { font-size: 28px; margin: 0 0 8px; }
-  .lead { color: var(--dim); margin: 0 0 36px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; margin-bottom: 18px; }
-  .card h2 { font-size: 22px; margin: 0 0 4px; }
-  .card .what { font-size: 18px; margin: 0 0 18px; }
-  .go { display: inline-block; padding: 10px 20px; border-radius: 8px; background: #2b4a6f; border: 1px solid #3d6a9c; color: #fff; text-decoration: none; font-weight: 600; }
-  .v3 .go { background: #5a4126; border-color: #8a6233; }
-  .go:hover { filter: brightness(1.15); }
-  .flow { margin: 40px 0; padding: 20px 24px; border: 1px dashed var(--line); border-radius: 12px; color: var(--dim); }
-  .flow b { color: var(--text); }
-  .guide { display: block; text-align: center; padding: 18px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); color: var(--acc); font-size: 18px; font-weight: 600; text-decoration: none; }
-  .lang { float: right; }
-  .lang select { font: inherit; font-size: 14px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
-  .guide:hover { border-color: #3d6a9c; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.85 var(--body); -webkit-font-smoothing: antialiased; }
+  body::before { content: ""; position: fixed; inset: 0; pointer-events: none; background: radial-gradient(80% 60% at 50% -10%, rgba(61, 123, 255, 0.14), transparent 70%); }
+  .top { position: sticky; top: 0; z-index: 5; height: 60px; padding: 0 clamp(16px, 3vw, 36px); display: flex; align-items: center; justify-content: space-between; gap: 12px; background: rgba(10, 13, 18, 0.88); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .brand { display: inline-flex; align-items: center; color: var(--ink); text-decoration: none; }
+  .brand b { font-family: var(--display); letter-spacing: 0.1em; font-size: 15px; white-space: nowrap; }
+  .slash { display: inline-flex; gap: 3px; margin-right: 10px; transform: skewX(-18deg); }
+  .slash i { width: 5px; height: 18px; background: var(--accent); } .slash i + i { background: var(--blue); }
+  main { position: relative; max-width: 880px; margin: 0 auto; padding: clamp(40px, 7vw, 80px) clamp(18px, 4vw, 40px) 72px; }
+  .kicker { display: flex; align-items: center; gap: 14px; font: 13px var(--mono); letter-spacing: 0.14em; color: var(--accent); text-transform: uppercase; }
+  .kicker b { width: 46px; height: 2px; background: var(--accent); }
+  h1 { margin: 12px 0 6px; font: 900 clamp(34px, 6vw, 60px)/1.15 var(--body); letter-spacing: 0.02em; }
+  .lead { color: var(--soft); margin: 0 0 clamp(30px, 5vw, 48px); }
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .card { position: relative; padding: 34px 30px 30px; background: var(--panel); overflow: hidden; transition: background 0.4s; }
+  .card:hover { background: #1b2331; }
+  .card::before { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 2px; background: var(--accent); transform: scaleX(0.18); transform-origin: left; transition: transform 0.5s var(--out); }
+  .card.v3::before { background: var(--blue); }
+  .card:hover::before { transform: scaleX(1); }
+  .card .no { font: 13px var(--mono); letter-spacing: 0.18em; color: var(--muted); }
+  .card h2 { margin: 6px 0 2px; font: 900 24px/1.35 var(--body); }
+  .card .what { color: var(--soft); margin: 0 0 22px; }
+  .go { position: relative; display: inline-flex; padding: 11px 30px 10px; text-decoration: none; font-weight: 900; font-size: 16px; letter-spacing: 0.06em; color: #12161d; background: var(--accent); clip-path: polygon(12px 0, 100% 0, calc(100% - 12px) 100%, 0 100%); transition: filter 0.25s; }
+  .v3 .go { background: #2b3546; color: var(--ink); }
+  .go:hover { filter: brightness(1.12); } .v3 .go:hover { background: var(--ink); color: #12161d; }
+  .flow { margin: 28px 0; padding: 18px 24px; border-left: 2px solid var(--accent); background: rgba(21, 27, 37, 0.6); color: var(--soft); }
+  .flow b { color: var(--ink); }
+  .guide { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 26px; background: var(--panel); color: var(--ink); text-decoration: none; font-weight: 700; font-size: 18px; border: 1px solid var(--line); transition: border-color 0.3s, background 0.3s; }
+  .guide i { font-style: normal; color: var(--accent); font-family: var(--wide); font-size: 22px; }
+  .guide:hover { border-color: var(--accent); background: #1b2331; }
+  @media (max-width: 640px) { .cards { grid-template-columns: 1fr; } .brand b { font-size: 13px; letter-spacing: 0.06em; } }
 </style>
-<!-- links made before this page (a login's return, ?save=, ?central=) still open the editor -->
-<script>if (location.search || location.hash) location.replace('./v2.html' + location.search + location.hash);</script>
+<!-- links made before this page (a login's return, ?save=, ?central=) still open the editor; ?lang= alone stays here (i18n.js reads it) -->
+<script>{ const q = location.search.slice(1).split('&').filter(p => p && p.split('=')[0] !== 'lang'); if (q.length || location.hash) location.replace('./v2.html' + location.search + location.hash); }</script>
 </head>
 <body>
+<header class="top">
+  <a class="brand" href="./"><span class="slash"><i></i><i></i></span><b translate="no">XS EDITOR</b></a>
+  <span data-lang-pick></span>
+</header>
 <main>
-  <div class="lang" data-lang-pick></div>
+  <p class="kicker"><b></b>XS EDITOR</p>
   <h1>機体エディタ</h1>
   <p class="lead">XS の形をブラウザで作る道具です。</p>
 
-  <div class="card">
-    <h2>機体エディタ Ver2</h2>
-    <p class="what">機体をまるごと作る</p>
-    <a class="go" href="./v2.html">開く</a>
-  </div>
-
-  <div class="card v3">
-    <h2>リアルパーツエディタ</h2>
-    <p class="what">頭をくわしく作り込む</p>
-    <a class="go" href="./v3.html">開く</a>
+  <div class="cards">
+    <div class="card">
+      <p class="no" translate="no">01 / VER2</p>
+      <h2>機体エディタ Ver2</h2>
+      <p class="what">機体をまるごと作る</p>
+      <a class="go" href="./v2.html">開く</a>
+    </div>
+    <div class="card v3">
+      <p class="no" translate="no">02 / REAL PARTS</p>
+      <h2>リアルパーツエディタ</h2>
+      <p class="what">頭をくわしく作り込む</p>
+      <a class="go" href="./v3.html">開く</a>
+    </div>
   </div>
 
   <div class="flow">
@@ -51,7 +85,7 @@
     頭をもっと作り込みたい時だけ、リアルパーツエディタで頭を作って Ver2 に入れます。
   </div>
 
-  <a class="guide" href="./guide.html">はじめての方へ：機体の作り方 →</a>
+  <a class="guide" href="./guide.html"><span>はじめての方へ：機体の作り方</span><i>→</i></a>
 </main>
 </body>
 </html>

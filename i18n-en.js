@@ -1274,6 +1274,7 @@ XSI18N.dict({
 "ふつうは Ver2 だけで作れます。": "Normally Ver2 alone is enough.",
 "頭をもっと作り込みたい時だけ、リアルパーツエディタで頭を作って Ver2 に入れます。": "Only if you want a more detailed head, make it in the Real Parts Editor and bring it into Ver2.",
 "はじめての方へ：機体の作り方 →": "New here? How to build a machine →",
+"はじめての方へ：機体の作り方": "New here? How to build a machine",
 "形のファイルが読めません": "Can't read the shape file",
 "武器の模型を読めません（{0}）：{1}": "Can't load the weapon model ({0}): {1}",
 "足": "Foot",

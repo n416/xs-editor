@@ -51,14 +51,31 @@
     setLang(v) { if (api.leave && api.leave() === false) return false; store.set(v); location.reload(); return true; },
   };
   document.documentElement.lang = LANGS.find(l => l[0] === lang)[2];
+  // 言語の選び：LP（extendsuit.com）の頭の言語の札と同じ見た目（細い枠の札を並べ、今の言語は金の地）[依頼主 2026-12-22「LPのトンマナに合わせて」]
+  const SHORT = { ja: '日本語', en: 'EN', zh: '中文', ko: '한국어' };
+  const pickCss = () => {
+    if (document.getElementById('xs-langpick-css')) return;
+    const st = document.createElement('style'); st.id = 'xs-langpick-css';
+    st.textContent = '.xs-langpick{display:inline-flex;gap:4px;vertical-align:middle;font:500 13px/1 "Saira Extra Condensed","Chakra Petch","Zen Kaku Gothic New",system-ui,sans-serif;letter-spacing:.08em}'
+      + '.xs-langpick button{font:inherit;letter-spacing:inherit;margin:0;padding:6px 10px;border:1px solid #3a4658;box-shadow:none;background:transparent;color:#c2ccd9;cursor:pointer;white-space:nowrap;border-radius:0}'
+      + '.xs-langpick button:hover{color:#eef2f7;border-color:#7f8b9c}'
+      + '.xs-langpick button[aria-pressed="true"]{background:#f0b43c;border-color:#f0b43c;color:#12161d;cursor:default;font-weight:800}';
+    document.head.append(st);
+  };
   const pickers = root => {
     for (const box of root.querySelectorAll('[data-lang-pick]')) {
       if (box.firstChild) continue;
-      const s = document.createElement('select');
-      s.setAttribute('aria-label', 'Language / 言語'); s.title = 'Language / 言語'; s.setAttribute('translate', 'no'); s.dataset.langSel = '';
-      for (const [id, name] of LANGS) s.add(new Option(name, id, id === lang, id === lang));
-      s.onchange = () => { if (!api.setLang(s.value)) s.value = lang; };
-      box.append(s);
+      pickCss();
+      const g = document.createElement('span');
+      g.className = 'xs-langpick'; g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Language / 言語'); g.setAttribute('translate', 'no'); g.dataset.langSel = '';
+      for (const [id, name, tag] of LANGS) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = SHORT[id]; b.title = name; b.lang = tag; b.dataset.lang = id;
+        b.setAttribute('aria-pressed', String(id === lang));
+        b.onclick = () => { if (id !== lang) api.setLang(id); };
+        g.append(b);
+      }
+      box.append(g);
     }
   };
   const ready = f => (document.readyState === 'loading' ? document.addEventListener('readystatechange', f, { once: true }) : f());
