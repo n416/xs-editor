@@ -3918,10 +3918,11 @@ async function runAutoFix(id, box) {
 // 「武器を作る」（v2-weapon.js）で置いた点（def.wpts）と、形態 2（変形する武器）も入れる：形態 2 はブロックの形態を焼き込んだ部品（出さないブロックは
 // 縮めて残す：同じ並びの三角形）を xsengine.js buildWeapon の opt.form2 に渡し、模型の中の動き（モーフ）と点 muzzle_2・blade_tip_2・grip_2 になる
 /** 武器の文書 { parts, hand_r, points, form2 }（samples/w_<陣営>_<形の名前>.json と同じ形。tools/exportweapon.ts・tools/sharewpn.ts もこれを使う） */
-function weaponDoc(def) {
+// place：作品の中の置き方で書き出す時（tools/sharewpn.ts：手に付けた武器を回したり縮めたりして置いた作品）。{ mov, rot, scal, hand }、無ければ今までどおり
+function weaponDoc(def, place = null) {
   // 塗りは今の機体の塗り（機体の「書き出す」と同じ）：役で塗るブロック（発光など）を、エディタに見えている色で出す。
   // 2026-11-21 までは塗り無し（paint: null）で、役のブロックがブロック自身の色（白など）で出て、ゲームで発光が白くなっていた（issue 1066）
-  const doc = d => ({ items: [{ part: d.id, mov: [0, 0, 0], rot: [0, 0, 0], scal: [1, 1, 1] }], adj: { ...ADJ0 }, paint, userParts: {} });
+  const doc = d => ({ items: [{ part: d.id, mov: place?.mov ?? [0, 0, 0], rot: place?.rot ?? [0, 0, 0], scal: place?.scal ?? [1, 1, 1] }], adj: { ...ADJ0 }, paint, userParts: {} });
   const { parts } = unitParts(doc(def), { shaped: true });
   const wp = bench?.pointsOf(def) ?? {};
   let form2 = null;
@@ -3931,10 +3932,10 @@ function weaponDoc(def) {
     byId[def.id] = { ...def, pieces: baked.pieces };
     try { form2 = { parts: unitParts(doc(def), { shaped: true }).parts, hand: wp.hand2, points: wp.points2 }; } finally { byId[def.id] = keep; }
   }
-  return { parts, hand_r: (def.hand ?? [0, 0, 0]).slice(), points: wp.points, form2 };
+  return { parts, hand_r: (place?.hand ?? def.hand ?? [0, 0, 0]).slice(), points: place ? undefined : wp.points, form2: place ? null : form2 };
 }
-async function exportWeaponGlb(def, name) {
-  const X = await editorWorker(), d = weaponDoc(def);
+async function exportWeaponGlb(def, name, place = null) {
+  const X = await editorWorker(), d = weaponDoc(def, place);
   X.load({ parts: d.parts, ai: '', role: '' });
   return X.exportWeapon(d.hand_r, { points: d.points, form2: d.form2 });
 }
@@ -4668,7 +4669,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '188a124';
+const BUILD = '27fa8a3';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
