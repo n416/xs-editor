@@ -149,7 +149,11 @@ const placeOf = def => (def.free ? { mov: [0, 0, 0], pair: false } : { head: () 
 const withUpper = id => ['upper', 'back', 'arm'].includes(halfOf(id));
 
 let items = [];
-let unitName = '', saveId = '', savedHash = '';   // 今の機体の名前・保存先（保存した機体の id）・保存したときの形（機体の保存と読み込み）
+let unitName = '', saveId = '', savedHash = '';
+// ほかの人の「みんなの機体」を開いた機体：その作品の id（保存・投稿・ファイルにも残す）。この印のある機体は .glb に書き出せない
+// [依頼主 2026-12-22「開いたものもglb出力はできないように」]。自分の作品を開いた時・新しく始めた時は空
+let lockGlb = '';
+const glbRefused = box => { if (!lockGlb) return false; (box ?? $('#gameOut')).textContent = 'ほかの人の「みんなの機体」から開いた機体は、.glb に書き出せません。'; return true; };   // 今の機体の名前・保存先（保存した機体の id）・保存したときの形（機体の保存と読み込み）
 let selected = -1;
 let groups = [];   // items と同じ並びの Group
 
@@ -2622,7 +2626,7 @@ const kept = () => items.filter(it => !it.tmp);
 /** 機体が自分の武器を持っている（書き出す・調べる時に見本の銃とバズーカを持たせない）：手の武器の名前の部品のある自由なパーツ、または機体の模型に入る
  *  「武器」のタブの武器（def.shape の無い物。名前に「銃」の無い斧なども：issue 1047。2026-11-21 までは部品の名前だけで決め、見本の銃と重ねて書き出していた） */
 const ownsWeapon = () => kept().some(it => { const d = byId[it.part]; return !!d?.free && ((d.tab === 'weapon' && !d.shape) || d.pieces.some(pc => !pc.blockout && isHeldPart(pc))); });
-function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ items: kept(), adj, paint, name: unitName, saveId, savedHash })); } catch { /* storage blocked */ } }
+function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ items: kept(), adj, paint, name: unitName, saveId, savedHash, ...(lockGlb ? { lockGlb } : {}) })); } catch { /* storage blocked */ } }
 function save() {
   if (addOnly) return;   // 仮に置いている途中（まだ印が付いていない）は記録しない
   jointsNow();   // （ジョイントにつながったパーツの形態のずれを、今の置き方から計算し直す：issue 1225）
@@ -2645,7 +2649,7 @@ function restore(pos) {
 const undo = () => restore(histPos - 1), redo = () => restore(histPos + 1);
 $('#bUndo').onclick = () => (PE.active() ? PE.undo() : undo());
 $('#bRedo').onclick = () => (PE.active() ? PE.redo() : redo());
-function load() { try { const d = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null'); if (d && Array.isArray(d.items)) { items = register(d.items).filter(it => byId[it.part] && !it.tmp); adj = { ...ADJ0, ...(d.adj ?? {}) }; toNewBody(items, adj); unitName = d.name ?? ''; saveId = d.saveId ?? ''; savedHash = d.savedHash ?? ''; if (d.paint?.pal) { paint = d.paint; const same = savedHash && (() => { try { return savedHash === docHash(); } catch { return false; } })(); paint = loadPaint(d.paint); if (same) savedHash = docHash(); /* 足した色の枠で埋めただけなら、保存した時のままと見る */ } return true; } } catch { /* storage blocked */ } return false; }
+function load() { try { const d = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null'); if (d && Array.isArray(d.items)) { items = register(d.items).filter(it => byId[it.part] && !it.tmp); adj = { ...ADJ0, ...(d.adj ?? {}) }; toNewBody(items, adj); unitName = d.name ?? ''; lockGlb = typeof d.lockGlb === 'string' ? d.lockGlb : ''; saveId = d.saveId ?? ''; savedHash = d.savedHash ?? ''; if (d.paint?.pal) { paint = d.paint; const same = savedHash && (() => { try { return savedHash === docHash(); } catch { return false; } })(); paint = loadPaint(d.paint); if (same) savedHash = docHash(); /* 足した色の枠で埋めただけなら、保存した時のままと見る */ } return true; } } catch { /* storage blocked */ } return false; }
 /** 上半身・腕の見本・ランダムの部品を、今の寸法の調整の位置へずらす */
 const adjusted = list => list.map(it => {
   const sh = followsShoulder(byId[it.part]), m = (it.mov ?? [0, 0, 0]).slice(), a = adjSide(adj, m[0] >= 0 ? 'l' : 'r');
@@ -2670,7 +2674,7 @@ $('#bApply').onclick = () => {
 };
 /** 機体の全部：置いたパーツ・寸法の調整・塗りと、使っている自分のパーツ（ほかのブラウザ・道具でも読めるように） */
 const usedUser = list => Object.fromEntries(Object.entries(userParts).filter(([id]) => list.some(it => it.part === id || byId[it.part]?.src === id)));   // （武器の飾りは、元の自分の武器を持っていく：読んだ側で飾りが作られる）
-const unitDoc = () => ({ format: 'xs-unit', version: 2, ...(unitName ? { name: unitName } : {}), items: kept(), adj, paint, userParts: usedUser(kept()) });
+const unitDoc = () => ({ format: 'xs-unit', version: 2, ...(unitName ? { name: unitName } : {}), items: kept(), adj, paint, userParts: usedUser(kept()), ...(lockGlb ? { lockGlb } : {}) });
 const HALF_NAME = { head: '頭', upper: '上半身', back: '背中', arm: '腕', lower: '下半身', leg: '脚' };
 /** 部位だけ：その部位の置いたパーツ（と、そこで使っている自分のパーツ） */
 const halfDoc = half => { const list = items.filter(it => halfOf(it.part) === half); return { format: 'xs-unit-part', version: 2, half, items: list, userParts: usedUser(list) }; };
@@ -2685,7 +2689,7 @@ function note(s, warn) { const el = $('#note'); el.textContent = s; el.style.col
 const SAMPLE_SETS = { h: ['head', '頭', HEAD_SAMPLES], u: ['upper', '上半身', UPPER_SAMPLES], b: ['back', '背中', BACK_SAMPLES], a: ['arm', '腕', ARM_SAMPLES], l: ['lower', '下半身', SAMPLES], g: ['leg', '脚', LEG_SAMPLES] };
 $('#sampleSel').innerHTML = Object.entries(SAMPLE_SETS).map(([h, [, title, set]]) => `<optgroup label="${title}">${Object.keys(set).map(k => `<option value="${h}:${k}">${k}</option>`).join('')}</optgroup>`).join('');
 $('#bPipe').onclick = placeRandomPipe;
-$('#bNew').onclick = () => { if (busy() || !okToLeave('新しく始めます')) return; resetForms(); unitName = ''; saveId = ''; savedHash = ''; items = []; paint = DEFAULT_PAINT(); showPaint(); adj = { ...NEW_ADJ }; showAdj(); selected = -1; rebuild(); save(); };
+$('#bNew').onclick = () => { if (busy() || !okToLeave('新しく始めます')) return; resetForms(); unitName = ''; lockGlb = ''; saveId = ''; savedHash = ''; items = []; paint = DEFAULT_PAINT(); showPaint(); adj = { ...NEW_ADJ }; showAdj(); selected = -1; rebuild(); save(); };
 $('#bRandom').onclick = () => { if (busy()) return; adj = { ...NEW_ADJ }; showAdj(); items = tidy([...randomHeadV2(), ...randomLower(), ...adjusted(randomUpper()), ...adjusted(randomBack()), ...adjusted(randomArm()), ...randomLeg()]); selected = -1; rebuild(); save(); fitKneeGuards(); };
 $('#bKneeFit').onclick = fitKneeGuards;
 /** その部分だけ入れ替える */
@@ -3733,7 +3737,7 @@ async function exportGame0(id, onStep, opt = {}) {
 }
 const GAME_LIMIT = [30000, 5000, 800];
 $('#bGame').onclick = async () => {
-  if (busy()) return;
+  if (busy() || glbRefused()) return;
   const id = $('#gameId').value, box = $('#gameOut'), esc = t => String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
   if (shipKind()) {   // 艦：骨なしの 1 つの形。大きさがゲームの当たり判定と合っているかも出す
     box.textContent = '書き出しています…（部品の多い艦は 10〜30 秒）';
@@ -3933,6 +3937,7 @@ async function exportWeaponGlb(def, name) {
 $('#bWeaponGlb').onclick = async () => {
   if (busy()) return;
   const box = $('#gameOut'), it = kept().find(x => byId[x.part]?.tab === 'weapon'), def = it && byId[it.part];
+  if (glbRefused(box)) return;
   if (!def) { box.textContent = '武器を持っていません。左の「武器」のタブで、書き出す武器を持たせてください'; return; }
   // （空なら「武器を作る」の元の武器 def.wbase：ゲームの設定の「自分の武器のスキン」がファイルの名前からその形に入れる、issue 1020）
   const shape = ($('#weaponShape').value.trim() || def.wbase || def.shape || '').replace(/[^a-z0-9_]/gi, '').toLowerCase();
@@ -3951,7 +3956,7 @@ $('#bWeaponGlb').onclick = async () => {
 };
 /** ふつうの .glb：今の形（立った姿勢）を、骨なしで書き出す */
 $('#bGlb').onclick = async () => {
-  if (busy()) return;
+  if (busy() || glbRefused()) return;
   try {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
     setPose([]); root.updateMatrixWorld(true);
@@ -4065,7 +4070,7 @@ function openDoc(d, name = '', id = '') {
   const list = Array.isArray(d) ? d : d.items;
   if (!Array.isArray(list)) throw new Error('機体の JSON の形が違います');
   // 開く途中で投げた時に戻す、前の機体（パーツだけ出て動かせない、半分だけ替わった画面を残さない。issue 1973）
-  const was = { items: structuredClone(items), adj, paint, unitName, saveId, savedHash };
+  const was = { items: structuredClone(items), adj, paint, unitName, saveId, savedHash, lockGlb };
   try {
     adoptUserParts(d); registerUnit(d); for (const def of Object.values(d.userParts ?? {})) if (def?.id && byId[def.id] === def) userParts[def.id] = def;
     persistUser(); renderCatalog(); showTab(tab);
@@ -4073,11 +4078,11 @@ function openDoc(d, name = '', id = '') {
     paint = loadPaint(d.paint); showPaint();
     items = tidy(list); selected = -1; resetForms();
     const fixed = toNewBody(items, adj); showAdj();   // 前の頭身の機体は新しい頭身へ（保存してある方は、保存し直すまで前のまま）
-    unitName = name || d.name || ''; saveId = id; savedHash = '';
+    unitName = name || d.name || ''; lockGlb = Array.isArray(d) ? '' : typeof d.lockGlb === 'string' ? d.lockGlb : ''; saveId = id; savedHash = '';
     rebuild(); save();
     if (id) { savedHash = fixed ? '' : docHash(); persist(); showUnitName(); }
   } catch (e) {
-    ({ items, adj, paint, unitName, saveId, savedHash } = was); selected = -1;
+    ({ items, adj, paint, unitName, saveId, savedHash, lockGlb } = was); selected = -1;
     try { resetForms(); showPaint(); showAdj(); rebuild(); persist(); showUnitName(); } catch { /* 前の機体も描けない時は、そのまま知らせる */ }
     throw e;
   }
@@ -4613,12 +4618,13 @@ ${conn.text}` };
   },
   // from：みんなの機体の作者と題（自分の機体なら null）。入っている自分のパーツに、だれのどの機体から来たかを書いてから開く
   openUnit: (doc, title, from = null) => {
+    if (from?.id) doc = { ...doc, lockGlb: String(from.id) };   // （ほかの人の作品：.glb に書き出せない印）
     if (from) for (const def of Object.values(doc.userParts ?? {})) if (def?.id && Array.isArray(def.pieces)) {
       const mark = shapeMark(def), had = Object.values(userParts).find(u => !u.by && (u.id === def.id || u.name === def.name) && shapeMark(u) === mark);
       stampFrom(def, from, !!had);
     }
     openDoc(doc, title); note(`「${ownName(title)}」を開きました（このブラウザにはまだ保存していません。「保存」で残せます）`); },
-  openScene: (parts, title, role, ai, from = null) => { const def = openE1(parts, title, role); if (from && def) stampFrom(def, from); if (ai) def.ai = ai; if (ai || from) { persistUser(); renderCatalog(); } },
+  openScene: (parts, title, role, ai, from = null) => { const def = openE1(parts, title, role); if (from?.id) { lockGlb = String(from.id); persist(); } if (from && def) stampFrom(def, from); if (ai) def.ai = ai; if (ai || from) { persistUser(); renderCatalog(); } },
 });
 $('#bShare').onclick = () => { if (!busy()) SHARE.open(); };
 // ?share：開いたときに「みんなの機体」の一覧を出す（ゲームのロビーのコミュニティから直接開く入口、issue #259）
@@ -4658,7 +4664,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'dc7f58c';
+const BUILD = 'a2794d9';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
