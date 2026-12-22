@@ -47,6 +47,9 @@ import { P, XH, XL, YH, YL, ZH, ZL, box } from './xsasm-lib.js';
 import { JET_R, JET, FX_KINDS, FX_WHEN, FX_N, FX_S, fxOf, STOW_KINDS, STOW_FAMILY, STOW_GUN_MAX, stowKindsOf } from './parts/back/jetshield.js';
 import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, blockLerp, syncBlockJoints, makeJointLinks, jointRowMarks, dropJoint, dropTwinJoints } from './v2-joints.js';
 import { BONE_WORDS, boneName, sideBone } from './bonenames.js';
+import { own as ownName, jaText } from './words.js';
+/** パーツの名前を画面に出す時：自分のパーツ（★）の名前は人が付けた物なので訳さない（words.js） */
+const pn = def => (def?.user ? ownName(def.name) : def?.name);
 import { byId, register, boneOf as boneOf0, SIDED, sideOf, hasLink as hasLinkIn, bodyParts, fitItem, jointsOf, kneeAxesOf, SEG, ADJ0, adjSide, SIDE_KEYS, PIVOTS, WRIST_LABEL, HAND_LABEL, wristCentre, blockLabel } from './bodyparts.js';
 
 const $ = s => document.querySelector(s);
@@ -2534,12 +2537,12 @@ function renderCatalog() {
       for (const def of list.filter(p => p.cat === cat)) {
         const b = document.createElement('button');
         const img = document.createElement('img'); img.alt = ''; img.draggable = false; b.appendChild(img);
-        const s = document.createElement('span'); s.textContent = (def.user ? '★ ' : '') + def.name; b.appendChild(s);
-        b.title = def.name + (placeOf(def).pair ? '（左右の対）' : '');
+        const s = document.createElement('span'); s.textContent = (def.user ? '★ ' : '') + pn(def); b.appendChild(s);
+        b.title = pn(def) + (placeOf(def).pair ? '（左右の対）' : '');
         if (def.user) {   // だれの機体から来たパーツか（出どころの記録がある物だけ）
           const who = makersOf(def);
           b.dataset.by = who.length ? ` ${who.map(w => w.u).join(' ')} ` : ' me ';
-          if (who.length) { const o = document.createElement('span'); o.className = 'by'; o.textContent = who.map(w => w.n).join('・'); b.appendChild(o); b.title += `\n出どころ：${originLines(def).join('\n　　　　　')}`; }
+          if (who.length) { const o = document.createElement('span'); o.className = 'by'; o.translate = false; o.textContent = who.map(w => w.n).join('・'); b.appendChild(o); b.title += `\n出どころ：${originLines(def).join('\n　　　　　')}`; }
         }
         b.onclick = () => place(def);
         // 自分のパーツ（★）：カタログから直接、直す・複製・消す（機体に置かなくてもできる）
@@ -2568,7 +2571,7 @@ function fillMakers() {
   sel.innerHTML = '';
   sel.add(new Option('すべてのパーツ', ''));
   if (own.some(d => !makersOf(d).length)) sel.add(new Option('★ 自分のパーツ（出どころの記録なし）', 'me'));
-  for (const [u, n] of [...who].sort((a, b) => a[1].localeCompare(b[1], 'ja'))) sel.add(new Option(`★ ${n} さんのパーツ`, String(u)));
+  for (const [u, n] of [...who].sort((a, b) => a[1].localeCompare(b[1], 'ja'))) sel.add(new Option(`★ ${ownName(n)} さんのパーツ`, String(u)));
   sel.value = [...sel.options].some(o => o.value === was) ? was : '';
   $('#makerBox').hidden = !who.size;
   if (!who.size) sel.value = '';
@@ -2591,7 +2594,7 @@ function openPartName(def) {
   for (const t of lines.length ? lines : ['記録なし（自分で作ったパーツか、出どころの記録ができる前に取ったパーツ。元の機体を「みんなの機体」から開き直すと、記録が付く）']) { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); }
   const drop = box.querySelector('.drop');
   drop.hidden = !isLegacy(def);
-  drop.onclick = () => { if (!confirm(`「${def.name}」は自分が作ったパーツですか？\n出どころの記録を外します。ほかの人のパーツの記録は外さないでください。`)) return; delete def.by; persistUser(); renderCatalog(); showTab(tab); box.close(); };
+  drop.onclick = () => { if (!confirm(`「${ownName(def.name)}」は自分が作ったパーツですか？\n出どころの記録を外します。ほかの人のパーツの記録は外さないでください。`)) return; delete def.by; persistUser(); renderCatalog(); showTab(tab); box.close(); };
   box.querySelector('form').onsubmit = () => {
     const name = safeText(inp.value);
     if (!name || name === def.name) return;
@@ -2861,7 +2864,7 @@ function removeForm(n = formNow) {
   for (const it of list) for (const d of [byId[it.part], byId[byId[it.part]?.src]]) if (d && userParts[d.id] === d) defs.add(d);
   const shared = [...defs].filter(d => d.pieces?.some(pc => pc.forms?.[n]));
   if (!confirm(`形態 ${n} を消します。${n < N ? `\n形態 ${n + 1}${n + 1 < N ? `〜${N}` : ''} は 1 つずつ前へ詰まります（形態 ${n + 1} が形態 ${n} に）。` : ''}`
-    + (shared.length ? `\n自分のパーツ ${shared.map(d => `「${d.name}」`).join('')} のブロックの形態 ${n} も消えます（ほかの機体で同じパーツを使っていれば、そちらからも消えます）。` : '')
+    + (shared.length ? `\n自分のパーツ ${shared.map(d => `「${ownName(d.name)}」`).join('')} のブロックの形態 ${n} も消えます（ほかの機体で同じパーツを使っていれば、そちらからも消えます）。` : '')
     + '\n（↶ 戻すで取り戻せます。自分のパーツのブロックの形態は戻りません）')) return false;
   for (const it of list) { dropFormIn(it, 'forms', n); for (const j of jointsOn(it)) dropFormIn(j, 'v', n); }
   let userTouched = false;
@@ -2895,12 +2898,12 @@ function liftForm(n = formNow) {
   const own = new Set(), src = new Set();
   for (const it of list) { const d = byId[it.part]; if (needs(d)) own.add(d); const s0 = d && byId[d.src]; if (needs(s0)) src.add(s0); }
   const bad = [...own, ...src].find(d => !canLiftPieces(d, n, jointsOn));
-  if (bad) { note(`自分のパーツ「${bad.name}」で、ジョイントの付け根のブロックが形態 ${n} で動くか消えるので、写せません（付け根を形態 ${n} で動かさない形にしてから）`, true); return false; }
+  if (bad) { note(`自分のパーツ「${ownName(bad.name)}」で、ジョイントの付け根のブロックが形態 ${n} で動くか消えるので、写せません（付け根を形態 ${n} で動かさない形にしてから）`, true); return false; }
   const goneItems = list.filter(it => formOf(it, n)?.hide).length, goneBlocks = [...own, ...src].reduce((a, d) => a + d.pieces.filter(pc => formOf(pc, n)?.hide).length, 0);
   if (!confirm(`形態 ${n} の見た目を形態 1 に写します。形態 1 の今の形は上書きされます（ほかの形態の見た目はそのまま）。`
     + (goneItems || goneBlocks ? `\n形態 ${n} で出さない${goneItems ? `置いたパーツ ${goneItems} 個` : ''}${goneItems && goneBlocks ? '・' : ''}${goneBlocks ? `ブロック ${goneBlocks} 個` : ''}は、形態 1 に「出さない」が無いので除きます（ほかの形態でも出なくなります）。` : '')
-    + (own.size ? `\n自分のパーツ ${[...own].map(d => `「${d.name}」`).join('')} は写し（（改））を作って、この機体ではそれに替えます。` : '')
-    + (src.size ? `\n武器の元のパーツ ${[...src].map(d => `「${d.name}」`).join('')} は、元の物を書き換えます（↶ 戻すでは戻りません）。` : '')
+    + (own.size ? `\n自分のパーツ ${[...own].map(d => `「${pn(d)}」`).join('')} は写し（（改））を作って、この機体ではそれに替えます。` : '')
+    + (src.size ? `\n武器の元のパーツ ${[...src].map(d => `「${pn(d)}」`).join('')} は、元の物を書き換えます（↶ 戻すでは戻りません）。` : '')
     + '\n（↶ 戻すで取り戻せます）')) return false;
   // （ブロックの形態 1 の画面の色：塗りの役の色。形態の色を焼くブロックの、ほかの形態の色にする）
   const shownColor = d => pc => (pc.blockout && d.free ? null : '#' + material(pc, d).color.getHexString());
@@ -3124,9 +3127,9 @@ $('#bEditPart').onclick = () => { if (selected >= 0 && !PE.active()) { const i =
 function dropUserPart(def) {
   if (busy()) return;
   const n = items.filter(it => it.part === def.id).length;
-  if (!confirm(`自分のパーツ「${def.name}」をカタログから消します。${n ? `\n今の機体に置いてある ${n} 個も外れます。` : '\n今の機体には置いていません。'}`)) return;
+  if (!confirm(`自分のパーツ「${ownName(def.name)}」をカタログから消します。${n ? `\n今の機体に置いてある ${n} 個も外れます。` : '\n今の機体には置いていません。'}`)) return;
   items = items.filter(it => it.part !== def.id); selected = -1; unregisterUser(def.id); delete userParts[def.id]; persistUser(); renderCatalog(); showTab(tab); rebuild(); save();
-  note(`「${def.name}」をカタログから消しました`);
+  note(`「${ownName(def.name)}」をカタログから消しました`);
 }
 /** 自分のパーツを複製する（issue 1260）：写しを、カタログの同じ部位の新しい自分のパーツ（★）にする。元のパーツ・機体は変えない。
  *  名前は「元の名前（写し）」、もうあれば「（写し 2）」…（makeUserCopy の「（改）」のままだと、（改）の物を写すと同じ名前が並ぶ） */
@@ -3137,7 +3140,7 @@ function dupUserPart(def) {
   c.name = `${head}（写し）`;
   for (let n = 2; names.has(c.name); n++) c.name = `${head}（写し ${n}）`;
   keepUser(c);
-  note(`「${def.name}」の写し「${c.name}」を、カタログの「${c.cat}」に ★ 付きで作りました。元のパーツと機体は変えていません（写しの「直す」でパーツエディタ）`);
+  note(`「${pn(def)}」の写し「${ownName(c.name)}」を、カタログの「${c.cat}」に ★ 付きで作りました。元のパーツと機体は変えていません（写しの「直す」でパーツエディタ）`);
 }
 $('#bDropPart').onclick = () => {
   if (selected < 0 || PE.active()) return;
@@ -3956,7 +3959,7 @@ $('#bGlb').onclick = async () => {
     for (const grp of groups) for (const t of [grp, ...grp.userData.extra.values()]) t.traverse(o => { if (o.isMesh && o.userData.pc && !o.userData.pc.blockout && o.material !== flashMat) { const geo = o.geometry.clone().applyMatrix4(o.matrixWorld); g.add(new THREE.Mesh(geo, o.material)); } });
     const data = await new Promise((ok, ng) => new GLTFExporter().parse(g, ok, ng, { binary: true }));
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'model/gltf-binary' })); a.download = `${safeName(unitName)}.glb`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    $('#gameOut').textContent = `${safeName(unitName)}.glb を書き出しました（${(data.byteLength / 1048576).toFixed(1)} MB。骨なし・立った姿勢。ゲームには「書き出す」のほうを使う）`;
+    $('#gameOut').textContent = `${ownName(safeName(unitName))}.glb を書き出しました（${(data.byteLength / 1048576).toFixed(1)} MB。骨なし・立った姿勢。ゲームには「書き出す」のほうを使う）`;
     window.__asm.lastGlb = data.byteLength;
   } catch (e) { $('#gameOut').textContent = '書き出せませんでした：' + (e?.message ?? e); }
 };
@@ -3980,12 +3983,12 @@ const readSaves = () => { const s = {}; for (const k of Store.keys(SAVE_PRE)) { 
 const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 function showUnitName() {
   const el = $('#unitName'), d = dirty();
-  el.textContent = (unitName || '名前なし') + (d ? ' ●' : '');
+  el.textContent = (unitName ? ownName(unitName) : '名前なし') + (d ? ' ●' : '');
   el.style.color = d ? 'var(--warn)' : 'var(--text)';
-  el.title = `今の機体：${unitName || '名前なし'}。${!saveId ? 'まだ保存していない（「保存」で名前を付けて保存）' : d ? '保存してから変えたところがある（「保存」で上書き）' : '保存済み'}`;
+  el.title = `今の機体：${unitName ? ownName(unitName) : '名前なし'}。${!saveId ? 'まだ保存していない（「保存」で名前を付けて保存）' : d ? '保存してから変えたところがある（「保存」で上書き）' : '保存済み'}`;
 }
 /** 保存していない変更があるとき、開く・新しくする前に確かめる */
-const okToLeave = what => !dirty() || !items.length || confirm(`今の機体${unitName ? `「${unitName}」` : ''}には、保存していない変更があります。このまま${what}か？\n（「キャンセル」で戻って、先に保存できます）`);
+const okToLeave = what => !dirty() || !items.length || confirm(`今の機体${unitName ? `「${ownName(unitName)}」` : ''}には、保存していない変更があります。このまま${what}か？\n（「キャンセル」で戻って、先に保存できます）`);
 /** 今の機体の小さな絵（斜め前から。つまみ・仮の形は写さない） */
 function unitThumb() {
   const cam = camera.position.clone(), tgt = orbit.target.clone(), gv = gizmo.visible, ghosts = ghostAll.map(m => m.visible), guides = guideGroup.visible;
@@ -4011,7 +4014,7 @@ async function saveUnit(name, id = '') {
   unitName = name.trim() || '名前なし';
   if (!await Store.set(SAVE_PRE + id, JSON.stringify({ name: unitName, at: new Date().toISOString(), thumb: unitThumb(), doc: unitDoc() }))) { unitName = prevName; note('保存できませんでした：このブラウザの保存の容量がいっぱいです。「開く」→「ファイルに保存」で、ファイルに残してください', true); return false; }
   saveId = id; savedHash = hash; persist(); showUnitName();
-  note(`「${unitName}」を保存しました`);
+  note(`「${ownName(unitName)}」を保存しました`);
   return true;
 }
 /** 開く機体の JSON の自分のパーツが、このブラウザの自分のパーツと同じ id で中身が違う時：ブラウザの方を残し、ファイルの方を空いている id
@@ -4099,7 +4102,7 @@ async function openFile(file) {
     if (!okToLeave('ファイルを開きます')) return;
     openDoc(d, d.name || file.name.replace(/(\.xsunit)?\.json$/i, ''));
     $('#saveBox').hidden = true;
-    note(`「${unitName || '名前なし'}」をファイルから開きました（このブラウザにはまだ保存していません。「保存」で残せます）`);
+    note(`「${unitName ? ownName(unitName) : '名前なし'}」をファイルから開きました（このブラウザにはまだ保存していません。「保存」で残せます）`);
   } catch (e) { note('開けません：' + e.message, true); }
 }
 // 「名前を付けて保存」で開いた時は、上書きのボタンを出さず、いつも新しい機体として残す（issue 744）
@@ -4111,19 +4114,19 @@ function renderSaves() {
   const asNew = saveAsMode || !(saveId && s[saveId]);
   const day = t => { const d = new Date(t); return Number.isNaN(+d) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   box.innerHTML = `<div class="top"><b>機体の保存と読み込み</b><button id="svClose">閉じる（Esc）</button></div>
-    <h2>今の機体${unitName ? `：${esc(unitName)}` : ''}${dirty() ? '<span class="hint">　● 保存していない変更がある</span>' : ''}</h2>
+    <h2>今の機体${unitName ? `：${esc(ownName(unitName))}` : ''}${dirty() ? '<span class="hint">　● 保存していない変更がある</span>' : ''}</h2>
     <div class="now"><input type="text" id="svName" placeholder="機体の名前" value="${esc(unitName)}">
-      ${!asNew ? `<button id="svOver" class="acc" title="保存してある「${esc(s[saveId].name)}」を、今の機体で置き換える">上書き保存</button><button id="svNew" title="今の機体を、別の機体として新しく保存する（元の保存は残る）">別の機体として保存</button>` : '<button id="svNew" class="acc" title="今の機体を、この名前で新しい機体として保存する（元の保存は残る。同じ名前があれば、置き換えるか別に残すかを聞く）">名前を付けて保存</button>'}
+      ${!asNew ? `<button id="svOver" class="acc" title="保存してある「${esc(ownName(s[saveId].name))}」を、今の機体で置き換える">上書き保存</button><button id="svNew" title="今の機体を、別の機体として新しく保存する（元の保存は残る）">別の機体として保存</button>` : '<button id="svNew" class="acc" title="今の機体を、この名前で新しい機体として保存する（元の保存は残る。同じ名前があれば、置き換えるか別に残すかを聞く）">名前を付けて保存</button>'}
       <button id="svFile" title="今の機体を .json のファイルにする（別のパソコン・ブラウザへ持っていく、手元に残す）">ファイルに保存</button>
       <button id="svOpenFile" title="ファイル（.json）から機体を開く。画面にファイルを落としても開く">ファイルから開く</button>
       <button id="svGlb" title="Blender や 3D 生成 AI で作った .glb を読み込んで、機体にする（骨に合わせて曲がるスキン。部位ごとに切り分ける）">GLB を読み込む</button>
       <button id="svRig" title="パソコンの AI（Claude Code など）に Blender で骨を付けてもらう頼み方を出す">AI に骨を付けてもらう</button></div>
     <div class="hint" style="margin-top:4px" id="svRoom">保存はこのブラウザの中に残ります（ブラウザのデータを消すと無くなる）。大事な機体は「ファイルに保存」でも残してください</div>
     <h2>保存した機体 <span class="hint" id="svCount">${ids.length} 体</span>${ids.length ? `<input type="text" class="svfind" id="svFind" placeholder="名前で絞り込む" title="名前にこの文字が入っている機体だけを並べる" value="${esc(svFind)}">` : ''}</h2>
-    ${ids.length ? `<div class="svcells">${ids.map(id => `<div class="svcell ${id === saveId ? 'cur' : ''}" data-id="${id}"><img src="${s[id].thumb ?? ''}" alt="" title="開く"><div class="nm" title="${esc(s[id].name)}">${esc(s[id].name)}</div><div class="hint">${day(s[id].at)}${id === saveId ? '・今の機体' : ''}</div>
+    ${ids.length ? `<div class="svcells">${ids.map(id => `<div class="svcell ${id === saveId ? 'cur' : ''}" data-id="${id}"><img src="${s[id].thumb ?? ''}" alt="" title="開く"><div class="nm" translate="no" title="${esc(s[id].name)}">${esc(s[id].name)}</div><div class="hint">${day(s[id].at)}${id === saveId ? '・今の機体' : ''}</div>
       <div class="bar"><button class="small acc" data-act="open">開く</button><button class="small" data-act="file" title="この機体を .json のファイルにする">ファイルへ</button><button class="small" data-act="del">消す</button></div></div>`).join('')}</div>` : '<div class="hint">まだありません。上の「名前を付けて保存」で、今の機体がここに並びます</div>'}`;
   renderE1(box);
-  Store.room().then(r => { const el = $('#svRoom'); if (r?.quota && el) el.textContent += `　今このサイトで使っている量：${(r.used / 1048576).toFixed(1)} MB（このブラウザでは ${r.quota > 1073741824 ? `${(r.quota / 1073741824).toFixed(0)} GB` : `${Math.round(r.quota / 1048576)} MB`} くらいまで入る）`; });
+  Store.room().then(r => { const el = $('#svRoom'); if (r?.quota && el) el.textContent = jaText(el) + `　今このサイトで使っている量：${(r.used / 1048576).toFixed(1)} MB（このブラウザでは ${r.quota > 1073741824 ? `${(r.quota / 1073741824).toFixed(0)} GB` : `${Math.round(r.quota / 1048576)} MB`} くらいまで入る）`; });
   const nameNow = () => $('#svName').value.trim();
   const needName = () => { if (nameNow()) return true; note('機体の名前を入れてください', true); $('#svName').focus(); return false; };
   $('#svClose').onclick = () => { $('#saveBox').hidden = true; };
@@ -4150,15 +4153,15 @@ function renderSaves() {
   for (const cell of box.querySelectorAll('.svcell[data-id]')) {
     const id = cell.dataset.id, open = () => {
       if (busy()) return;
-      if (id !== saveId && !okToLeave(`「${s[id].name}」を開きます`)) return;
-      if (id === saveId && dirty() && !confirm(`「${s[id].name}」を、保存したときの形に戻します（保存してからの変更は消えます。↶ 戻すで取り戻せます）`)) return;
-      try { openDoc(s[id].doc, s[id].name, id); $('#saveBox').hidden = true; note(`「${s[id].name}」を開きました`); } catch (e) { note('開けません：' + e.message, true); }
+      if (id !== saveId && !okToLeave(`「${ownName(s[id].name)}」を開きます`)) return;
+      if (id === saveId && dirty() && !confirm(`「${ownName(s[id].name)}」を、保存したときの形に戻します（保存してからの変更は消えます。↶ 戻すで取り戻せます）`)) return;
+      try { openDoc(s[id].doc, s[id].name, id); $('#saveBox').hidden = true; note(`「${ownName(s[id].name)}」を開きました`); } catch (e) { note('開けません：' + e.message, true); }
     };
     cell.querySelector('img').onclick = open;
     cell.querySelector('[data-act=open]').onclick = open;
     cell.querySelector('[data-act=file]').onclick = () => saveFile({ ...s[id].doc, name: s[id].name }, `${safeName(s[id].name)}.xsunit.json`);
     cell.querySelector('[data-act=del]').onclick = async () => {
-      if (!confirm(`保存した機体「${s[id].name}」を消します。元に戻せません。${id === saveId ? '\n（今開いている機体そのものは画面に残りますが、保存はなくなります）' : ''}`)) return;
+      if (!confirm(`保存した機体「${ownName(s[id].name)}」を消します。元に戻せません。${id === saveId ? '\n（今開いている機体そのものは画面に残りますが、保存はなくなります）' : ''}`)) return;
       if (!await Store.del(SAVE_PRE + id)) { note('消せませんでした', true); return; }
       if (id === saveId) { saveId = ''; savedHash = ''; persist(); showUnitName(); }
       renderSaves();
@@ -4208,9 +4211,9 @@ function openFree(def, name, more = {}) {   // more：機体の調整（adj）�
 }
 /** GLB（外で作った形）を読み込んで、今の機体にする。骨の無い形は、標準の体型の関節で切り分ける（あとで「関節と切り分け」で球を合わせる） */
 async function importGlb(file) {
-  if (busy() || !okToLeave(`「${file.name}」を取り込みます`)) return null;
+  if (busy() || !okToLeave(`「${ownName(file.name)}」を取り込みます`)) return null;
   try {
-    note(`「${file.name}」を読み込んでいます…（三角形を減らすので、少しかかります）`);
+    note(`「${ownName(file.name)}」を読み込んでいます…（三角形を減らすので、少しかかります）`);
     const { made, inTris, outTris, usesWings, rigged } = await importModel(file);
     const pc = blockOf(made[0]);
     if (!(await meshReady(pc.mesh))) throw new Error('形を読み込めませんでした');
@@ -4219,7 +4222,7 @@ async function importGlb(file) {
     def.pieces.push(pc);
     openFree(def, name);
     $('#saveBox').hidden = true;
-    const msg = `「${file.name}」を取り込みました。三角形 ${inTris.toLocaleString()} → ${outTris.toLocaleString()}。`
+    const msg = `「${ownName(file.name)}」を取り込みました。三角形 ${inTris.toLocaleString()} → ${outTris.toLocaleString()}。`
       + (rigged ? 'この形に付いていた骨と、その付け方をそのまま使いました。' : '標準の体型の関節で切り分けました。機体を選んで「パーツエディタで開く」→「関節と切り分け（3 面図）」で、関節の球をこの形に合わせてください。')
       + '「動かして確かめる」で曲がり方を見られます。' + (usesWings ? '背中の翼は左右の「翼」の骨に付けました（ゲームではブースト・ダッシュ・ジャンプで開く）。' : '');
     $('#gameOut').textContent = msg; note(msg);
@@ -4326,8 +4329,8 @@ function applyKind() {
   if (!!was !== !!k || k) { orbit.target.copy(AT); setView('threeq'); }
 }
 $('#shipGuide').onchange = e => { guideGroup.visible = e.target.checked; };
-for (const t of ['寸法の調整', '動かして確かめる', '見本', '色']) [...document.querySelectorAll('aside.right details > summary')].find(s => s.firstChild.textContent.trim() === t)?.parentElement.classList.add('xsonly');
-for (const t of ['ランダム', '色']) [...document.querySelectorAll('header .grp > b')].find(b => b.textContent === t)?.parentElement.classList.add('xsonly');   // （艦の色は、ブロックごとの色。パーツエディタで変える）
+for (const t of ['寸法の調整', '動かして確かめる', '見本', '色']) [...document.querySelectorAll('aside.right details > summary')].find(s => jaText(s.firstChild).trim() === t)?.parentElement.classList.add('xsonly');
+for (const t of ['ランダム', '色']) [...document.querySelectorAll('header .grp > b')].find(b => jaText(b) === t)?.parentElement.classList.add('xsonly');   // （艦の色は、ブロックごとの色。パーツエディタで変える）
 $('#paintTeam').closest('label').classList.add('xsonly');
 /** 艦として開く（parts：機体エディタの部品の並び。hit：ゲームの当たり判定の箱。無ければ大きさの箱 1 つ） */
 function openShip(parts, name, kind, hit = null) {
@@ -4521,7 +4524,7 @@ const AI = initAi({
     def.name = name || `AI の${cat}`; def.from = 'ai'; if (ai) def.ai = ai;
     userParts[def.id] = def; persistUser(); renderCatalog();
     const t = halfOf(def.id); if (TABS.some(x => x[0] === t)) showTab(t);
-    note(`「${def.name}」をカタログの ${def.cat} に ★ で入れました。押すと機体に付きます（「直す」でパーツエディタ）`);
+    note(`「${ownName(def.name)}」をカタログの ${def.cat} に ★ で入れました。押すと機体に付きます（「直す」でパーツエディタ）`);
     return def;
   },
   take: (list, name, role, ai, extra = null) => {
@@ -4614,7 +4617,7 @@ ${conn.text}` };
       const mark = shapeMark(def), had = Object.values(userParts).find(u => !u.by && (u.id === def.id || u.name === def.name) && shapeMark(u) === mark);
       stampFrom(def, from, !!had);
     }
-    openDoc(doc, title); note(`「${title}」を開きました（このブラウザにはまだ保存していません。「保存」で残せます）`); },
+    openDoc(doc, title); note(`「${ownName(title)}」を開きました（このブラウザにはまだ保存していません。「保存」で残せます）`); },
   openScene: (parts, title, role, ai, from = null) => { const def = openE1(parts, title, role); if (from && def) stampFrom(def, from); if (ai) def.ai = ai; if (ai || from) { persistUser(); renderCatalog(); } },
 });
 $('#bShare').onclick = () => { if (!busy()) SHARE.open(); };
@@ -4655,7 +4658,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '6828aa9';
+const BUILD = 'dc7f58c';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -4676,7 +4679,7 @@ function openE1(parts, name, role = '', more = {}) {
   const def = freeDef(freeId(), name || '機体エディタ 1 の機体', parts, { role, from: 'e1' });
   openFree(def, name, more);
   ensureMeshes(def.pieces.filter(p => p.kind === 'mesh').map(p => p.mesh));
-  note(`「${def.name}」を開きました（部品 ${def.pieces.length} 個）`);
+  note(`「${ownName(def.name)}」を開きました（部品 ${def.pieces.length} 個）`);
   return def;
 }
 /** 機体エディタ（1）の部品の並びから、頭だけをカタログの頭のタブへ入れる（機体は変えない） */
@@ -4686,7 +4689,7 @@ function takeHead(parts, name) {
   const def = freeDef(freeId(), `${name}の頭`, h.parts, { tab: 'head', from: 'e1' });
   def.bottom = Math.round(h.bottom * 1e4) / 1e4;
   keepUser(def);
-  note(`「${def.name}」（部品 ${def.pieces.length} 個）を、カタログの「頭」のタブに ★ で入れました。機体は変えていません（付けるには、カタログで押す）`);
+  note(`「${ownName(def.name)}」（部品 ${def.pieces.length} 個）を、カタログの「頭」のタブに ★ で入れました。機体は変えていません（付けるには、カタログで押す）`);
   return def;
 }
 /** 「開く」の画面の中：機体エディタ 1 に残っているもの */
@@ -4694,7 +4697,7 @@ function renderE1(box) {
   const list = e1Sources();
   const sec = document.createElement('div');
   sec.innerHTML = `<h2>機体エディタ 1・頭の道具に残っているもの <span class="hint">このブラウザの中。${list.length} 件</span></h2>` + (list.length
-    ? `<div class="svcells">${list.map((s, i) => `<div class="svcell" data-e1="${i}">${s.thumb ? `<img src="${s.thumb}" alt="">` : ''}<div class="nm" title="${esc(s.name)}">${esc(s.name)}</div><div class="hint">${s.kind === 'model' ? `部品 ${s.parts.length} 個` : `頭のパーツ ${s.items.length} 個`}</div>
+    ? `<div class="svcells">${list.map((s, i) => `<div class="svcell" data-e1="${i}">${s.thumb ? `<img src="${s.thumb}" alt="">` : ''}<div class="nm" translate="no" title="${esc(s.name)}">${esc(s.name)}</div><div class="hint">${s.kind === 'model' ? `部品 ${s.parts.length} 個` : `頭のパーツ ${s.items.length} 個`}</div>
         <div class="bar">${s.kind === 'model' ? '<button class="small acc" data-act="unit" title="この機体を、今の機体として開く">機体として開く</button><button class="small" data-act="head" title="頭の部品だけを、カタログの頭のタブに入れる（機体は変えない）">頭だけ取り込む</button>' : '<button class="small acc" data-act="asm" title="この頭を、今の機体の頭にする（今の頭と入れ替わる）">今の機体の頭にする</button>'}</div></div>`).join('')}</div>`
     : '<div class="hint">見つかりません（機体エディタ 1 を、このブラウザ・同じアドレスで使ったときのデータが出ます）。ファイルに書き出してあるものは、上の「ファイルから開く」で開けます</div>');
   box.appendChild(sec);
@@ -4763,9 +4766,9 @@ function renderE1(box) {
   }).catch(() => { const el = im.querySelector('#svImports'); if (el) el.innerHTML = '<span class="hint">取り込みの見本を読めませんでした</span>'; });
   for (const cell of sec.querySelectorAll('[data-e1]')) {
     const s = list[+cell.dataset.e1], on = (act, fn) => { const b = cell.querySelector(`[data-act=${act}]`); if (b) b.onclick = fn; };
-    on('unit', () => { if (busy() || !okToLeave(`「${s.name}」を開きます`)) return; try { openE1(structuredClone(s.parts), s.name, s.role); $('#saveBox').hidden = true; } catch (e) { note('開けません：' + e.message, true); } });
+    on('unit', () => { if (busy() || !okToLeave(`「${ownName(s.name)}」を開きます`)) return; try { openE1(structuredClone(s.parts), s.name, s.role); $('#saveBox').hidden = true; } catch (e) { note('開けません：' + e.message, true); } });
     on('head', () => { if (busy()) return; try { if (takeHead(structuredClone(s.parts), s.name)) { $('#saveBox').hidden = true; showTab('head'); } } catch (e) { note('取り込めません：' + e.message, true); } });
-    on('asm', () => { if (busy()) return; replaceHalf('head', s.items.map(it => asHead(structuredClone(it)))); $('#saveBox').hidden = true; note(`${s.name}を、今の機体の頭にしました（↶ 戻すで戻せます）`); });
+    on('asm', () => { if (busy()) return; replaceHalf('head', s.items.map(it => asHead(structuredClone(it)))); $('#saveBox').hidden = true; note(`${ownName(s.name)}を、今の機体の頭にしました（↶ 戻すで戻せます）`); });
   }
 }
 
@@ -4819,6 +4822,8 @@ save();
 showUnitName();
 requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
+// 言語を替える時（ページを読み直す）：今の機体は残してから。作っている途中のパーツ（まだカタログに入っていない）は消えるので聞く
+if (globalThis.XSI18N) XSI18N.leave = () => { persist(); return !items.some(it => it.tmp) || confirm('作っている途中のパーツは、まだ保存されていません。言語を替えると、ページを読み直すので消えます。替えますか？'); };
 window.__asm = { aiExtra: () => aiExtra(), place: id => place(byId[id]), midDocAt: (k, n) => midDocAt(k, n), bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null,
   barrelPivot: k => { const c = barrelPivotAt(k); if (!c) return null; root.updateMatrixWorld(true); return c.applyMatrix4(torsoJ.inner.matrixWorld).toArray(); }, barrelMeshes: k => (barrelBoxes(), barrelCache.meshes[k] ?? []) };   // （砲身のつまみ、issue 1903：回る点（世界の座標）と回る部品）
 // ?unit=<機体ファイル（この画面からの相対パス）>：開いたときにその機体を読み込む（試作を見せる用。&save=<名前> を付けると「つづきから」の保存を別の場所にする）

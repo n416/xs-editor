@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { buildHull, hullReach, movePlanes, hasSmoothMarks, smoothSets, smoothFollow, markPlane } from './hull.js';
 import { planesFromPoints } from './xsasm-lib.js';
+import { own as ownName } from './words.js';
 import { ROLE_LABEL, ROLE_COLOR, GLOW_ROLES, roleOf } from './paint.js';
 import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, drawBoxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs, cuttersOf, setOp } from './partgeo.js';
 import { BONE_CHOICES, PIVOT_CHOICES, groupOfPart, pivotOfPart, isGlowPart, isTrackedSet, markTurret } from './freeparts.js';
@@ -250,6 +251,7 @@ button.on { border-color: var(--acc); background: #2b4a6f; }
 #peProfile { width: 100%; aspect-ratio: 1; background: #0f1114; border: 1px solid var(--line); border-radius: 4px; display: block; touch-action: none; }
 #peTools { position: absolute; left: 10px; top: calc(var(--viewsH, 26px) + 14px); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; max-width: calc(100% - 20px); }
 #peTools .g { display: flex; gap: 3px; align-items: center; }
+html:not([lang="ja"]) #peTools .g { flex-wrap: wrap; }
 #peTools .g > span { color: var(--dim); font-size: 11px; }
 `;
 
@@ -928,8 +930,8 @@ export function initPartEdit(ctx) {
     if (!nd) return;
     startDef(nd);
     ctx.note(!whole
-      ? `ブロック ${pick.length} 個を、部位「${nd.cat}」の新しいパーツ「${nd.name}」に分けました（カタログの「${nd.cat}」に ★ 付き）。今はそのパーツを開いています`
-      : `「${nd.name}」を部位「${nd.cat}」のパーツにしました（カタログの「${nd.cat}」に ★ 付き。前のパーツもカタログに残っています）。今はそのパーツを開いています`);
+      ? `ブロック ${pick.length} 個を、部位「${nd.cat}」の新しいパーツ「${ownName(nd.name)}」に分けました（カタログの「${nd.cat}」に ★ 付き）。今はそのパーツを開いています`
+      : `「${ownName(nd.name)}」を部位「${nd.cat}」のパーツにしました（カタログの「${nd.cat}」に ★ 付き。前のパーツもカタログに残っています）。今はそのパーツを開いています`);
   }
   function renderTools() {
     const pc = block(), hull = hullEdit(pc);
@@ -2017,7 +2019,7 @@ export function initPartEdit(ctx) {
     ctx.setMode(false); ctx.setFocus(null);
     camera.position.copy(s.cam.pos); orbit.target.copy(s.cam.target); orbit.update();
     if (s.isNew || s.tmp) ctx.dropTmp();   // 新しく作ったパーツ：位置合わせのために仮に置いたものを外す（機体は開く前と同じ）
-    if (keep) { ctx.saveUserPart(s.def); ctx.note(s.isNew ? `「${s.def.name}」をカタログの「${s.def.cat}」に ★ 付きで入れました。機体は変えていません（付けるには、カタログで押す）` : `「${s.def.name}」を保存しました（カタログの「${s.def.cat}」に ★ 付きで入っています）`); }
+    if (keep) { ctx.saveUserPart(s.def); ctx.note(s.isNew ? `「${ownName(s.def.name)}」をカタログの「${s.def.cat}」に ★ 付きで入れました。機体は変えていません（付けるには、カタログで押す）` : `「${ownName(s.def.name)}」を保存しました（カタログの「${s.def.cat}」に ★ 付きで入っています）`); }
     else {
       if (s.isNew || s.replaced) { if (s.replaced) ctx.swapPart(s.replaced.to, s.replaced.from); ctx.removeUserPart(s.def.id, !!s.isNew); }
       else { s.def.name = s.backup.name; s.def.pieces.length = 0; s.def.pieces.push(...s.backup.pieces); ctx.saveUserPart(s.def); }

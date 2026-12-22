@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>リアルパーツエディタ</title>
+<script src="./i18n.js"></script>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   :root{--pw:380px;--bh:44px}
@@ -82,6 +83,7 @@
   <div class="grp"><span style="color:#aaa;align-self:center">ひざの曲げ</span><input type="range" id="tbKnee" min="0" max="180" step="1" value="0" style="width:120px"><span id="tbKneeV" style="color:#aaa;align-self:center;min-width:3em">0°</span></div>
   <div class="grp"><span style="color:#aaa;align-self:center">ひじの曲げ</span><input type="range" id="tbElb" min="0" max="180" step="1" value="0" style="width:120px"><span id="tbElbV" style="color:#aaa;align-self:center;min-width:3em">0°</span></div>
   <div class="grp last"><button id="reset">初期値に戻す</button></div>
+  <div class="grp"><span data-lang-pick></span></div>
   <span id="stat"></span>
 </div>
 <div id="pop-lib" class="pop">
@@ -284,6 +286,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { own as ownName, jaText } from './words.js';
 
 const V = THREE.Vector3;
 const PI = Math.PI, D2R = PI / 180;
@@ -2636,7 +2639,7 @@ function checkBody(eps = 0.02, allow = []) {   // allow：設計どおりの重�
   const byPart = {}; for (const pc of pcs) (byPart[pc.part] = byPart[pc.part] || []).push(pc);
   const inside = (pc, p, m) => pc.planes.every(pl => pl.n.dot(p) - pl.d <= -m);
   const near = (pc, p, m) => pc.planes.every(pl => pl.n.dot(p) - pl.d <= m);
-  const bare = id => { const sec = PART_TARGET[id]; const h = sec && document.getElementById(sec); return h ? h.textContent.replace(/（.*）/, '') : String(id); };
+  const bare = id => { const sec = PART_TARGET[id]; const h = sec && document.getElementById(sec); return h ? jaText(h).replace(/（.*）/, '') : String(id); };
   const name = id => bare(id) + '(' + id + ')';
   const floating = [], pierce = [], coplanar = [];
   // 面の重なり：別の部位のかけらが同じ平面に面を持ち、その面どうしが重なる（描くとちらつき、下の色が抜ける）
@@ -3628,7 +3631,7 @@ const TREE = { id: 'all', name: '全身', sec: 'sec-fig', xf: true, children: [
     { id: 'foot', name: '足', sec: 'sec-ftt', on: 'fttOn', children: ['sec-fToe', 'sec-fHeel', 'sec-fUp', 'sec-fIn', 'sec-fBall'].map(leaf) }] },
   { id: 'arm', name: '腕', sec: 'sec-arm', on: 'g_armOn', xf: true, children: ['sec-shj', 'sec-shb', 'sec-shR', 'sec-shL', 'sec-uar', 'sec-elb', 'sec-fra', 'sec-hnd'].map(leaf) },
 ] };
-const nameOf = node => node.name || (document.getElementById(node.sec) ? document.getElementById(node.sec).textContent.replace(/（.*）/, '') : node.sec);
+const nameOf = node => node.name || (document.getElementById(node.sec) ? jaText(document.getElementById(node.sec)).replace(/（.*）/, '') : node.sec);
 // 欄 → その欄にある部位の番号（3D の三角形の part 属性）と、色の接頭辞
 const SEC_PARTS = {};
 for (const id in PART_TARGET) { const sec = PART_TARGET[id] === 'btn-vents' ? 'sec-face' : PART_TARGET[id]; (SEC_PARTS[sec] = SEC_PARTS[sec] || []).push(+id); }
@@ -4094,10 +4097,10 @@ function libRender() {
   list.style.color = '';
   arr.forEach((it, i) => {
     const row = document.createElement('div'); row.className = 'btns'; row.style.margin = '2px 0'; row.style.flexWrap = 'nowrap';
-    const name = document.createElement('span'); name.textContent = it.name; name.title = new Date(it.at).toLocaleString('ja-JP'); name.style.cssText = 'flex:1;align-self:center;color:#ddd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    const name = document.createElement('span'); name.textContent = it.name; name.translate = false; name.title = new Date(it.at).toLocaleString('ja-JP'); name.style.cssText = 'flex:1;align-self:center;color:#ddd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
     const b1 = document.createElement('button'); b1.textContent = '呼び出す'; b1.onclick = () => { const vals = {}; for (const k of KEYS_OF[kind]()) if (k in it.v) vals[k] = it.v[k]; Object.assign(P, vals); syncUI(); save(); build(); };
-    const b2 = document.createElement('button'); b2.textContent = '上書き'; b2.onclick = () => { if (!confirm(`「${it.name}」を今の${kind === 'head' ? '頭' : '体'}で上書きしますか`)) return; it.v = pickKeys(kind); it.at = Date.now(); writeLib(lib); libRender(); };
-    const b3 = document.createElement('button'); b3.textContent = '消す'; b3.onclick = () => { if (!confirm(`「${it.name}」を消しますか`)) return; arr.splice(i, 1); writeLib(lib); libRender(); };
+    const b2 = document.createElement('button'); b2.textContent = '上書き'; b2.onclick = () => { if (!confirm(`「${ownName(it.name)}」を今の${kind === 'head' ? '頭' : '体'}で上書きしますか`)) return; it.v = pickKeys(kind); it.at = Date.now(); writeLib(lib); libRender(); };
+    const b3 = document.createElement('button'); b3.textContent = '消す'; b3.onclick = () => { if (!confirm(`「${ownName(it.name)}」を消しますか`)) return; arr.splice(i, 1); writeLib(lib); libRender(); };
     row.append(name, b1, b2, b3); list.append(row);
   });
 }

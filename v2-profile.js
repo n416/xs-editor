@@ -19,6 +19,8 @@
 // 返す物：draw()・fit()・dispose()・select(i)（数値の欄から点を選ぶ）・selected()
 // ---- 左右対称（issue 1310）[WonD さん 2026-11-28「断面エディタ上に、形を左右対称に編集する機能が欲しい」; 作り 独自：
 // パーツエディタの角を動かす「左右対称に」（v2-partedit.js mirrorIndex・symOn）と同じ考え] ----
+import { t as wordT } from './words.js';
+
 const SYM_EPS = 1e-4;
 const onAxis = q => Math.abs(q[0]) < SYM_EPS;
 /** i 番の点の左右の相手：x を返した同じ所の点の番号。x = 0 の上の点は自分（i）。相手が無ければ -1 */
@@ -125,8 +127,8 @@ export function profileEditor(canvas, o) {
     ctx.strokeStyle = '#3c4552'; ctx.beginPath(); ctx.moveTo(ox, 0); ctx.lineTo(ox, size); ctx.moveTo(0, oy); ctx.lineTo(size, oy); ctx.stroke();
     if (symNow()) { ctx.setLineDash([6, 4]); ctx.strokeStyle = '#4fc3d9'; ctx.beginPath(); ctx.moveTo(ox, 0); ctx.lineTo(ox, size); ctx.stroke(); ctx.setLineDash([]); }   // （左右対称の線）
     ctx.fillStyle = '#8b97a8'; ctx.font = '11px system-ui';
-    if (!o.closed) ctx.fillText('回転軸', ox + 4, 12);
-    for (const [text, where] of o.marks ?? []) { const w = ctx.measureText(text).width; ctx.fillText(text, where[1] === 'r' ? size - w - 6 : 6, where[0] === 't' ? 14 : size - 8); }
+    if (!o.closed) ctx.fillText(wordT('回転軸'), ox + 4, 12);
+    for (const [text0, where] of o.marks ?? []) { const text = wordT(text0), w = ctx.measureText(text).width; ctx.fillText(text, where[1] === 'r' ? size - w - 6 : 6, where[0] === 't' ? 14 : size - 8); }
     const b = o.box?.();
     if (b) { const a = toCanvas([b[0], b[2]]), c = toCanvas([b[1], b[3]]); ctx.setLineDash([5, 4]); ctx.strokeStyle = '#5d6878'; ctx.strokeRect(Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.abs(c[0] - a[0]), Math.abs(c[1] - a[1])); ctx.setLineDash([]); }
     const fill = o.sub ? 'rgba(255,107,107,.18)' : 'rgba(240,169,59,.18)', stroke = o.sub ? '#ff8b8b' : '#f0a93b';

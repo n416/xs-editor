@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>機体の作り方</title>
+<script src="./i18n.js"></script>
 <style>
   :root { --bg: #14161a; --panel: #1d2026; --line: #2c3038; --text: #e2e5ec; --dim: #9aa0aa; --acc: #6fb3ff; }
   * { box-sizing: border-box; }
@@ -28,11 +29,14 @@
   ul.tips li { margin: 8px 0; }
   .open { display: inline-block; margin-bottom: 8px; padding: 8px 18px; border-radius: 8px; background: #2b4a6f; border: 1px solid #3d6a9c; color: #fff; text-decoration: none; font-weight: 600; }
   .v3 .open { background: #5a4126; border-color: #8a6233; }
+  .lang { float: right; }
+  .lang select { font: inherit; font-size: 14px; background: #1d2026; color: inherit; border: 1px solid #2c3038; border-radius: 6px; padding: 2px 6px; }
 </style>
 </head>
 <body>
 <main>
   <a class="back" href="./index.html">← トップへ</a>
+  <div class="lang" data-lang-pick></div>
   <h1>機体の作り方</h1>
 
   <section>

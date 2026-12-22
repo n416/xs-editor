@@ -10,6 +10,8 @@
 // 使ってよいかは server/central/partperm.ts が投稿の時に決める。ここは記録と見せ方だけ。
 
 /** 使い方の許可の 4 段（番号は server/central/partperm.ts と同じ） */
+import { own as ownName } from './words.js';
+
 export const LEVELS = {
   1: { name: '見るだけ', hint: '開いて見るだけ。自分の機体には使えない' },
   2: { name: 'そのままなら使っていい', hint: '形を変えずに自分の機体に付けて、投稿できる（位置・角度・大きさ・色・左右反転は変えてよい）' },
@@ -80,6 +82,6 @@ export const makersOf = def => [...new Map(chainsOf(def).map(c => [c[0].u, { u: 
 /** 出どころの文：1 本の鎖を 1 行に */
 export function originLines(def) {
   const now = chainsOf(def).length ? shapeMark(def) : '';
-  return chainsOf(def).map(c => c.map((h, i) => `${h.n || '名前なし'} さんの「${h.t || '名前なし'}」${h.k ? '（形はそのまま）' : ''}`).join(' → ') + (c[c.length - 1].h !== now ? ' → 自分で形を変えた' : ''));
+  return chainsOf(def).map(c => c.map((h, i) => `${h.n ? ownName(h.n) : '名前なし'} さんの「${h.t ? ownName(h.t) : '名前なし'}」${h.k ? '（形はそのまま）' : ''}`).join(' → ') + (c[c.length - 1].h !== now ? ' → 自分で形を変えた' : ''));
 }
 export const isLegacy = def => chainsOf(def).length > 0 && chainsOf(def).every(c => c.length === 1 && c[0].l);

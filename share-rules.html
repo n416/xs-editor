@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>みんなの機体の決まり</title>
+<script src="./i18n.js"></script>
 <style>
   :root { --bg: #14161a; --line: #2c3038; --text: #e2e5ec; --dim: #9aa0aa; --acc: #6fb3ff; }
   * { box-sizing: border-box; }
@@ -19,11 +20,14 @@
   .note { border: 1px solid var(--line); border-left: 3px solid var(--acc); border-radius: 6px; padding: 8px 12px; }
   .d { color: var(--dim); font-size: 14px; }
   @media (max-width: 560px) { th { white-space: normal; width: 40%; } }
+  .lang { float: right; }
+  .lang select { font: inherit; font-size: 14px; background: #1d2026; color: inherit; border: 1px solid #2c3038; border-radius: 6px; padding: 2px 6px; }
 </style>
 </head>
 <body>
 <main>
   <a class="back" href="./v2.html">← 機体エディタへ</a>
+  <div class="lang" data-lang-pick></div>
   <h1>みんなの機体の決まり</h1>
   <p>「みんなの機体」に投稿された機体と、その中のパーツを使う時の決まりです。どこまで使ってよいかは、作った人が決めます。</p>
 

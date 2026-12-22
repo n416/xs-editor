@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { E1 } from './freeparts.js';
+import { t as wordT } from './words.js';
 
 let HOST = {};
 export function setMeshHost(h) { HOST = h; }
@@ -1282,7 +1283,7 @@ function jtDraw() {
       }
       x.fillStyle = '#fff'; x.beginPath(); x.arc(px, py, 3.5, 0, Math.PI * 2); x.fill();
       const [hx, hy] = jtHandle(px, py, rr); x.fillRect(hx - 3.5, hy - 3.5, 7, 7);
-      x.font = '11px system-ui'; x.fillText(JOINT_NAME[n.replace(/_[lr]$/, '')] + (n.endsWith('_l') ? '左' : n.endsWith('_r') ? '右' : ''), px + 6, py - 6);
+      x.font = '11px system-ui'; x.fillText(wordT(JOINT_NAME[n.replace(/_[lr]$/, '')]) + (n.endsWith('_l') ? wordT('左') : n.endsWith('_r') ? wordT('右') : ''), px + 6, py - 6);
     }
     // this view's lasso (done, or being drawn)
     const outline = (loop, color) => {

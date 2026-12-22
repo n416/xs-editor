@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>機体エディタ</title>
+<script src="./i18n.js"></script>
 <style>
   :root { --bg: #14161a; --panel: #1d2026; --line: #2c3038; --text: #e2e5ec; --dim: #9aa0aa; --acc: #6fb3ff; }
   * { box-sizing: border-box; }
@@ -20,6 +21,8 @@
   .flow { margin: 40px 0; padding: 20px 24px; border: 1px dashed var(--line); border-radius: 12px; color: var(--dim); }
   .flow b { color: var(--text); }
   .guide { display: block; text-align: center; padding: 18px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); color: var(--acc); font-size: 18px; font-weight: 600; text-decoration: none; }
+  .lang { float: right; }
+  .lang select { font: inherit; font-size: 14px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
   .guide:hover { border-color: #3d6a9c; }
 </style>
 <!-- links made before this page (a login's return, ?save=, ?central=) still open the editor -->
@@ -27,6 +30,7 @@
 </head>
 <body>
 <main>
+  <div class="lang" data-lang-pick></div>
   <h1>機体エディタ</h1>
   <p class="lead">XS の形をブラウザで作る道具です。</p>
 

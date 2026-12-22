@@ -15,6 +15,7 @@ const GAME = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? CENTRAL : 'h
 // ゲームを開ける住所（このエディタを開いたゲームのタブが、印を渡してくる。client/src/xseditor.ts）
 const GAMES = [GAME, CENTRAL, 'https://play.lagoonport.com', 'https://play.scrapstep.com'].map(u => new URL(u).origin);
 import { LEVELS, PRESETS, permText, markEdited, safeText } from './v2-origin.js';
+import { own as ownName } from './words.js';
 const PROVIDER_NAMES = { google: 'Google', discord: 'Discord' };
 // （Ver2 の機体を受け取れない前のサーバーは、unit を読まずにこう答える）
 const OLD_SERVER = /部品は1〜|変更する内容がありません/;
@@ -133,7 +134,7 @@ export function initShare(ctx) {
       const out = el('button', '', 'ログアウト');
       // （中央でも印を無効にする：同じ印のゲーム・モーションエディタも出る。/api/logout を知らない前の中央では、ここだけ出る）
       out.onclick = () => { central('/api/logout', 'POST').catch(() => { /* つながらない・前の中央 */ }); setTok(null); share.me = null; share.perms = null; $('#shPerm').hidden = true; renderAuth(); loadShare(); };
-      a.append(el('span', 'who', `ログイン中：${share.me.name}`), out);
+      a.append(el('span', 'who', `ログイン中：${ownName(share.me.name)}`), out);
       if (share.perms) {   // （許可をまだ知らないサーバーでは出さない）
         const b = el('button', 'acc', '使い方の許可'), n = share.perms.asks_in.filter(x => !x.state).length;
         b.id = 'shPermOpen'; b.title = '自分が投稿した機体のパーツを、ほかの人がどこまで使ってよいか。届いた「使いたい」への返事も';
@@ -273,8 +274,8 @@ export function initShare(ctx) {
       if (!rows.length) return;
       at.appendChild(el('h3', '', title));
       for (const a of rows) {
-        const ln = el('div', 'ln'), who = mine ? `${a.name} さんが「${a.title}」のパーツを使いたい` : `${a.name} さんの「${a.title}」`;
-        const text = el('span', '', who + (a.note ? `：${a.note}` : '')), st = el('b', '', STATE[a.state] ?? '');
+        const ln = el('div', 'ln'), who = mine ? `${ownName(a.name)} さんが「${ownName(a.title)}」のパーツを使いたい` : `${ownName(a.name)} さんの「${ownName(a.title)}」`;
+        const text = el('span', '', who + (a.note ? `：${ownName(a.note)}` : '')), st = el('b', '', STATE[a.state] ?? '');
         ln.append(text, st);
         if (mine) for (const [label, ok, s] of [['OK', true, 1], ['だめ', false, 2]]) {
           const b = el('button', ok ? 'acc' : '', label); b.disabled = a.state === s;
@@ -293,7 +294,7 @@ export function initShare(ctx) {
     try {
       const [now, r] = [await central(`/api/models/${m.id}/perm`), await central(`/api/models/${m.id}`)];
       at.innerHTML = ''; at.hidden = false;
-      at.appendChild(el('h3', '', `「${m.title}」の許可`));
+      at.appendChild(el('h3', '', `「${ownName(m.title)}」の許可`));
       const base = share.perms?.prefs ?? share.perms?.unset, same = el('label', 'lv'), own = el('input'), box2 = el('div');
       own.type = 'checkbox'; own.checked = !!now.perm; own.id = 'shOwnPerm'; same.append(own, el('span', '', `この機体だけ変える（入れなければ個人設定のまま：${permText(base)}）`));
       at.append(same, box2);
@@ -308,14 +309,14 @@ export function initShare(ctx) {
           for (const k of Object.keys(LEVELS)) for (const ask of k === '1' ? [false] : [false, true]) s.add(new Option(permText({ level: Number(k), ask }), `${k}/${ask ? 1 : 0}`));
           s.value = rule ? `${rule.level}/${rule.ask ? 1 : 0}` : '';
           sels.push([d.id, s]);
-          ln.append(el('span', '', d.name + (makers.length ? `（元は ${makers.join('・')} さん。その人の設定も効く）` : '')), s); at.appendChild(ln);
+          ln.append(el('span', '', ownName(d.name) + (makers.length ? `（元は ${ownName(makers.join('・'))} さん。その人の設定も効く）` : '')), s); at.appendChild(ln);
         }
       }
       const row = el('div', 'ln'), save = el('button', 'acc', '許可を保存'), no = el('button', '', 'やめる'); save.id = 'shModelPermSave';
       no.onclick = () => { at.hidden = true; };
       save.onclick = async () => {
         const set = Object.fromEntries(sels.filter(([, s]) => s.value).map(([id, s]) => { const [k, a] = s.value.split('/'); return [id, { level: Number(k), ask: a === '1' }]; }));
-        try { await central(`/api/models/${m.id}/perm`, 'PUT', { perm: own.checked ? get() : null, parts: set }); at.hidden = true; await loadShare(); sNote(`「${m.title}」の許可を保存しました。`); }
+        try { await central(`/api/models/${m.id}/perm`, 'PUT', { perm: own.checked ? get() : null, parts: set }); at.hidden = true; await loadShare(); sNote(`「${ownName(m.title)}」の許可を保存しました。`); }
         catch (e) { sNote(e.message, true); }
       };
       row.append(save, no); at.appendChild(row); at.scrollIntoView({ block: 'nearest' });
@@ -329,13 +330,13 @@ export function initShare(ctx) {
     for (const b of list) { const k = `${b.user}/${b.model}/${b.why}/${b.via}`; if (!groups.has(k)) groups.set(k, { ...b, parts: [] }); groups.get(k).parts.push(b.part); }
     for (const b of groups.values()) {
       const why = { view: '「見るだけ」のパーツです', edit: 'そのままの形なら使えますが、形が変わっています',
-        share: `${b.via} さんの機体から取った物です。配り直しはできない設定なので、${b.author} さんの機体から取ってください`,
+        share: `${ownName(b.via)} さんの機体から取った物です。配り直しはできない設定なので、${ownName(b.author)} さんの機体から取ってください`,
         ask: b.state === 0 ? '「使いたい」と伝えて、返事を待っています' : b.state === 2 ? '作者の返事が「だめ」でした' : '使う前に一言ほしいパーツです' }[b.why];
-      const ln = el('div', 'ln'); ln.appendChild(el('span', '', `${b.parts.map(p => `「${p}」`).join('')}（${b.author} さんの「${b.title}」）：${why}`));
+      const ln = el('div', 'ln'); ln.appendChild(el('span', '', `${b.parts.map(p => `「${ownName(p)}」`).join('')}（${ownName(b.author)} さんの「${ownName(b.title)}」）：${why}`));
       if (b.why === 'ask' && b.state === null) {
         const go = el('button', 'acc', '使いたいと伝える');
         go.onclick = async () => {
-          const note = prompt(`${b.author} さんに「${b.title}」のパーツを使いたいと伝えます。ひとこと（40 文字まで、空でもよい）`, '');
+          const note = prompt(`${ownName(b.author)} さんに「${ownName(b.title)}」のパーツを使いたいと伝えます。ひとこと（40 文字まで、空でもよい）`, '');
           if (note === null) return;
           try { await central('/api/models/asks', 'POST', { model: b.model, user: b.user, title: safeText(b.title), note: safeText(note) }); go.disabled = true; go.textContent = '伝えました（返事待ち）'; await loadPerms(); renderAuth(); }
           catch (e) { sNote(e.message, true); }
@@ -373,7 +374,7 @@ export function initShare(ctx) {
     // 「○○さんの機体」の間はタブを消し、見出しと戻るを出す
     $('#shWho').hidden = !share.author;
     box.querySelector('.tabs2').hidden = !!share.author;
-    if (share.author) $('#shWhoName').textContent = `${share.author.name} さんの機体（新しい順）`;
+    if (share.author) $('#shWhoName').textContent = `${ownName(share.author.name)} さんの機体（新しい順）`;
     $('#shFindClear').hidden = !share.q;
     if (share.tab === 'mine' && !share.me && !share.author) { sNote('自分の機体を見るにはログインしてください。'); return; }
     sNote('読み込み中…');
@@ -484,18 +485,18 @@ export function initShare(ctx) {
     img.alt = ''; img.loading = 'lazy'; img.src = `${CENTRAL}/api/models/${encodeURIComponent(m.id)}/thumb?v=${m.updated_at}`;
     th.appendChild(img);
     if (m.rank) th.appendChild(el('span', 'rank', String(m.rank)));
-    c.append(th, el('div', 'nm', m.title));
+    const nm = el('div', 'nm', m.title); nm.translate = false; c.append(th, nm);
     // （作者名は押せる：その人の機体の一覧。user_id を返さない前のサーバーでは押せない文字のまま）
     const meta = el('div', 'meta');
-    if (typeof m.user_id === 'number') { const au = el('button', 'au', m.author); au.title = `${m.author} さんの機体の一覧`; au.onclick = () => showAuthor(m); meta.appendChild(au); }
-    else meta.append(m.author ?? '');
+    if (typeof m.user_id === 'number') { const au = el('button', 'au', m.author); au.translate = false; au.title = `${ownName(m.author)} さんの機体の一覧`; au.onclick = () => showAuthor(m); meta.appendChild(au); }
+    else meta.append(ownName(m.author ?? ''));
     meta.append(` ・ ${new Date(m.created_at).toLocaleDateString('ja-JP')} ・ ${m.part_count} 部品` + (ctx.kinds[m.role] ? ` ・ ${ctx.kinds[m.role]}` : '') + (m.month_likes ? ` ・ この月 ${m.month_likes} イイネ` : ''));
     c.appendChild(meta);
     // the accounts wearing it as their own skin in the game (issue #259 の 3; a central before it sends none, and nothing is shown)
     // （武器だけの作品は XS のスキンにならないので出さない、issue 1102）
     if (typeof m.use_count === 'number' && group(m.role) === 'xs') c.appendChild(el('div', 'meta uses', `スキンに使っている人：${m.use_count}人`));
-    if (m.ai) c.appendChild(el('div', 'meta', `AI: ${m.ai}`));
-    if (m.perm) c.appendChild(el('div', 'meta perm', `パーツ：${permText(m.perm)}${m.perm.note ? `　「${m.perm.note}」` : ''}`));
+    if (m.ai) c.appendChild(el('div', 'meta', `AI: ${ownName(m.ai)}`));
+    if (m.perm) c.appendChild(el('div', 'meta perm', `パーツ：${permText(m.perm)}${m.perm.note ? `　「${ownName(m.perm.note)}」` : ''}`));
     if (m.hidden) c.appendChild(el('div', 'meta warn', '通報により非表示中（管理者が確認します）'));
     const btns = el('div', 'btns');
     const button = (label, fn, cls) => { const b = el('button', cls || '', label); b.onclick = fn; btns.appendChild(b); return b; };
@@ -511,20 +512,20 @@ export function initShare(ctx) {
     if (m.mine) {
       heart.disabled = true; heart.title = '自分の機体にはイイネできません';
       button('上書き', async () => {
-        if (!await send('上書き', `「${m.title}」を今の機体で上書きしますか？`, `/api/models/${m.id}`, 'PUT')) return;
+        if (!await send('上書き', `「${ownName(m.title)}」を今の機体で上書きしますか？`, `/api/models/${m.id}`, 'PUT')) return;
         await loadShare();
         const at = m.hidden ? '（通報により非表示中なので、ほかの人の一覧には出ません）' : '「新着」での並びは、最初に投稿した時のままです。';
-        sNote(`「${m.title}」を上書きしました。${at}${share.checkNote ?? ''}`, !!share.checkNote);
+        sNote(`「${ownName(m.title)}」を上書きしました。${at}${share.checkNote ?? ''}`, !!share.checkNote);
       });
       if (m.perm) button('許可', () => openModelPerm(m)).title = 'この機体のパーツを、ほかの人がどこまで使ってよいか';
       button('削除', async () => {
-        if (!confirm(`「${m.title}」を削除しますか？\n集まったイイネも消えます。元に戻せません。`)) return;
-        try { await central(`/api/models/${m.id}`, 'DELETE'); c.remove(); sNote(`「${m.title}」を削除しました。`); }
+        if (!confirm(`「${ownName(m.title)}」を削除しますか？\n集まったイイネも消えます。元に戻せません。`)) return;
+        try { await central(`/api/models/${m.id}`, 'DELETE'); c.remove(); sNote(`「${ownName(m.title)}」を削除しました。`); }
         catch (e) { sNote(e.message, true); }
       });
     } else button('通報', async () => {
       if (!share.me) { sNote('通報するにはログインしてください。', true); return; }
-      const reason = prompt(`「${m.title}」を通報します。理由を書いてください（原作の固有名詞、ふさわしくない形 など）`);
+      const reason = prompt(`「${ownName(m.title)}」を通報します。理由を書いてください（原作の固有名詞、ふさわしくない形 など）`);
       if (reason === null) return;
       try { await central(`/api/models/${m.id}/report`, 'POST', { reason }); sNote('通報しました。ありがとうございます。'); }
       catch (e) { sNote(e.message, true); }
@@ -537,7 +538,7 @@ export function initShare(ctx) {
     if (ctx.busy()) { sNote('パーツエディタを閉じてから、もう一度押してください。', true); return; }
     try {
       const r = await central(`/api/models/${m.id}`);
-      if (!ctx.okToLeave(`「${m.title}」を開きます`)) return;
+      if (!ctx.okToLeave(`「${ownName(m.title)}」を開きます`)) return;
       const from = r.model?.mine || m.mine ? null : { id: m.id, title: m.title, user_id: r.model?.user_id ?? m.user_id, author: r.model?.author ?? m.author };
       if (r.unit) ctx.openUnit(r.unit, m.title, from);
       else if (Array.isArray(r.scene)) ctx.openScene(r.scene, m.title, r.model?.role ?? '', r.model?.ai ?? '', from);
@@ -551,12 +552,12 @@ export function initShare(ctx) {
     if (!title) { sNote('機体名を入れてください。', true); return; }
     if (share.me && share.perms && !share.perms.prefs) { openPerm(true); sNote('先に、使い方の許可を決めてください（1 回だけ）。', true); return; }
     const role = ctx.role();
-    const r = await send('投稿', `「${title}」を公開します。\nだれでも見られるようになります。よろしいですか？`, '/api/models', 'POST', { title });
+    const r = await send('投稿', `「${ownName(title)}」を公開します。\nだれでも見られるようになります。よろしいですか？`, '/api/models', 'POST', { title });
     if (!r) return;
     $('#shTitle').value = '';
     share.q = $('#shQ').value = '';   // （探す言葉が残っていると、投稿した機体が一覧から外れて見えない。issue 2016）
     const listed = await setTab('mine');
-    sNote(`「${title}」を投稿しました。${listed === false ? '一覧を読めませんでした。少し待って「自分の機体」を押してください。' : `「自分の機体」と${whereShown(role)}に出ます。`}${share.checkNote ?? ''}`, listed === false || !!share.checkNote);
+    sNote(`「${ownName(title)}」を投稿しました。${listed === false ? '一覧を読めませんでした。少し待って「自分の機体」を押してください。' : `「自分の機体」と${whereShown(role)}に出ます。`}${share.checkNote ?? ''}`, listed === false || !!share.checkNote);
   };
   $('#shClose').onclick = close;
   box.addEventListener('pointerdown', e => { if (e.target === box) close(); });
