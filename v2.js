@@ -2463,7 +2463,15 @@ function reseatGear(def) {
 let thumbR = null, thumbScene = null;
 /** カタログのボタンの絵。canvas のまま並べず、画像（PNG）にして img に入れる：canvas 600 枚ほどは、スマートフォンなどで GPU が失われると中身が全部空（真っ黒）になり、
  *  3D の画面が戻っても戻らなかった [テスター WonD さん 2026-12-22 #不具合報告用「各パーツのサムネイル画像が見えなくなってしまっている（真っ黒に表示される）」, issue 2060] */
-function thumbnail(def, img) {
+// 描いた絵を覚えておく（パーツの id → { key, src }）。カタログを作り直すたびに全部（600 枚ほど）を描き直していて、自分のパーツを作る・直す・複製するたびに
+// 0.6〜1 秒止まり、自分のパーツが増えるほど重くなった（テスター 2026-12-24「after a while it seems to get bogged down it slows down alot when changing parts」、
+// tools/v2swapslowprobe.ts）。key は塗りと、自分のパーツはブロックの並び：変わった物だけ描き直す。形が読み込まれた時・WebGL が戻った時は、必ず描き直す（force）
+const THUMBS = new Map();
+// （取り込んだ形（.glb）を使うパーツは覚えない：形が後から読み込まれる物は、前は次にカタログを作り直した時にも描き直されていた）
+const thumbKey = def => { if (def.pieces?.some(pc => pc.mesh || pc.kind === 'mesh')) return null; try { return JSON.stringify(paint) + (def.user ? JSON.stringify(def.pieces) : ''); } catch { return null; } };
+function thumbnail(def, img, force = false) {
+  const key = thumbKey(def), had = THUMBS.get(def.id);
+  if (!force && key != null && had?.key === key) { img.src = had.src; return; }
   const w = 192, h = 144;
   if (!thumbR) {
     thumbR = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), antialias: true, alpha: true, preserveDrawingBuffer: true });
@@ -2484,6 +2492,7 @@ function thumbnail(def, img) {
   thumbR.render(thumbScene, cam);
   img.src = thumbR.domElement.toDataURL();
   thumbScene.remove(g);
+  if (key != null) THUMBS.set(def.id, { key, src: img.src });
 }
 const catButtons = new Map();
 /** 絵を描く WebGL が失われて戻った：失われている間に描けなかった絵が残らないように、全部を 1 コマ 10 ms までに区切って描き直す */
@@ -2495,7 +2504,7 @@ function redrawAllThumbs() {
     if (run !== thumbRun || thumbR.getContext().isContextLost()) return;   // また失われたら、次に戻った時に初めから
     for (const t0 = performance.now(); left.length && performance.now() - t0 < 10;) {
       const id = left.shift(), def = byId[id], img = catButtons.get(id)?.querySelector('img');
-      if (def && img?.isConnected) try { thumbnail(def, img); } catch (e) { console.warn('thumbnail', id, e); }
+      if (def && img?.isConnected) try { thumbnail(def, img, true); } catch (e) { console.warn('thumbnail', id, e); }
     }
     if (left.length) requestAnimationFrame(step);
   };
@@ -2506,7 +2515,7 @@ function redrawThumbs(meshId) {
   for (const def of FREE) {
     if (!def.pieces.some(pc => pc.mesh === meshId)) continue;
     const img = catButtons.get(def.id)?.querySelector('img');
-    if (img?.isConnected) try { thumbnail(def, img); } catch (e) { console.warn('thumbnail', def.id, e); }
+    if (img?.isConnected) try { thumbnail(def, img, true); } catch (e) { console.warn('thumbnail', def.id, e); }
   }
 }
 // 左のタブ：部位ごとにカタログを出す
@@ -4669,7 +4678,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'eb2c637';
+const BUILD = '3997870';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
