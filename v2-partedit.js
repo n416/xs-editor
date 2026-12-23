@@ -2063,9 +2063,27 @@ export function initPartEdit(ctx) {
   }
   /** つかんだ時からつまみを回した分（つまみの空間）：h.q · h.q0⁻¹ */
   const turned = () => st.helper.quaternion.clone().multiply(st.hq0.clone().invert());
+  /** 移動のつまみを引いている間、つまみの位置を、描かれている矢印の向き（板ならその 2 本の面の中）へ動いた所に置き直す（issue 2104、WonD さん
+   *  「実際にパーツが動く向きがおかしいです」）。TransformControls は動きをパーツの座標へ戻す時、親の回転と拡大を別々に割るので、左右反転に置いた 1 個や
+   *  縦横で違う倍率に置いた 1 個の中で向きを持つつまみ（軸「パーツ」・辺・面）は、矢印と違う向きへ動いた（tools/v2pemoveaxistest.ts）。
+   *  ここでは世界の座標で動かし、holder の行列の逆でそのまま戻す */
+  function alongAxis() {
+    const h = gizmo.object, ax = gizmo.axis;
+    if (gizmo.mode !== 'translate' || !gizmo.dragging || !ax || h?.parent !== holder) return;
+    const off = gizmo.pointEnd.clone().sub(gizmo.pointStart);
+    if (ax !== 'XYZ') {
+      const Q = new THREE.Matrix4(); if (gizmo.space === 'local') Q.makeRotationFromQuaternion(gizmo.worldQuaternion);
+      const d = [...ax].map(k => new THREE.Vector3().setFromMatrixColumn(Q, 'XYZ'.indexOf(k)).normalize());
+      if (d.length === 1) off.copy(d[0].multiplyScalar(off.dot(d[0])));
+      else off.projectOnPlane(d[0].cross(d[1]).normalize());
+    }
+    holder.updateMatrixWorld(true);
+    h.position.copy(holder.worldToLocal(off.add(gizmo.worldPositionStart)));
+  }
   /** つまみを動かしている間 */
   function onGizmoChange() {
     const pc = block(); if (!pc) return;
+    alongAxis();
     if (st.multi && st.helper) {
       // いくつも選んだブロック（issue #313）：つまみの動きを、面で囲った形は角に掛けて作り直し、置き方を持つ形は置き方に掛ける。
       // 回したブロックを左右・上下・前後で違う倍率に拡大した時の、位置・回転・拡大では表せないゆがみは、拡大の前の回転 pre に持つ（issue 1493。前は落ちていた）
