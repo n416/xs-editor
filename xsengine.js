@@ -2025,18 +2025,25 @@ function weaponGroups(h) {
   }
   return out;
 }
-/** the weapon's points from the loaded parts: the muzzle (a part named マズル / 銃口) and the far end, in the model's frame */
+/** the weapon's points from the loaded parts: the muzzle (the blocks marked 「武器の口」 muzzle, else a part named マズル / 銃口) and the far end, in the model's frame */
 function weaponPoints(h, pts = {}) {
   const at = (x, y, z) => [-(x - h[0]) * UNIT_M, (z - h[2]) * UNIT_M, (y - h[1]) * UNIT_M];
   const out = {};
   if (pts?.muzzle) out.muzzle = at(...pts.muzzle);
   else {
-    const mz = parts.find(p => p.op === 'add' && !p.blockout && /マズル|銃口/.test(p.name));
-    if (mz) {
+    // （「武器の口」の印（mouth: 'muzzle'）のブロックがあれば、名前より先に、その全部の箱の、握りから遠い方の端の面の真ん中（印は長い銃身・軸に付く事があり、
+    //  真ん中では銃口の 2 m 奥になった）。名前で見つけた物は今までどおり箱の真ん中。前は名前だけを見ていて、印しか無い武器（エクサス・マリーンの複合武装ユニット）は銃口の点が無いまま書き出され、弾が銃口から約 4 m 離れた所から出た、issue 2095）
+    const solid = parts.filter(p => p.op === 'add' && !p.blockout), marked = solid.filter(p => p.mouth === 'muzzle');
+    const mz = marked.length ? marked : solid.filter(p => /マズル|銃口/.test(p.name)).slice(0, 1);
+    if (mz.length) {
       const bb = new THREE.Box3();
-      for (const g of worldGeometries(mz)) { g.computeBoundingBox(); bb.union(g.boundingBox); }
+      for (const p of mz) for (const g of worldGeometries(p)) { g.computeBoundingBox(); bb.union(g.boundingBox); }
       const c = bb.getCenter(new THREE.Vector3());
       out.muzzle = at(c.x, c.y, c.z);
+      if (marked.length) {
+        const m = out.muzzle.map(Math.abs), k = m.indexOf(Math.max(...m)), ends = [at(...bb.min.toArray())[k], at(...bb.max.toArray())[k]];
+        out.muzzle[k] = out.muzzle[k] < 0 ? Math.min(...ends) : Math.max(...ends);
+      }
     }
   }
   // the far end the game's cuts are measured to: the end of a part named 柄 / 刃先 / 先端 when there is one, else of
