@@ -1596,6 +1596,7 @@ XSI18N.dict({
 "水中ステルスを発動している間": "While underwater stealth is active",
 "腕のビーム・ガンを選んでいる間（腕から撃つビーム。撃たなくても、選んでいる間ずっと）": "While an arm beam gun is selected (a beam fired from the arm; the whole time it's selected, even without firing)",
 "索敵システムを選んでいる間（撃たなくても、選んでいる間ずっと）": "While the scan system is selected (the whole time it's selected, even without using it)",
+"背中・肩のキャノンを選んでいる間（撃たなくても、選んでいる間ずっと。手に持つキャノンは入らない）": "While a back or shoulder cannon is selected (the whole time it's selected, even without firing; hand-held cannons don't count)",
 "選んだ {0} 個": "the {0} selected",
 "これ": "this",
 "：選んだ物で違う（下は最後に選んだ物の値。変えると全部が同じになる）": ": differs among the selection (below is the last one selected; changing it makes them all the same)",

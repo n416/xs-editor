@@ -548,6 +548,11 @@ export const FORM_WHEN = {
   //   変形している間だけ動く武器。ゲームはサーバーの選んだ武器で決める。並びの最後に足した：印 formWhenCode のビットの順を変えない（client/src/models.ts FORM_WHEN_KEYS））
   armGun: '腕のビーム・ガンを選んでいる間（腕から撃つビーム。撃たなくても、選んでいる間ずっと）',
   scan: '索敵システムを選んでいる間（撃たなくても、選んでいる間ずっと）',
+  // （背中・肩のキャノンを選んでいる間：Wijick さん 2026-12-23 #色々なツールへの要望「変形の条件の中に「キャノン（背部キャノンを選んでいる間）」を
+  //   追加してほしい」、issue 2090。体に背負った砲から撃つ武器（shared/firemark.ts backCannonGun：迫撃砲・榴弾砲・キャノン砲・ロケット砲・肩部360mm・
+  //   背負った大砲やガトリング砲）。ゲームはサーバーの選んだ武器で決めるので、ほかの人・BOT の画面でも同じ。
+  //   並びの最後に足した：印 formWhenCode のビットの順を変えない（client/src/models.ts FORM_WHEN_KEYS））
+  cannon: '背中・肩のキャノンを選んでいる間（撃たなくても、選んでいる間ずっと。手に持つキャノンは入らない）',
 };
 /** 機体の adj から、形態 2 になる時の並び（知らない物は除く。書いていなければ ['sys']） */
 export const formWhenOf = adj => (Array.isArray(adj?.formWhen) ? adj.formWhen.filter(k => k in FORM_WHEN) : ['sys']);
