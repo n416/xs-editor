@@ -486,6 +486,15 @@
     <div class="bar"><button class="small" id="bKneeFit" title="すねに付くひざ当てを前へ倒して、前スカートに当たらない角度にする（ひざ当て・前スカートを置いたときは自動で合わせる）">ひざ当ての角度を合わせる</button></div>
     <label class="chk"><input type="checkbox" id="ghost" checked>パーツを置いていない所に、仮の形を出す</label>
   </details>
+  <details class="asm" id="keepBox">
+    <summary>間引かない面<span>つぶしてほしくない所を塗る</span></summary>
+    <div class="hint">ゲームに入れる時、運営は三角形を減らして軽くします。細かい所（目・文字の彫り・小さな機構など）で形を崩してほしくない所を、機体の面に塗っておくと、そこは減らしません。見た目・当たり判定は変わりません。</div>
+    <div class="bar"><button id="bKeepPaint" class="small" title="押してから、3D の機体を左ボタンでなぞって塗る（Shift を押しながらで消す）。回すのは右ボタン、寄るのはホイール。もう一度押すか Esc でやめる">塗る</button><button id="bKeepErase" class="small" title="押してから、塗った所を左ボタンでなぞって消す">消す</button><button id="bKeepClear" class="small" title="この機体の塗りを全部消す">全部消す</button></div>
+    <div class="row one"><label>筆の大きさ</label><input type="range" id="keepR" step="0.005" style="flex:1"></div>
+    <label class="chk" title="機体の真ん中の向こう側（左右の対の側）の同じ所にも塗る・消す"><input type="checkbox" id="keepMirror" checked>左右にも</label>
+    <label class="chk" title="塗っていない時も、塗った所を橙の膜で出す"><input type="checkbox" id="keepShow">塗った所をいつも見せる</label>
+    <div id="keepInfo" class="hint"></div>
+  </details>
   <details class="asm">
     <summary>ゲーム用に書き出す<span>.glb を作る</span></summary>
     <div class="row"><span class="hint" style="flex:1">上の「種別」の機体として書き出す</span><button id="bGame" class="acc small">書き出す</button></div>
@@ -521,6 +530,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=7b9d97a"></script>
+<script type="module" src="./v2.js?v=31cfe10"></script>
 </body>
 </html>

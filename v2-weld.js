@@ -9,7 +9,7 @@ import { readGlb, writeGlb, primsOf } from './v2-midform.js';
 const COMP = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const NCOMP = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
 /** 密な accessor を、詰めた型の並びに（{ arr, nc, meta }。sparse・bufferView の無い物は null） */
-function readAcc(g, ai) {
+export function readAcc(g, ai) {
   const a = g.json.accessors?.[ai];
   if (!a || a.sparse || a.bufferView == null || !COMP[a.componentType] || !NCOMP[a.type]) return null;
   const C = COMP[a.componentType], cs = C.BYTES_PER_ELEMENT, nc = NCOMP[a.type], bv = g.json.bufferViews[a.bufferView];
@@ -57,6 +57,23 @@ export function curvedVerts(P, tri) {
   }
   const out = new Uint8Array(m0);
   for (let i = 0; i < m0; i++) out[i] = curved[pid[i]];
+  return out;
+}
+// ---- 間引かない面（作った人が機体エディタ Ver2 で塗った所、v2-keep.js）[依頼主 2026-12-24「モデラーさん的に『ここはつぶしてほしくない！』って部分を簡単に設定できるようにしたい」「面を塗る方式で」] ----
+// 模型の体の節（部品の表 extras.xsParts のある節）の extras.xsKeep = [最初の三角形, 数, 最初の三角形, 数, …]（三角形の番号はその節の prim の並び）。
+// 間引く道具（下の weldShapes の opt.simplify、tools/glbsimp.ts）はその三角形の頂点を動かさず、間引いた後に、印の頂点だけでできた三角形で書き直す。
+/** extras.xsKeep → 三角形ごとの印（nt 個、1 = 間引かない）。無ければ null */
+export function keepTris(extras, nt) {
+  const k = extras?.xsKeep;
+  if (!Array.isArray(k) || !k.length) return null;
+  const out = new Uint8Array(nt);
+  for (let i = 0; i + 1 < k.length; i += 2) for (let t = Math.max(0, k[i]); t < Math.min(nt, k[i] + k[i + 1]); t++) out[t] = 1;
+  return out;
+}
+/** 三角形ごとの印 → extras.xsKeep の並び（続く三角形をまとめる） */
+export function keepRanges(flags) {
+  const out = [];
+  for (let t = 0; t < flags.length; t++) if (flags[t]) { if (out.length && out[out.length - 2] + out[out.length - 1] === t) out[out.length - 1]++; else out.push(t, 1); }
   return out;
 }
 export const repackGlb = u8 => repack(readGlb(u8));
@@ -147,6 +164,9 @@ export function weldShapes(baseU8, formU8, midU8s = [], opt = {}) {   // （opt.
       //   依頼主 2026-12-07「大問題でしょ」「エアラリーもそう」］。崩れの幅（err）を下げても輪の分割は減った。平らな板・箱の角（0°・90°・面取りの 45°）は今までどおり間引く。
       //   opt.simplify.keepCurved === false で前の間引き）
       if (S.keepCurved !== false) { const c = curvedVerts(P, map); lock ??= new Uint8Array(m0); for (let i = 0; i < m0; i++) if (c[i]) lock[i] = 1; }
+      // （作った人が塗った「間引かない面」（extras.xsKeep、v2-keep.js）の頂点も動かさない。keepV：間引いた後に印を書き直す）
+      const kt = keepTris(nodesOf[0][0]?.extras, n / 3), keepV = kt ? new Uint8Array(m0) : null;
+      if (kt) { lock ??= new Uint8Array(m0); for (let t = 0; t < n / 3; t++) if (kt[t]) for (let c = 0; c < 3; c++) { const v = map[t * 3 + c]; lock[v] = 1; keepV[v] = 1; } }
       const want = Math.floor(n * (S.ratio ?? 0.5) / 3) * 3;
       let [ix] = K
         ? S.simp.simplifyWithAttributes(Uint32Array.from(map), P, 3, A, K, W, lock, want, S.err ?? 0.002, S.flags ?? [])
@@ -159,6 +179,12 @@ export function weldShapes(baseU8, formU8, midU8s = [], opt = {}) {   // （opt.
         for (let i = 0; i < nt; i++) { const o = put[pt[i]]++ * 3; out[o] = ix[i * 3]; out[o + 1] = ix[i * 3 + 1]; out[o + 2] = ix[i * 3 + 2]; }
         ix = out;
         for (const nodes of nodesOf) for (const nd of nodes) nd.extras.xsParts.forEach((p, k) => { if (k < table.length) { p[2] = at[k]; p[3] = cnt[k]; } });
+      }
+      if (keepV) {   // （間引かない面の印を、間引いた後の三角形で書き直す：3 つの角がみな印の頂点の三角形）
+        const nt = ix.length / 3, f = new Uint8Array(nt);
+        for (let i = 0; i < nt; i++) f[i] = keepV[ix[i * 3]] & keepV[ix[i * 3 + 1]] & keepV[ix[i * 3 + 2]];
+        const r = keepRanges(f);
+        for (const nodes of nodesOf) for (const nd of nodes) nd.extras.xsKeep = r;
       }
       const re = new Map(), k2 = [];
       tri = new Uint32Array(ix.length);

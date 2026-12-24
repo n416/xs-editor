@@ -34,6 +34,7 @@ import { atlasOf, bakeDecals } from './v2-decalglb.js';
 import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBase, dropFormIn, formDelayOf, formSpanOf, hasPurge, purgedDoc, hasSysPurgeBlock, sysPurgedDoc, SYS_KINDS, hasForm1, hasForm1Hide, HIDE_S, liftItemForm, liftJoint, canLiftPieces, liftPieces, liftPaintAlpha, FORM_WHEN, formWhenOf, formWhenNOf, setFormWhenN, gameForms, needsFormMerge, mergeGameForms, effWhenOf, ownWhenOf, ownWhenHtml, wireOwnWhen, setOwnWhen, hasOwnWhen, whenMatches, FORM_KIND, formKindOf, setFormKind, isFlyKind, flyTilt, formOf, formsUsed, itemFlame, itemFormAt, itemFormDelta, itemFormsUsed, keepBase, mirrorForms, setForm, showForms, stretchOf } from './v2-forms.js';
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes, repackGlb } from './v2-weld.js';
+import { KEEP_R, KEEP_MAX, keepCount, paintAt, keepSpheres, markKeep, showKeep, clearKeepView } from './v2-keep.js';
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, drawBoxOf, cuttersOf, tfMatrix, tfFromMatrix, soloGeo } from './partgeo.js';
 import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, hasTrackSet, hasTireSet, setLegsDrive, setWheelsDrive, anyLegsDrive, anyWheelsDrive, driveOf, setDrive, DRIVES, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret, BARREL_OTHER, partOf, pivotOfPart } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
@@ -806,6 +807,7 @@ function rebuild() {
   endFlash();
   rebuildMain();
   if (PE.active()) clearDecals(); else buildDecals(items, groups, scene);   // デカール（issue 1751）：パーツの形・置き方を作った後に、面へ投影して作り直す。パーツエディタの間は出さない
+  showKeep(items, groups, keepShown());   // 間引かない面の塗り（v2-keep.js）
   drawEdges();
   applyPurgeView();
   if (!PE.active()) bench?.afterRebuild();
@@ -946,6 +948,7 @@ const ray = new THREE.Raycaster();
 let downAt = null;
 canvas.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
 canvas.addEventListener('pointerup', e => {
+  if (keepMode) { downAt = null; return; }   // （間引かない面を塗っている間は選ばない：v2-keep.js の筆）
   if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4 || gizmo.dragging) { downAt = null; return; }
   downAt = null;
   const r = canvas.getBoundingClientRect();
@@ -1585,6 +1588,68 @@ $('#bDecalDel').onclick = () => {
   decalChanged(true); note('デカールを消しました');
 };
 addEventListener('keydown', e => { if (e.key === 'Escape' && decalWait) { stopDecalWait(); note('デカールを貼るのをやめました'); } });
+
+// ---- 間引かない面（v2-keep.js）：「塗る」を押している間、左ボタンでなぞった所を塗る（Shift か「消す」で消す）。回すのは右ボタン、寄るのはホイール。
+// 左右の対：「左右にも」なら、機体の真ん中（x = 0）の向こう側の同じ所にも塗る
+// [依頼主 2026-12-24「モデラーさん的に『ここはつぶしてほしくない！』って部分を簡単に設定できるようにしたい」「面を塗る方式で」] ----
+var keepMode = null;   // （var：上の pointerup が先に読む）null・'paint'・'erase'
+let keepDrag = false, keepRaf = 0, keepLast = null;
+function keepShown() { return !PE.active() && (!!keepMode || !!$('#keepShow')?.checked); }   // （function：rebuild がこの行より先に呼ぶ）
+const keepBrush = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), new THREE.MeshBasicMaterial({ color: 0xffb070, wireframe: true, transparent: true, opacity: 0.6, depthTest: false }));
+keepBrush.visible = false; keepBrush.renderOrder = 10; keepBrush.raycast = () => {}; scene.add(keepBrush);
+const keepRad = () => Number($('#keepR').value) || KEEP_R.def;
+function keepNote() { const n = keepCount(kept()); $('#keepInfo').textContent = n ? `塗った所 ${n} か所（上限 ${KEEP_MAX}）` : 'まだ塗っていません'; }
+function setKeepMode(m) {
+  keepMode = m;
+  $('#bKeepPaint').classList.toggle('acc', m === 'paint'); $('#bKeepErase').classList.toggle('acc', m === 'erase');
+  orbit.mouseButtons.LEFT = m ? null : THREE.MOUSE.ROTATE; orbit.mouseButtons.RIGHT = m ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+  canvas.style.cursor = m ? 'crosshair' : '';
+  if (m) { gizmo.detach(); note('左ボタンでなぞって塗る（Shift を押しながらで消す）。回すのは右ボタン。Esc でやめる'); } else keepBrush.visible = false;
+  showKeep(items, groups, keepShown()); keepNote();
+}
+function keepHits(e) {
+  const r = canvas.getBoundingClientRect(), ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const shown = o => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
+  const pick = () => ray.intersectObjects(groups.flatMap(g => [g, ...(g.userData.extra?.values() ?? [])]), true).find(h => shown(h.object) && h.object.userData.index != null && !h.object.userData.pc?.blockout);
+  const hit = pick(), out = hit ? [hit] : [];
+  if (hit && $('#keepMirror').checked) {   // （真ん中の向こう側：光線を機体の座標で x について折り返す）
+    root.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), o = ray.ray.origin.clone().applyMatrix4(inv), d = ray.ray.direction.clone().transformDirection(inv);
+    o.x = -o.x; d.x = -d.x;
+    ray.ray.origin.copy(o.applyMatrix4(root.matrixWorld)); ray.ray.direction.copy(d.transformDirection(root.matrixWorld));
+    const h2 = pick();
+    if (h2 && Math.abs(h2.point.clone().applyMatrix4(inv).x) > keepRad() * 0.5) out.push(h2);
+  }
+  return out;
+}
+function keepStroke(e) {
+  const hits = keepHits(e), erase = keepMode === 'erase' || e.shiftKey, r = keepRad();
+  if (hits[0]) { keepBrush.position.copy(hits[0].point); keepBrush.scale.setScalar(r); keepBrush.visible = true; } else keepBrush.visible = false;
+  if (!keepDrag) return;
+  const touched = new Set();
+  for (const h of hits) { const k = paintAt(items, groups, h, r, erase); if (k === 'full') { note(`塗れるのは 1 つの機体に ${KEEP_MAX} か所までです`, true); continue; } if (k) touched.add(h.object.userData.index); }
+  for (const i of touched) showKeep(items, groups, true, i);
+  if (touched.size) keepNote();
+}
+canvas.addEventListener('pointerdown', e => {
+  if (!keepMode || e.button !== 0 || PE.active()) return;
+  keepDrag = true; canvas.setPointerCapture(e.pointerId); keepStroke(e);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!keepMode || PE.active()) return;
+  keepLast = e;
+  if (!keepRaf) keepRaf = requestAnimationFrame(() => { keepRaf = 0; if (keepLast) keepStroke(keepLast); });
+});
+canvas.addEventListener('pointerup', e => { if (!keepDrag) return; keepDrag = false; canvas.releasePointerCapture?.(e.pointerId); save(); });
+canvas.addEventListener('pointerleave', () => { keepBrush.visible = false; });
+$('#bKeepPaint').onclick = () => setKeepMode(keepMode === 'paint' ? null : 'paint');
+$('#bKeepErase').onclick = () => setKeepMode(keepMode === 'erase' ? null : 'erase');
+$('#keepShow').onchange = () => showKeep(items, groups, keepShown());
+$('#bKeepClear').onclick = () => { if (!keepCount(kept())) return; if (!confirm('この機体の「間引かない面」の塗りを全部消しますか？（元に戻す Ctrl+Z で戻せます）')) return; for (const it of items) delete it.keep; showKeep(items, groups, keepShown()); keepNote(); save(); };
+$('#keepR').min = KEEP_R.min; $('#keepR').max = KEEP_R.max; $('#keepR').value = KEEP_R.def;
+addEventListener('keydown', e => { if (e.key === 'Escape' && keepMode) { setKeepMode(null); note('塗るのをやめました'); } });
+document.querySelector('#keepBox')?.addEventListener('toggle', e => { if (!e.target.open && keepMode) setKeepMode(null); keepNote(); });
 
 // ---- まとめて数値で動かす（issue 1190、テスター Wijick さん 2026-11-25「形態を複数作る時、グループしたパーツは数値を入力したら一緒に動かせるように」）：
 // 2 つ以上を選んでいる時（グループを押すと全部が選ばれる）、右の「位置」は選んだもの全部の真ん中、「回転」はその真ん中を軸に回した量（選び直すと 0）。
@@ -2669,7 +2734,7 @@ const adjusted = list => list.map(it => {
   m[1] += adj.up + (sh ? a.shY : 0); if (sh) m[0] += Math.sign(m[0] || 1) * a.sh;
   return { ...it, mov: m };
 });
-const tidy = list => register(list).filter(it => byId[it.part]).map(it => ({ part: it.part, name: it.name, ...(it.gen ? { gen: it.gen } : {}), ...(it.tilt != null ? { tilt: it.tilt } : {}), ...(it.bone ? { bone: it.bone } : {}), ...(it.grp ? { grp: it.grp } : {}), ...(it.purge ? { purge: true } : {}), ...(it.sysPurge ? { sysPurge: true } : {}), ...(it.roman ? { roman: { s: it.roman.s, m: it.roman.m } } : {}), ...(it.forms ? { forms: it.forms } : {}), ...(formDelayOf(it) ? { formDelay: formDelayOf(it) } : {}), ...(ownWhenOf(it) ? { formWhen: ownWhenOf(it) } : {}), ...(it.joint ? { joint: it.joint } : {}), ...(it.jt ? { jt: it.jt } : {}), ...(stowKindsOf(it).length ? { stowKinds: stowKindsOf(it) } : {}), ...(it.decals?.length ? { decals: it.decals } : {}), mov: it.mov ?? [0, 0, 0], rot: it.rot ?? [0, 0, 0], scal: it.scal ?? [1, 1, 1] }));
+const tidy = list => register(list).filter(it => byId[it.part]).map(it => ({ part: it.part, name: it.name, ...(it.gen ? { gen: it.gen } : {}), ...(it.tilt != null ? { tilt: it.tilt } : {}), ...(it.bone ? { bone: it.bone } : {}), ...(it.grp ? { grp: it.grp } : {}), ...(it.purge ? { purge: true } : {}), ...(it.sysPurge ? { sysPurge: true } : {}), ...(it.roman ? { roman: { s: it.roman.s, m: it.roman.m } } : {}), ...(it.forms ? { forms: it.forms } : {}), ...(formDelayOf(it) ? { formDelay: formDelayOf(it) } : {}), ...(ownWhenOf(it) ? { formWhen: ownWhenOf(it) } : {}), ...(it.joint ? { joint: it.joint } : {}), ...(it.jt ? { jt: it.jt } : {}), ...(stowKindsOf(it).length ? { stowKinds: stowKindsOf(it) } : {}), ...(it.decals?.length ? { decals: it.decals } : {}), ...(it.keep?.length ? { keep: it.keep } : {}), mov: it.mov ?? [0, 0, 0], rot: it.rot ?? [0, 0, 0], scal: it.scal ?? [1, 1, 1] }));
 $('#bApply').onclick = () => {
   try {
     const d = JSON.parse($('#paste').value.trim());
@@ -3680,6 +3745,9 @@ async function exportGame0(id, onStep, opt = {}) {
     await X.applyUnit(form1Doc(), { weaponHand: w.hand_r });
     out.glb = (await X.exportNow(id, true, { frame, noMerge: joint, axisGlow: axisGlowOf(paint) })).glb;
   }
+  // 間引かない面（作った人が塗った所、v2-keep.js）：形態 1 の模型の体の三角形に印 extras.xsKeep。間引く道具（下の weldShapes・tools/glbsimp.ts）はその頂点を動かさない
+  const keepS = keepSpheres(items, groups, root);
+  if (keepS.length) { const mk = markKeep(b64bytes(out.glb), keepS, out.report.floor); out.glb = bytesB64(mk.glb); out.keepTris = mk.tris; }
   let purged = null;
   if (purges) {
     X.load({ parts: held, ai: '', role: id.replace(/^[ab]_/, '') });
@@ -3792,6 +3860,7 @@ $('#bGame').onclick = async () => {
       + (noCheck ? 'つながり・関節：チェックしていません<br>'
         : `つながり ${r.floating.length ? `✗ 離れている部品 ${r.floating.length} 組` : '✓'} ／ 関節 ${r.loose.length ? `✗ ${r.loose.length} 個の動きで外れる・めり込む` : '✓'}<br>`)
       + `三角形 ${r.report.tris.map((t, i) => `${t.toLocaleString()} ${ok(t, GAME_LIMIT[i])}`).join(' / ')}（近く・中・遠く）、描画 ${r.report.calls[0]} 回 ${ok(r.report.calls[0], 5)}、骨 ${r.report.bones.length} 本<br>`
+      + (r.keepTris ? `間引かない面：三角形 ${r.keepTris.toLocaleString()} に印を付けました（運営が三角形を減らす時、ここは動かしません）<br>` : '')
       + `炎の出る噴射口 ${r.report.jets} 個（${r.report.ownJets ? '置いた噴射口' : '部品の噴射口'}）、盾 ${r.report.shield ? `あり（三角形 ${r.report.shield.tris.toLocaleString()}）` : 'なし（ゲームのいつもの盾）'}<br>`
       + (r.purged ? `パージで外れた姿 ${id}_purged.glb も書き出しました（「パージで外れる」の部品 ${purgeCount().items} 個${purgeCount().blocks ? `・ブロック ${purgeCount().blocks} 個` : ''}を除いた姿。ゲームでパージできる機体で、外れた後の姿に使う）<br>` : '')
       + (r.form ? `形態 2 の姿 ${id}_form2.glb も書き出しました（ゲームの自分のスキンで ${id}.glb と一緒に選ぶと、「ゲームで形態 n になる時」の間その姿になる）<br>` : '')
@@ -4678,7 +4747,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '7b9d97a';
+const BUILD = '31cfe10';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
