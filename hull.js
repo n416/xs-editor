@@ -218,6 +218,57 @@ export function smoothFollow(pc, sets, pts) {
   if (E.length) pc.smoothE = E; else delete pc.smoothE;
 }
 
+/** 点の集まり → 凸包の三角形 [{ v: [i, j, k], n: 外向き, d, area }]。体積が無ければ null。
+ *  4 点から始めて、いちばん遠い点を 1 つずつ足す（見える三角形を外し、その縁と新しい点で張り直す）。三角形は多くても 点の数 × 2 − 4 個（issue 2123） */
+export function hullTris(pts, eps = 1e-11) {
+  const N = pts.length;
+  const far = f => { let bi = -1, bd = 0; for (let i = 0; i < N; i++) { const d = f(pts[i]); if (d > bd) { bd = d; bi = i; } } return [bi, bd]; };
+  let a = 0; for (let i = 1; i < N; i++) if (pts[i][0] < pts[a][0]) a = i;
+  const [b, db] = far(p => len(sub(p, pts[a]))); if (db < 1e-9) return null;
+  const ab = sub(pts[b], pts[a]), [c, dc] = far(p => len(cross(ab, sub(p, pts[a]))) / db); if (dc < 1e-9) return null;
+  const n0 = norm(cross(ab, sub(pts[c], pts[a]))), [d, dd] = far(p => Math.abs(dot(n0, sub(p, pts[a])))); if (dd < 1e-7) return null;
+  const make = (i, j, k) => { const m = cross(sub(pts[j], pts[i]), sub(pts[k], pts[i])), area = len(m), n = norm(m); return { v: [i, j, k], n, d: Math.max(dot(n, pts[i]), dot(n, pts[j]), dot(n, pts[k])), area }; };
+  const tris = new Set(), side = new Map();   // side：辺（向き付き）→ その辺を持つ三角形
+  const key = (f, e) => f.v[e] * N + f.v[(e + 1) % 3];
+  const put = f => { tris.add(f); for (let e = 0; e < 3; e++) side.set(key(f, e), f); };
+  const mid = [a, b, c, d].reduce((s, i) => add(s, mul(pts[i], 0.25)), [0, 0, 0]);
+  for (const [i, j, k] of [[a, b, c], [a, b, d], [a, c, d], [b, c, d]]) { const f = make(i, j, k); put(dot(f.n, mid) > f.d ? make(i, k, j) : f); }
+  const left = new Set(pts.keys()); for (const i of [a, b, c, d]) left.delete(i);
+  while (left.size) {
+    let bi = -1, bd = eps, bf = null;
+    for (const i of left) {
+      let m = -1, mf = null;
+      for (const f of tris) { const s = dot(f.n, pts[i]) - f.d; if (s > m) { m = s; mf = f; } }
+      if (m <= eps) left.delete(i); else if (m > bd) { bd = m; bi = i; bf = mf; }   // （中に入った点は、この先も中）
+    }
+    if (bi < 0) break;
+    left.delete(bi);
+    const seen = new Set([bf]), todo = [bf], rim = [];
+    while (todo.length) {
+      const f = todo.pop();
+      for (let e = 0; e < 3; e++) { const g = side.get(f.v[(e + 1) % 3] * N + f.v[e]); if (g && !seen.has(g) && (dot(g.n, pts[bi]) - g.d > eps * 0.01 || g.area < 1e-16)) { seen.add(g); todo.push(g); } }
+    }
+    for (const f of seen) for (let e = 0; e < 3; e++) { const x = f.v[e], y = f.v[(e + 1) % 3]; if (!seen.has(side.get(y * N + x))) rim.push([x, y]); }
+    for (const f of seen) { tris.delete(f); for (let e = 0; e < 3; e++) side.delete(key(f, e)); }
+    for (const [x, y] of rim) put(make(x, y, bi));
+  }
+  return [...tris];
+}
+/** 点の集まり pts とその凸包の三角形 tris（hullTris）→ それを囲む平面の並び [[nx, ny, nz, d], ...]。広い三角形から順に平面にし、角が 3 つとも T 以内に乗る三角形は
+ *  その平面にまとめる。d はどの点も外に出ない所まで。面は多くても 点の数 × 2 − 4 枚。並びは乗る点の番号の小さい順（点を動かしても、面と角の番号が変わりにくい） */
+export function hullPlanes(pts, tris, T = 1e-6) {
+  tris = [...tris].sort((x, y) => y.area - x.area);
+  const out = [], done = new Set();
+  for (const f of tris) {
+    if (done.has(f) || f.area < 1e-14) continue;
+    const s = pts.map(p => dot(f.n, p)), d = s.reduce((a, v) => Math.max(a, v), -Infinity);
+    for (const g of tris) if (g.v.every(i => d - s[i] < T)) done.add(g);
+    const on = []; for (let i = 0; i < s.length; i++) if (d - s[i] < T) on.push(i);
+    out.push({ on, q: [f.n[0], f.n[1], f.n[2], d] });
+  }
+  return out.sort((a, b) => a.on[0] - b.on[0] || a.on[1] - b.on[1] || a.on[2] - b.on[2]).map(o => o.q);
+}
+
 /** 平面の一覧の範囲（大きさの目安）：各平面の距離の最大 */
 export function hullReach(planes) { let r = 0.05; for (const p of planes) r = Math.max(r, Math.abs(p[3]) / (Math.hypot(p[0], p[1], p[2]) || 1)); return r * 8 + 0.1; }   // 面の距離の 8 倍まで（先の尖った部品は面の距離よりずっと遠くまで届く）
 

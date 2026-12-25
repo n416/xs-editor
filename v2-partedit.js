@@ -11,8 +11,7 @@
 // 直すのはいつも「自分のパーツ」（id が u· で始まる。カタログのパーツを開くと、写しを作ってそれを直す。元は変わらない）。
 // v2.js が ctx（3D の画面・つまみ・置いたパーツ・保存の出入り口）を渡す。
 import * as THREE from 'three';
-import { buildHull, hullReach, movePlanes, hasSmoothMarks, smoothSets, smoothFollow, markPlane } from './hull.js';
-import { planesFromPoints } from './xsasm-lib.js';
+import { buildHull, hullReach, movePlanes, hasSmoothMarks, smoothSets, smoothFollow, markPlane, hullTris, hullPlanes } from './hull.js';
 import { own as ownName } from './words.js';
 import { ROLE_LABEL, ROLE_COLOR, GLOW_ROLES, roleOf } from './paint.js';
 import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, drawBoxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs, cuttersOf, setOp } from './partgeo.js';
@@ -97,30 +96,33 @@ export function cornersOf(planes) {
  *  角がどれも 0.000001 以内に乗る 2 枚の面は外側の 1 枚にまとめる（割れると、辺の途中に要らない角が増えていく）。
  *  それより大きなずれは本当の折れ目として、面を分けたままにする。0.1° 未満の向きの差・0.0002 未満のずれまでまとめ、面の数値を 7 桁に丸めていた頃は、
  *  ほとんど平らな折れ目で面と面の交わりが遠くへずれ、元の角の無い所へ角が出て、角を動かすたびに角が増えていった（テスター 2026-11-04 「頂点が 4 桁」。
- *  tools/cornergrowtest.mjs） */
+ *  tools/cornergrowtest.mjs）。
+ *  面は凸包の三角形から作る（hull.js hullPlanes）。3 点の組をぜんぶ試して面にしていた頃は、角がほとんど平らに並ぶ薄い殻（肩アーマー（丸い）（F1 型））で、
+ *  同じ所に少しずつ違う面が何枚もでき、角を動かすたびに面が 102 → 199 → 479 → 1462 と増えて止まった（issue 2123、tools/manycornertest.mjs） */
 export function planesOf(pts) {
   if (pts.length < 4) return null;
-  const T = 1e-6, dist = (q, p) => q[0] * p[0] + q[1] * p[1] + q[2] * p[2] - q[3];
-  const on = q => pts.filter(p => Math.abs(dist(q, p)) < 2e-4);
-  const pl = [];
-  for (const p of planesFromPoints(pts, T)) {
-    const k = pl.findIndex(q => q[0] * p[0] + q[1] * p[1] + q[2] * p[2] > 1 - 2e-6 && Math.abs(q[3] - p[3]) < 2e-4
-      && [...on(q), ...on(p)].every(x => Math.abs(dist(q, x)) < T && Math.abs(dist(p, x)) < T));
-    if (k < 0) pl.push(p); else if (p[3] > pl[k][3]) pl[k] = p;
+  const tris = hullTris(pts); if (!tris) return null;
+  // ほとんど平行な面が残ると、交わりが遠くへずれて元の角の無い所に角が出る。できた角を元の角と照らし、増えた・離れた時だけ、まとめる幅を変えて作り直す
+  let best = null, bd = Infinity;
+  for (const T of [1e-6, 1e-5, 1e-7, 1e-4]) {
+    const pl = hullPlanes(pts, tris, T).map(q => q.map(r12)); if (pl.length < 4) continue;
+    const cs = cornersOf(pl); if (cs.length < 4) continue;
+    let d = 0; for (const c of cs) { let m = Infinity; for (const p of pts) m = Math.min(m, Math.hypot(c[0] - p[0], c[1] - p[1], c[2] - p[2])); d = Math.max(d, m); }
+    if (cs.length > pts.length) d += 1;
+    if (d < bd) { bd = d; best = pl; }
+    if (d < 3e-4) break;
   }
-  for (let i = 0; i < pl.length; i++) pl[i] = pl[i].map(r12);
-  if (pl.length < 4) return null;
-  const h = buildHull(pl, { reach: hullReach(pl) });
-  return h.positions.length >= 36 ? pl : null;
+  return best;
 }
 /** 平面の集まりと角の並び → 辺の並び [{ a, b, n }]（a, b：角の番号、n：となり合う 2 枚の面の向きの真ん中）。
  *  2 枚の面の両方に乗る角が 2 つ以上あれば、その 2 枚の境が辺（1 本の上に角が 3 つ以上並べば、となり合う 2 つずつ） */
 export function edgesOf(planes, pts) {
   const unit = planes.map(q => { const l = Math.hypot(q[0], q[1], q[2]) || 1; return [q[0] / l, q[1] / l, q[2] / l, q[3] / l]; });
   const on = unit.map(q => pts.map((p, i) => i).filter(i => Math.abs(pts[i][0] * q[0] + pts[i][1] * q[1] + pts[i][2] * q[2] - q[3]) < 1e-3));
+  const has = on.map(l => { const m = new Uint8Array(pts.length); for (const i of l) m[i] = 1; return m; });
   const out = [], seen = new Set();
   for (let j = 0; j < unit.length; j++) for (let k = j + 1; k < unit.length; k++) {
-    const both = on[j].filter(i => on[k].includes(i));
+    const both = on[j].filter(i => has[k][i]);
     if (both.length < 2) continue;
     const a = unit[j], b = unit[k], d = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     if (Math.hypot(...d) < 1e-6) continue;
@@ -535,7 +537,7 @@ export function initPartEdit(ctx) {
    *  x = それに直角な面のうち、いちばん右（+x）を向いた物（無ければ左右の向きを y に直角に直した物）、z = x × y。
    *  回した箱なら、箱の辺に沿った向きになる。向きの分からない形（面が無い等）は世界の向き */
   function hullQ(pc) {
-    const ns = (pc.planes ?? []).map((_, k) => faceInfo(pc, k)?.n).filter(Boolean);
+    const all = cornersOf(pc.planes ?? []), ns = (pc.planes ?? []).map((_, k) => faceInfo(pc, k, all)?.n).filter(Boolean);   // （角は 1 回だけ求める。面ごとに求め直していた頃は、面 102 枚で 0.2 秒かかった。issue 2123）
     const own = pc.ax?.length === 4 ? new THREE.Quaternion(...pc.ax).normalize() : null;
     if (!ns.length) return own ?? new THREE.Quaternion();
     const q = hullQFaces(ns);
@@ -584,9 +586,9 @@ export function initPartEdit(ctx) {
     refresh(false);
   }
   /** 面 k の情報：{ n: 法線, c: 面の真ん中, all: 角ぜんぶ, on: 面の上の角の番号 }。形に出ていなければ null */
-  function faceInfo(pc, k) {
+  function faceInfo(pc, k, all = cornersOf(pc.planes)) {
     const pl = pc.planes[k], n = new THREE.Vector3(pl[0], pl[1], pl[2]).normalize(), l = Math.hypot(pl[0], pl[1], pl[2]) || 1;
-    const all = cornersOf(pc.planes), onIx = all.map((p, i) => i).filter(i => Math.abs((all[i][0] * pl[0] + all[i][1] * pl[1] + all[i][2] * pl[2] - pl[3]) / l) < 1e-3);
+    const onIx = all.map((p, i) => i).filter(i => Math.abs((all[i][0] * pl[0] + all[i][1] * pl[1] + all[i][2] * pl[2] - pl[3]) / l) < 1e-3);
     if (onIx.length < 3) return null;
     const c = onIx.reduce((a, i) => a.add(new THREE.Vector3(...all[i])), new THREE.Vector3()).multiplyScalar(1 / onIx.length);
     return { n, c, all, on: new Set(onIx) };
