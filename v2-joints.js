@@ -201,7 +201,7 @@ export function jointRowMarks(list, it, j) {
 /** つないだパーツの遅れ（ミリ秒）：付け根の遅れ ＋ ジョイントの遅れ。ジョイントに遅れを決めていなければ null（パーツの遅れのまま） */
 export const jointDelayOf = (j, rootDelay) => (j && j.delay != null ? Math.max(0, Math.round(rootDelay + (+j.delay || 0))) : null);
 /** 写し（反対側にも・貼り付け）では、ジョイントを外して、値（forms）だけ残す */
-export function dropJoint(it) { delete it.joint; delete it.jt; return it; }
+export function dropJoint(it) { delete it.joint; delete it.jt; delete it.ride; delete it.rk; return it; }
 
 // ---- パーツエディタのジョイント（issue 1293 の 1、ポッチャさん 2026-11-28「パーツエディタの方でもジョイントを足せるように」）----
 // 置いたパーツのジョイントと同じ形（pc.joint・pc.jt。jointsOn・jointOrder などはそのまま使える）を、パーツの中のブロックに持たせる。
@@ -221,6 +221,8 @@ export function blockPlace(pc, n, C) {
 }
 /** 付け根の真ん中 C を原点にしたジョイントの動き（パーツの座標の行列） */
 export const blockMotion = (j, v, C) => new THREE.Matrix4().makeTranslation(C.x, C.y, C.z).multiply(jointMotion(j, v)).multiply(new THREE.Matrix4().makeTranslation(-C.x, -C.y, -C.z));
+/** ジョイント j（付け根のブロック rt）につながるブロックの、形態 n の動き（パーツの座標の行列。同じジョイントにつながるブロックはどれも同じ） */
+export const blockJointPlace = (rt, j, n, centerOf, turnOf = centerOf) => blockPlace(rt, n, turnOf(rt)).multiply(blockMotion(j, jointValue(j, n), centerOf(rt)));
 /** 置き方 T（パーツの座標）を、真ん中 Ck のブロックの形態のずれ { p, r } に */
 export function blockForm(T, Ck) {
   const pos = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
@@ -243,7 +245,7 @@ export function syncBlockJoints(pieces, top, centerOf, delayOf, maxDelay, turnOf
     for (const ct of pieces) {
       if (ct === rt || ct.jt !== j.id) continue;
       for (let n = 2; n <= top; n++) {
-        const T = blockPlace(rt, n, turn(rt)).multiply(blockMotion(j, jointValue(j, n), cen(rt)));
+        const T = blockJointPlace(rt, j, n, cen, turn);
         const before = JSON.stringify(ct.forms?.[n] ?? null);
         const all = { ...(ct.forms ?? {}) }, f = { ...(all[n] ?? {}), ...blockForm(T, turn(ct)) };
         for (const k of ['p', 'r']) if (f[k].every(v => !v)) delete f[k];
@@ -255,4 +257,46 @@ export function syncBlockJoints(pieces, top, centerOf, delayOf, maxDelay, turnOf
     }
   }
   return changed;
+}
+
+// ---- 噴射口を、パーツの中のジョイントでつないだブロックに付ける（issue 2119、テスター ZRH さん 2026-12-25 #色々なツールへの要望
+// 「噴射口を、『パーツエディタ内のジョイントでつないだブロック』にも付けられるように」）----
+// 噴射口は置いたパーツなので、置いたパーツどうしのジョイント（item.jt）にはつなげるが、パーツの中のブロックのジョイント（pc.jt）にはつなげず、
+// 形態を変えてブロックが動いても元の所に残った。噴射口に「どの置いたパーツの、どのジョイントに付くか」を持たせる：
+//   付く先の置いたパーツ：item.rk = 'r1'（付く物がある間だけ持つ印）
+//   噴射口：item.ride = { to: 'r1', jt: 'j1'（そのパーツの中のジョイント）, flip?: 'x' | 'z' | 'xz'（ミラーの写しの方。左右・前後・両方） }
+// ブロックでなくジョイントを覚えるのは、同じジョイントにつながるブロックがどれも同じ動きをするから（ブロックの名前を変える・合体しても残る。自分のパーツの方には何も書かない）。
+// 形態 n の噴射口の置き方 ＝ パーツの形態 n の置き方 × ブロックの動き（blockJointPlace）× パーツの形態 1 の置き方の逆 × 噴射口の形態 1 の置き方。
+// つながったパーツと同じく item.forms[n] の p・r に書く（v2.js syncRides）ので、書き出し・ゲーム・中央は今までどおり読むだけ
+const RIDE_FLIP = { x: [-1, 1], z: [1, -1], xz: [-1, -1] };
+/** ブロックの動き T（パーツの座標）を、ミラーの写し（パーツの x = 0・z = 0 で返した物）の動きに */
+export function flipPlace(T, flip) {
+  const f = RIDE_FLIP[flip]; if (!f) return T;
+  const F = new THREE.Matrix4().makeScale(f[0], 1, f[1]);
+  return F.clone().multiply(T).multiply(F);
+}
+/** 噴射口 it が付いている置いたパーツ（無ければ null） */
+export const rideHost = (items, it) => (it?.ride ? items.find(o => o !== it && o.rk === it.ride.to) ?? null : null);
+/** 新しい付く先の印（今の items に無い物） */
+export const newRideKey = items => { for (let n = 1; ; n++) if (!items.some(it => it.rk === `r${n}` || it.ride?.to === `r${n}`)) return `r${n}`; };
+/** 付け方の整理：同じ印が 2 つなら最初の物だけ、付く先が無い（ok(it, host) が false）・ジョイントを持つ噴射口の付け方は外す（形態のずれは残す）、使っていない印も消す。変わった物があれば true */
+export function tidyRides(items, ok) {
+  const seen = new Set(); let changed = false;
+  for (const it of items) if (it.rk) { if (seen.has(it.rk)) { delete it.rk; changed = true; } else seen.add(it.rk); }
+  for (const it of items) if (it.ride) {
+    const host = rideHost(items, it);
+    if (!host || host.ride || it.jt || jointsOn(it).length || !ok(it, host)) { delete it.ride; changed = true; }
+  }
+  const used = new Set(items.map(it => it.ride?.to).filter(Boolean));
+  for (const it of items) if (it.rk && !used.has(it.rk)) { delete it.rk; changed = true; }
+  return changed;
+}
+/** 複製した並び list の付け方：付く先も一緒に写した物は写しの方へ（新しい印）、噴射口だけの写しは元と同じ所に付いたまま */
+export function remapRides(list, items) {
+  for (const host of list) if (host.rk) {
+    const was = host.rk, now = newRideKey([...items, ...list]), kids = list.filter(o => o.ride?.to === was);
+    if (!kids.length) { delete host.rk; continue; }
+    host.rk = now; for (const o of kids) o.ride = { ...o.ride, to: now };
+  }
+  return list;
 }

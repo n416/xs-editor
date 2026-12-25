@@ -35,7 +35,7 @@ import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBa
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes, repackGlb } from './v2-weld.js';
 import { KEEP_R, KEEP_MAX, keepCount, paintAt, keepSpheres, markKeep, showKeep, clearKeepView } from './v2-keep.js';
-import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, drawBoxOf, cuttersOf, tfMatrix, tfFromMatrix, soloGeo } from './partgeo.js';
+import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, drawBoxOf, cuttersOf, flipNames, tfMatrix, tfFromMatrix, soloGeo } from './partgeo.js';
 import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, hasTrackSet, hasTireSet, setLegsDrive, setWheelsDrive, anyLegsDrive, anyWheelsDrive, driveOf, setDrive, DRIVES, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret, BARREL_OTHER, partOf, pivotOfPart } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
 import { AXIS_GLOW, axisGlowOf, DEFAULT_PAINT, ROLE_LABEL, GLOW_ROLES, colorOf, opacityOf, opacityAt, roleAlphaAt, setFormAlpha, paintFormsUsed, loadPaint, randomPalette, randomVivid, hexToHsl } from './paint.js';
@@ -46,7 +46,7 @@ import { fitTiltBoth, tilted, TILT_GRID } from './kneetilt.js';
 import { autoFix } from './v2-autofix.js';
 import { P, XH, XL, YH, YL, ZH, ZL, box } from './xsasm-lib.js';
 import { JET_R, JET, FX_KINDS, FX_WHEN, FX_N, FX_S, fxOf, STOW_KINDS, STOW_FAMILY, STOW_GUN_MAX, stowKindsOf } from './parts/back/jetshield.js';
-import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, blockLerp, syncBlockJoints, makeJointLinks, jointRowMarks, dropJoint, dropTwinJoints } from './v2-joints.js';
+import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, blockLerp, syncBlockJoints, makeJointLinks, jointRowMarks, dropJoint, dropTwinJoints, blockJointPlace, flipPlace, rideHost, newRideKey, tidyRides, remapRides } from './v2-joints.js';
 import { BONE_WORDS, boneName, sideBone } from './bonenames.js';
 import { own as ownName, jaText } from './words.js';
 /** パーツの名前を画面に出す時：自分のパーツ（★）の名前は人が付けた物なので訳さない（words.js） */
@@ -471,7 +471,7 @@ let itemView = null;
 // （「条件を選んで見る」で選んだ条件では形態 2 にならない置いたパーツは、形態 1 のまま：issue 1377 tryStill）
 const viewOf = item => itemView && !tryStill(item) && { from: itemView.from, to: itemView.to, t: (itemView.el - formDelayOf(item)) / FORM_MS };
 function applyToGroup(item, g) {
-  const f = fitItem(item, adj), d = (item.jt && jointMidDelta(item)) || itemFormDelta(item, viewOf(item));
+  const f = fitItem(item, adj), d = ((item.jt || item.ride) && jointMidDelta(item)) || itemFormDelta(item, viewOf(item));
   g.userData.fdelta = d;   // （読み戻す時に外す分）
   for (const t of [g, ...(g.userData.extra?.values() ?? [])]) {
     t.position.set(...f.mov);
@@ -1403,7 +1403,7 @@ function renderList() {
     if (rowMk.has(it)) d.style.boxShadow = `inset 4px 0 0 ${rowMk.get(it)}`;
     // 1 か所に 1 つの部位（スカート・太もも・すね・足）が同じ側に 2 つ以上あれば、重なっていると知らせる（別々に動くので、板が 2 枚に見える）
     const cat = byId[it.part]?.cat, dup = ONE_EACH.has(cat) ? items.findIndex((o, j) => j !== i && byId[o.part]?.cat === cat && sideOf(o) === sideOf(it)) : -1;
-    d.innerHTML = `<span>${i + 1}. ${labelOf(it)}${it.grp ? ` <b class="grp" title="グループ（押すと全部が選ばれる。1 つだけはダブルクリック）">［${it.grp.replace(/^g/, 'グループ ')}］</b>` : ''}${it.bone ? ` <i class="bone">骨：${BONE_PICK.find(([b]) => b === it.bone)?.[1] ?? it.bone}</i>` : ''}${it.purge ? ' <i class="bone" title="パージで外れる">パージ</i>' : ''}${it.sysPurge ? ' <i class="bone" title="特殊システムの発動で外れる（AXIS の発動・飛行形態に入った時）">発動外</i>' : ''}${jointsOn(it).length ? ` <i class="bone" title="ジョイントの付け根（親）。かっこの中は、つながっているパーツ（子）の数（issue 1225・1360）">ジョイント ${jointsOn(it).map(j => `${j.id}（子 ${jointKids(items, it, j).length}）`).join('・')}</i>` : ''}${it.jt ? ` <i class="bone" title="ジョイントにつながっている（子）。かっこの中は付け根（親）の番号。形態 2 からのずらす・回すはジョイントで決まる">→${it.jt}（親 ${(() => { const p = jointParent(items, it); return p ? `${items.indexOf(p) + 1} 番` : 'なし'; })()}）</i>` : ''}${it.roman ? ` <i class="bone" title="ロマン砲変形：スロット ${it.roman.s} を撃ち切ると${it.roman.m === 'd' ? '外れる' : '出る'}">撃切${it.roman.s}${it.roman.m === 'd' ? '外' : '出'}</i>` : ''}${dup >= 0 ? ` <b style="color:#e8a33d">⚠ ${dup + 1} 番と同じ部位（重なっている）</b>` : ''}</span>`;
+    d.innerHTML = `<span>${i + 1}. ${labelOf(it)}${it.grp ? ` <b class="grp" title="グループ（押すと全部が選ばれる。1 つだけはダブルクリック）">［${it.grp.replace(/^g/, 'グループ ')}］</b>` : ''}${it.bone ? ` <i class="bone">骨：${BONE_PICK.find(([b]) => b === it.bone)?.[1] ?? it.bone}</i>` : ''}${it.purge ? ' <i class="bone" title="パージで外れる">パージ</i>' : ''}${it.sysPurge ? ' <i class="bone" title="特殊システムの発動で外れる（AXIS の発動・飛行形態に入った時）">発動外</i>' : ''}${jointsOn(it).length ? ` <i class="bone" title="ジョイントの付け根（親）。かっこの中は、つながっているパーツ（子）の数（issue 1225・1360）">ジョイント ${jointsOn(it).map(j => `${j.id}（子 ${jointKids(items, it, j).length}）`).join('・')}</i>` : ''}${it.jt ? ` <i class="bone" title="ジョイントにつながっている（子）。かっこの中は付け根（親）の番号。形態 2 からのずらす・回すはジョイントで決まる">→${it.jt}（親 ${(() => { const p = jointParent(items, it); return p ? `${items.indexOf(p) + 1} 番` : 'なし'; })()}）</i>` : ''}${it.ride ? ` <i class="bone" title="パーツの中のジョイントでつないだブロックに付いている。形態 2 からのずらす・回すは、そのブロックの動きで決まる">→${items.indexOf(rideHost(items, it)) + 1} 番の ${it.ride.jt}</i>` : ''}${it.roman ? ` <i class="bone" title="ロマン砲変形：スロット ${it.roman.s} を撃ち切ると${it.roman.m === 'd' ? '外れる' : '出る'}">撃切${it.roman.s}${it.roman.m === 'd' ? '外' : '出'}</i>` : ''}${dup >= 0 ? ` <b style="color:#e8a33d">⚠ ${dup + 1} 番と同じ部位（重なっている）</b>` : ''}</span>`;
     d.onclick = e => (e.detail >= 2 && !(e.ctrlKey || e.shiftKey || e.metaKey) ? selectOne(i) : select(i, e.ctrlKey || e.shiftKey || e.metaKey));   // 2 度目の押し（ダブルクリック）はグループの中の 1 つだけ（行は押すたびに作り直すので dblclick は届かない）
     el.appendChild(d);
   });
@@ -1768,7 +1768,79 @@ function syncJoints() {
       if (dl != null) { const ms = formDelayOf({ formDelay: dl }); if (ms !== formDelayOf(ct)) { if (ms) ct.formDelay = ms; else delete ct.formDelay; changed = true; } }
     });
   }
+  if (syncRides(top)) changed = true;   // （パーツの中のジョイントに付けた噴射口：付く先のパーツが決まった後で）
   return changed;
+}
+// 噴射口を、置いたパーツの中のジョイントでつないだブロックに付ける（issue 2119、テスター ZRH さん 2026-12-25。v2-joints.js「噴射口を…」）
+/** 置いたパーツ host の中のジョイント id：{ rt 付け根のブロック, j, kid つながるブロックの 1 つ, pieces }。つながるブロックが無ければ null */
+function rideJoint(host, id) {
+  const pieces = byId[host?.part]?.pieces, hit = Array.isArray(pieces) ? jointById(pieces, id) : null, kid = hit && jointKids(pieces, hit.it, hit.j)[0];
+  return kid ? { rt: hit.it, j: hit.j, kid, pieces } : null;
+}
+/** 付けた噴射口の形態のずれを、付く先の置いたパーツとブロックの動きから計算し直す（変わった物があれば true）。付く先が無くなった物は外す（ずれは残す） */
+function syncRides(top) {
+  let changed = tidyRides(items, (it, host) => isJet(it) && !!rideJoint(host, it.ride.jt));
+  items.forEach((it, i) => {
+    if (!it.ride) return;
+    const host = rideHost(items, it), Pr = parentWorld(items.indexOf(host)), Pc = parentWorld(i); if (!Pr || !Pc) return;
+    const h = rideJoint(host, it.ride.jt), { cen, turn } = blockCens(byId[host.part]), Lr1 = formPlace(host, 1, true).L, c1 = formPlace(it, 1, true), mov = new THREE.Vector3(...c1.f.mov);
+    for (let n = 2; n <= top; n++) {
+      const kf = kidForm({ Pr, Lr1, Lrn: formPlace(host, n, true).L, J: flipPlace(blockJointPlace(h.rt, h.j, n, cen, turn), it.ride.flip), Pc, Lc1: c1.L, mov, q0: c1.q0 });
+      const before = JSON.stringify(it.forms?.[n] ?? null);
+      setForm(it, n, { p: kf.p, r: kf.r });
+      if (JSON.stringify(it.forms?.[n] ?? null) !== before) changed = true;
+    }
+  });
+  return changed;
+}
+/** 付けた噴射口 it の、形態 from → to の途中のずれ（jointMidAt と同じ形）。kOf(パーツ)・kPc(パーツ, ブロック)：進み（ease した後の 0〜1） */
+function rideMidAt(it, from, to, kOf, kPc, memo) {
+  const host = rideHost(items, it), h = host && rideJoint(host, it.ride.jt), Pr = h && parentWorld(items.indexOf(host)), Pc = h && parentWorld(items.indexOf(it));
+  if (!Pr || !Pc) return null;
+  const { cen, turn } = frameCens(byId[host.part]), b = blockJointAt(h.pieces, h.kid, from, to, pc => kPc(host, pc), cen, new Map(), turn); if (!b) return null;
+  const C = turn(h.kid), J = new THREE.Matrix4().makeTranslation(C.x + b.p.x, C.y + b.p.y, C.z + b.p.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(b.q)).multiply(new THREE.Matrix4().makeTranslation(-C.x, -C.y, -C.z));
+  const r1 = formPlace(host, 1, true), dr = (host.jt && jointMidAt(host, from, to, kOf, memo)) || itemFormAt(host, from, to, kOf(host)), c1 = formPlace(it, 1, true);
+  const Lrn = dr ? new THREE.Matrix4().compose(new THREE.Vector3(...r1.f.mov).add(dr.p), r1.q0.clone().multiply(dr.q), new THREE.Vector3(...r1.f.scal)) : r1.L;
+  const { pos, q } = kidPlace({ Pr, Lr1: r1.L, Lrn, J: flipPlace(J, it.ride.flip), Pc, Lc1: c1.L });
+  return { p: pos.sub(new THREE.Vector3(...c1.f.mov)), q: c1.q0.clone().invert().multiply(q), s: itemFormAt(it, from, to, kOf(it))?.s ?? 1 };
+}
+/** 噴射口 i を付けられる所の並び（近い順）：[{ host 置いたパーツの番号, jt, flip, name ブロックの名前, more ほかのブロックの数 }]。形態 1 の所からの近さで */
+function rideChoices(i) {
+  const it = items[i], Pc = parentWorld(i); if (!it || !Pc) return [];
+  const at = new THREE.Vector3().applyMatrix4(Pc.multiply(formPlace(it, 1, true).L)), out = [];
+  items.forEach((host, hi) => {
+    const def = byId[host.part], pieces = def?.pieces;
+    if (hi === i || host.ride || host.tmp || !Array.isArray(pieces) || !pieces.some(pc => pc.jt)) return;
+    const Pr = parentWorld(hi); if (!Pr) return;
+    const M = Pr.multiply(formPlace(host, 1, true).L), { turn } = frameCens(def);
+    for (const rt of pieces) for (const j of jointsOn(rt)) {
+      const near = new Map();   // 返し方 → { いちばん近いブロック, 距離, 数 }
+      for (const pc of jointKids(pieces, rt, j)) if (!isSub(pc)) for (const flip of flipNames(pc)) {
+        const c = turn(pc).clone(); if (flip.includes('x')) c.x = -c.x; if (flip.includes('z')) c.z = -c.z;
+        const d = c.applyMatrix4(M).distanceTo(at), old = near.get(flip);
+        near.set(flip, { pc: old && old.d <= d ? old.pc : pc, d: Math.min(old?.d ?? Infinity, d), n: (old?.n ?? 0) + 1 });
+      }
+      for (const [flip, x] of near) out.push({ host: hi, jt: j.id, flip, name: x.pc.name ?? '', more: x.n - 1, d: x.d });
+    }
+  });
+  return out.sort((a, b) => a.d - b.d);
+}
+/** 噴射口 i を choice（rideChoices の 1 つ。null は外す）に付ける。付ける骨も、そのブロックの骨に合わせる（歩く・構える間も一緒に動く） */
+function setRide(i, choice) {
+  const it = items[i]; if (busy() || !it || !isJet(it)) return;
+  if (!choice) { if (it.ride) { delete it.ride; save(); renderList(); fillFields(); note('噴射口をブロックから外しました（形態のずれはそのまま）'); } return; }
+  if (jointsOn(it).length) { note('ジョイントの付け根になっている噴射口は、ブロックに付けられません（先にジョイントを消してください）', true); return; }
+  const host = items[choice.host];
+  host.rk ??= newRideKey(items);
+  delete it.jt; it.ride = { to: host.rk, jt: choice.jt, ...(choice.flip ? { flip: choice.flip } : {}) };
+  if (canPickBone(it)) {
+    let bone = null; const kid = rideJoint(host, choice.jt)?.kid;
+    for (const t of [groups[choice.host], ...(groups[choice.host]?.userData.extra?.values() ?? [])]) t?.traverse(o => { if (!bone && o.isMesh && o.userData.pc === kid && t.parent) bone = boneBase(holderName(t.parent, host)); });
+    if (bone === 'shield') bone = 'fore';   // （盾は左の前腕と一緒に動く）
+    if (bone === 'torso') delete it.bone; else if (BONE_KEYS.has(bone)) it.bone = bone;
+  }
+  rebuild(); save(); fillFields();
+  note(`噴射口を「${choice.name ? ownName(choice.name) : `ブロック（${choice.jt}）`}」に付けました。形態を変えてブロックが動くと、一緒に動きます`);
 }
 // 形態の途中のつながったパーツ（issue 1360、v2-joints.js の「形態の途中」）：ずらす・回すを別々に補わず、付け根の今の置き方（付け根もつながっていれば、
 // その途中の置き方）とジョイントの今の値で置く。付け根が軸の点の回りに回す円の上を通り、270° は大回り、−90° は反対の向きに回る
@@ -1778,7 +1850,9 @@ let midMemo = new Map();
 function jointMidDelta(it) {
   // （「条件を選んで見る」で形態 1 のままのパーツは、ジョイントの途中でも動かさない。付け根だけがそうなら、付け根が移る物として計算する：
   //  端の形＝保存した形態のずれがそうなので。前は進みが NaN になり、切り替えの間だけ消えた：issue 2013）
-  if (!itemView || itemView.from === itemView.to || !it?.jt || PE.active() || window.__jointMidOff || tryStill(it)) return null;
+  if (!itemView || itemView.from === itemView.to || !(it?.jt || it?.ride) || PE.active() || window.__jointMidOff || tryStill(it)) return null;
+  const el = itemView.el, k = ms => formEase(Math.min(1, Math.max(0, (el - ms) / FORM_MS)));
+  if (it.ride) return rideMidAt(it, itemView.from, itemView.to, x => k(formDelayOf(x)), (x, pc) => k(formDelayOf(x) + formDelayOf(pc)), midMemo);
   return jointMidAt(it, itemView.from, itemView.to, x => formEase(Math.min(1, Math.max(0, (itemView.el - formDelayOf(x)) / FORM_MS))), midMemo);
 }
 /** つながったパーツ it の、形態 from → to の途中のずれ（jointMidDelta の中身）。kOf(パーツ)：そのパーツの進み（ease した後の 0〜1）、memo：1 回の中の覚え */
@@ -1849,7 +1923,7 @@ function midDocAt(k, n = 2, timeline = false) {   // （n：書き出す形態�
   doc.items.forEach((it, i) => {
     const f2 = formOf(it, n);
     if (!f2 && !hid1(it)) { delete out.items[i].forms; return; }
-    const ki = kIt(it), d = (it.jt && jointMidAt(it, 1, n, kIt, memo)) || itemFormAt(it, 1, n, ki);
+    const ki = kIt(it), d = (it.jt && jointMidAt(it, 1, n, kIt, memo)) || (it.ride && rideMidAt(it, 1, n, kIt, kPc, memo)) || itemFormAt(it, 1, n, ki);
     if (d) put(out.items[i], f2 ?? {}, d, false, sOf(it, f2, ki));
   });
   for (const [id, def] of Object.entries(doc.userParts ?? {})) {
@@ -1888,13 +1962,18 @@ function syncPartJoints() {
   }
   if (changed) persistUser();
 }
+/** パーツ def のブロックの真ん中（blockCens）と途中の置き方 at の、1 回の描き直しの中の覚え */
+function frameCens(def) {
+  let memo = blockCenters.get(def.pieces);
+  if (!memo || memo.frame !== blockFrame) blockCenters.set(def.pieces, memo = { frame: blockFrame, at: new Map(), ...blockCens(def) });
+  return memo;
+}
 /** つながったブロックの、形態の途中の置き方（v2-forms.js showForms の jointAt。ブロックの真ん中は v2-partedit.js centerOf と同じ boxOf の真ん中） */
 let blockFrame = {}, blockCenters = new WeakMap();   // （描き直しごとに作り直す覚え：showFormNow）
 function blockMid(o, pc, from, to, kOf) {
   const pieces = o.userData.def?.pieces;
   if (!pieces?.includes(pc) || window.__jointMidOff) return null;
-  let memo = blockCenters.get(pieces);
-  if (!memo || memo.frame !== blockFrame) blockCenters.set(pieces, memo = { frame: blockFrame, at: new Map(), ...blockCens(o.userData.def) });
+  const memo = frameCens(o.userData.def);
   return blockJointAt(pieces, pc, from, to, kOf, memo.cen, memo.at, memo.turn);
 }
 /** 計算し直して、今の形態の見た目にする */
@@ -2034,7 +2113,7 @@ function removeSelected() {
 $('#bDel').onclick = removeSelected;
 // 複製・反対側にも：選んでいるもの全部を写す。グループは写した方が新しいグループになり、写したものを選ぶ
 const pickedList = () => (picked.length ? picked : [selected]).filter(i => items[i]);
-$('#bDup').onclick = () => { if (selected < 0) return; const list = regroup(pickedList().map(i => { const it = structuredClone(items[i]); delete it.joint;   /* （付け根の写しはジョイントを持たない：同じ id が 2 つになり、つながるパーツが写しの方で動いた。issue 2013） */ it.mov = [it.mov[0] + 0.05, it.mov[1], it.mov[2]]; return it; })); addItems(list); pickLast(list.length); };
+$('#bDup').onclick = () => { if (selected < 0) return; const list = regroup(pickedList().map(i => { const it = structuredClone(items[i]); delete it.joint;   /* （付け根の写しはジョイントを持たない：同じ id が 2 つになり、つながるパーツが写しの方で動いた。issue 2013） */ it.mov = [it.mov[0] + 0.05, it.mov[1], it.mov[2]]; return it; })); remapRides(list, items); addItems(list); pickLast(list.length); };
 // コピー・貼り付け（テスター 静流りおさん 2026-11-08 #要望用「作った部品…使いたい部品（腕の飾り→盾）などに入れたい」「コピーして他部品で貼り付けて
 // 使うでもいい」; ハブの決め）：選んでいるパーツを覚え、貼る時に選んでいるパーツ（貼り先）の所へ、その骨に付けて置く。形・色・役は覚えた
 // パーツのまま（同じパーツを置く）。貼り先が左右の対の片方なら、反対側にも鏡像を置く。貼り先が無ければ、元の所に少しずらして置く [形 独自]
@@ -2734,7 +2813,7 @@ const adjusted = list => list.map(it => {
   m[1] += adj.up + (sh ? a.shY : 0); if (sh) m[0] += Math.sign(m[0] || 1) * a.sh;
   return { ...it, mov: m };
 });
-const tidy = list => register(list).filter(it => byId[it.part]).map(it => ({ part: it.part, name: it.name, ...(it.gen ? { gen: it.gen } : {}), ...(it.tilt != null ? { tilt: it.tilt } : {}), ...(it.bone ? { bone: it.bone } : {}), ...(it.grp ? { grp: it.grp } : {}), ...(it.purge ? { purge: true } : {}), ...(it.sysPurge ? { sysPurge: true } : {}), ...(it.roman ? { roman: { s: it.roman.s, m: it.roman.m } } : {}), ...(it.forms ? { forms: it.forms } : {}), ...(formDelayOf(it) ? { formDelay: formDelayOf(it) } : {}), ...(ownWhenOf(it) ? { formWhen: ownWhenOf(it) } : {}), ...(it.joint ? { joint: it.joint } : {}), ...(it.jt ? { jt: it.jt } : {}), ...(stowKindsOf(it).length ? { stowKinds: stowKindsOf(it) } : {}), ...(it.decals?.length ? { decals: it.decals } : {}), ...(it.keep?.length ? { keep: it.keep } : {}), mov: it.mov ?? [0, 0, 0], rot: it.rot ?? [0, 0, 0], scal: it.scal ?? [1, 1, 1] }));
+const tidy = list => register(list).filter(it => byId[it.part]).map(it => ({ part: it.part, name: it.name, ...(it.gen ? { gen: it.gen } : {}), ...(it.tilt != null ? { tilt: it.tilt } : {}), ...(it.bone ? { bone: it.bone } : {}), ...(it.grp ? { grp: it.grp } : {}), ...(it.purge ? { purge: true } : {}), ...(it.sysPurge ? { sysPurge: true } : {}), ...(it.roman ? { roman: { s: it.roman.s, m: it.roman.m } } : {}), ...(it.forms ? { forms: it.forms } : {}), ...(formDelayOf(it) ? { formDelay: formDelayOf(it) } : {}), ...(ownWhenOf(it) ? { formWhen: ownWhenOf(it) } : {}), ...(it.joint ? { joint: it.joint } : {}), ...(it.jt ? { jt: it.jt } : {}), ...(it.rk ? { rk: it.rk } : {}), ...(it.ride ? { ride: it.ride } : {}), ...(stowKindsOf(it).length ? { stowKinds: stowKindsOf(it) } : {}), ...(it.decals?.length ? { decals: it.decals } : {}), ...(it.keep?.length ? { keep: it.keep } : {}), mov: it.mov ?? [0, 0, 0], rot: it.rot ?? [0, 0, 0], scal: it.scal ?? [1, 1, 1] }));
 $('#bApply').onclick = () => {
   try {
     const d = JSON.parse($('#paste').value.trim());
@@ -3081,7 +3160,9 @@ function fillItemForm() {
   box.innerHTML = `<div class="bar"><b style="font-size:12px;align-self:center">形態</b>${seg}</div>` + delay + whenBox + (fN === 1
     ? hideRows + '<div class="hint">形態 1 はいつもの置き方（ゲーム用に書き出す形）。形態 1 では出さない物は、ゲームでは形態 2 になる時に出てくる。形態 2 からを選ぶと、その形態でのこのパーツ全体の見た目（出す・消す、ずらす、回す）を決められる。ブロックごとに変えるのは、パーツエディタの「形態」</div>'
     : hideRows
-      + (jointKid
+      + (it.ride
+        ? `<div class="hint one">形態 ${fN} のずらす・回すは、付けたブロックの動きで決まります（「噴射口」の欄の「付けるブロック」）</div>`
+        : jointKid
         ? `<div class="hint one">形態 ${fN} のずらす・回すは、ジョイント ${it.jt} で決まります（下の「ジョイント」の欄）</div>`
         : `<div class="row one"><label>ずらす</label>${[0, 1, 2].map(a => `<input type="number" step="0.01" data-ifp="${a}" value="${p[a]}">`).join('')}</div>`
           + `<div class="row one"><label>回す</label>${[0, 1, 2].map(a => `<input type="number" step="5" data-ifr="${a}" value="${r[a]}">`).join('')}</div>`
@@ -3466,6 +3547,7 @@ function renderJetShield() {
   });
   jl.hidden = !own.length;
   fillJetDir();
+  fillJetRide();
   $('#jetInfo').innerHTML = (nj ? `噴射口の部品 <b>${nj} 個</b>。` : '') + (points
     ? `部品の名前による炎は、<b>${points} 個</b>の炎の点に写してあります（部品からは出ません）。`
     : `名前に「噴射口」の付いた部品（ランドセルの口など）からも炎が出ます${partJets == null ? '' : `：<b>${partJets} 個</b>`}。`) + 'オレンジの矢印が噴射の向き';
@@ -3502,6 +3584,22 @@ function fillJetDir() {
   const [y, p] = jetAngles(it);
   if (document.activeElement !== $('#jetYaw')) $('#jetYaw').value = y;
   if (document.activeElement !== $('#jetPitch')) $('#jetPitch').value = p;
+}
+// 付けるブロック（issue 2119）：選んでいる噴射口を、パーツエディタのジョイントでつないだブロックに付ける欄
+function fillJetRide() {
+  const box = $('#jetRide'); if (!box) return;
+  const it = items[selected], on = selected >= 0 && isJet(it) && picked.length <= 1;
+  box.hidden = !on; if (!on) return;
+  const sel = $('#jetRideTo'), list = rideChoices(selected), host = rideHost(items, it);
+  const now = list.findIndex(c => items[c.host] === host && c.jt === it.ride?.jt && c.flip === (it.ride?.flip ?? ''));
+  const side = { x: '・左右の写し', z: '・前後の写し', xz: '・左右前後の写し' };
+  sel.replaceChildren(new Option('付けない（付ける骨とだけ動く）', ''), ...list.map((c, k) => {
+    const h = items[c.host], what = `${c.name ? ownName(c.name) : 'ブロック'}`;
+    return new Option(`${c.host + 1}. ${h.name || byId[h.part]?.user ? ownName(labelOf(h)) : labelOf(h)}：${what}${c.more ? `（ほか ${c.more} 個）` : ''}${side[c.flip] ?? ''}・${c.jt}`, String(k));
+  }));
+  sel.value = now < 0 ? '' : String(now); sel.disabled = !list.length;
+  sel.onchange = () => setRide(selected, list[+sel.value] && sel.value !== '' ? list[+sel.value] : null);
+  $('#jetRideNone').hidden = !!list.length;
 }
 for (const id of ['jetYaw', 'jetPitch']) $('#' + id).oninput = () => {
   if (selected < 0 || !isJet(items[selected])) return;
@@ -4747,7 +4845,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '7737fe3';
+const BUILD = '53dfbcb';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

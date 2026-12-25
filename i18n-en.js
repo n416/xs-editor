@@ -5493,5 +5493,21 @@ XSI18N.dict({
 "塗るのをやめました": "Stopped painting",
 "塗れるのは 1 つの機体に {0} か所までです": "A machine can have up to {0} painted spots",
 "この機体の「間引かない面」の塗りを全部消しますか？（元に戻す Ctrl+Z で戻せます）": "Erase all of this machine's \"Faces to keep\" painting? (Undo with Ctrl+Z)",
-"間引かない面：三角形 {0} に印を付けました（運営が三角形を減らす時、ここは動かしません）": "Faces to keep: marked {0} triangles (left untouched when the team reduces triangles)"
+"間引かない面：三角形 {0} に印を付けました（運営が三角形を減らす時、ここは動かしません）": "Faces to keep: marked {0} triangles (left untouched when the team reduces triangles)",
+"付けるブロック": "Attach to block",
+"選んでいる噴射口を、パーツエディタのジョイントでつないだブロックに付ける（近い順）。形態を変えてブロックが動くと、噴射口と炎も一緒に動く": "Attach the selected thruster to a block connected by a joint in the part editor (nearest first). When the block moves with the form, the thruster and its flame move with it",
+"付けられるブロックがありません（パーツエディタで、ジョイントでつないだブロックのあるパーツを置くと選べる）": "No block to attach to (place a part that has blocks connected by a joint in the part editor)",
+"先に、形態 1 で噴射口をブロックの所へ動かしてから選ぶ。付ける骨も、そのブロックの骨に合わせる": "First move the thruster to the block in Form 1, then choose. Its bone is also set to the block's bone",
+"付けない（付ける骨とだけ動く）": "Not attached (moves only with its bone)",
+"・左右の写し": " · left-right copy",
+"・前後の写し": " · front-back copy",
+"・左右前後の写し": " · left-right and front-back copy",
+"（ほか {0} 個）": " (+{0} more)",
+"噴射口をブロックから外しました（形態のずれはそのまま）": "Detached the thruster from the block (its form offsets are kept)",
+"ジョイントの付け根になっている噴射口は、ブロックに付けられません（先にジョイントを消してください）": "A thruster that is the root of a joint cannot be attached to a block (delete the joint first)",
+"噴射口を「{0}」に付けました。形態を変えてブロックが動くと、一緒に動きます": "Attached the thruster to \"{0}\". It moves with the block when the form changes",
+"ブロック（{0}）": "Block ({0})",
+"形態 {0} のずらす・回すは、付けたブロックの動きで決まります（「噴射口」の欄の「付けるブロック」）": "Form {0} shift and rotation follow the attached block (\"Attach to block\" in the \"Thrusters\" panel)",
+"パーツの中のジョイントでつないだブロックに付いている。形態 2 からのずらす・回すは、そのブロックの動きで決まる": "Attached to a block connected by a joint inside a part. Shift and rotation from Form 2 on follow that block",
+"→{0} 番の {1}": "→{1} of no. {0}"
 });

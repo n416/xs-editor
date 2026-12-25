@@ -609,6 +609,8 @@ function instances(pc, lod = 0) {
 /** 1 個ずつの写しの並び（繰り返しの 1 個ごとに、この順）：元、左右ミラーの写し、前後ミラーの写し、左右・前後の両方の写し（持たない写しは抜く） */
 const flipsOf = pc => [{ x: false, z: false }, ...(pc.mirror ? [{ x: true, z: false }] : []), ...(pc.mirrorZ ? [{ x: false, z: true }] : []), ...(pc.mirror && pc.mirrorZ ? [{ x: true, z: true }] : [])];
 /** 1 個ずつの形の k 番め（instGeosOf・メッシュの userData.inst）が、左右・前後のどちらに返した写しか { x, z } */
+/** ブロックの写しの返し方の全部（'' は元、'x' 左右・'z' 前後・'xz' 両方） */
+export const flipNames = pc => flipsOf(pc).map(f => (f.x ? 'x' : '') + (f.z ? 'z' : ''));
 export function instFlip(pc, k) { const f = flipsOf(pc); return f[(k ?? 0) % f.length]; }
 function merge(geos, keep = false) {
   if (geos.length === 1) return geos[0];
