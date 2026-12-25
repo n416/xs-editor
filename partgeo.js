@@ -426,13 +426,16 @@ function baseGeo(pc, lod = 0, { raw = false, dx = 0 } = {}) {
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(t), 3));
     if (pc.nors?.length === t.length) g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(pc.nors), 3)); else g.computeVertexNormals();
   } else if (kind === 'hull') {
-    // 滑らかな陰の印（smoothF・smoothE、issue 1750）：選んだ面・辺だけ法線をならす（角度でつなぐ smooth がある時はそちら）
-    const h = buildHull(pc.planes ?? [], { bevel: lod ? 0 : fine(pc, 'bevel'), bevelSegs: capOf(pc, 'bevelSegs', 4), reach: hullReach(pc.planes ?? []), marks: !lod && !(pc.smooth > 0) && hasSmoothMarks(pc) ? pc : null });
+    // 滑らかな陰の印（smoothF・smoothE、issue 1750）：選んだ面・辺だけ法線をならす。角度でつなぐ smooth もある時は両方（印の辺と、角度より小さく折れる辺）。
+    // smoothCut（パーツエディタの「つなぐ角度」で入れた形に付く）がある時は、smooth だけでもこちらで：面取りの前の面の折れで見て、面取りをまたいでつなぐ（issue 2133）。
+    // 印の無い前からの形（出ている機体の兜など 7 個）は、見た目を変えないよう前のつなぎ方のまま
+    const bevel = lod ? 0 : fine(pc, 'bevel'), marks = !lod && (hasSmoothMarks(pc) || (pc.smooth > 0 && pc.smoothCut && (bevel > 0 || (pc.planes ?? []).some(p => p[4] > 0)))) ? { smoothF: pc.smoothF, smoothE: pc.smoothE, angle: pc.smooth ?? 0 } : null;
+    const h = buildHull(pc.planes ?? [], { bevel, bevelSegs: capOf(pc, 'bevelSegs', 4), reach: hullReach(pc.planes ?? []), marks });
     g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(h.positions, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(h.normals, 3));
     // smooth（度）：隣り合う面の折れがこの角度より小さい所だけ陰をなめらかにつなぐ（細かい面で作った膨らみの格子を消す）。縁のように大きく折れる所は角のまま。省くと今までどおり面ごとに平ら
-    if (!lod && pc.smooth > 0) g = toCreasedNormals(g, pc.smooth * D);
+    if (!lod && !marks && pc.smooth > 0) g = toCreasedNormals(g, pc.smooth * D);
   } else if (kind === 'extrude') {
     const depth = Math.max(0.002, val(pc, 'depth'));
     let pts = roundCorners(pc.pts, lod ? 0 : fine(pc, 'corner'), capOf(pc, 'cornerSegs', 4), true);
@@ -625,7 +628,7 @@ function merge(geos, keep = false) {
 }
 
 // ---- できあがりの形（削った後）。ブロックごとに覚えておき、設定が変わったら作り直す ----
-const shapeKey = pc => JSON.stringify([kindOf(pc), pc.planes, pc.pts, pc.depth, pc.bevel, pc.bevelSegs, pc.corner, pc.cornerSegs, pc.taper, pc.tiltY, pc.ridge, pc.arc, pc.arcC, pc.segments, pc.secs, pc.steps, pc.rings, pc.rOut, pc.rIn, pc.len, pc.bend, pc.bendDir, pc.ringN, pc.ringSteps, pc.capA, pc.capB, pc.capR, pc.side, pc.top, pc.tf, pc.mirror, pc.mirrorZ, pc.arrayCount, pc.arrayStep, pc.pos, pc.smooth, pc.smoothF, pc.smoothE, pc.fid]);   // （smooth・smoothF・smoothE：陰の付け方も形のうち。issue 1750。fid：合体した形の三角形の印、issue 1907）
+const shapeKey = pc => JSON.stringify([kindOf(pc), pc.planes, pc.pts, pc.depth, pc.bevel, pc.bevelSegs, pc.corner, pc.cornerSegs, pc.taper, pc.tiltY, pc.ridge, pc.arc, pc.arcC, pc.segments, pc.secs, pc.steps, pc.rings, pc.rOut, pc.rIn, pc.len, pc.bend, pc.bendDir, pc.ringN, pc.ringSteps, pc.capA, pc.capB, pc.capR, pc.side, pc.top, pc.tf, pc.mirror, pc.mirrorZ, pc.arrayCount, pc.arrayStep, pc.pos, pc.smooth, pc.smoothCut, pc.smoothF, pc.smoothE, pc.fid]);   // （smooth・smoothF・smoothE：陰の付け方も形のうち。issue 1750。fid：合体した形の三角形の印、issue 1907）
 const FINAL = new WeakMap();   // ブロック → { key, geo }
 const STALE = new Set();       // 作り直して要らなくなった形（画面が付け替えた後で捨てる）
 /** 作り直す前の形を捨てる（置いてあるメッシュを新しい形に付け替えた後で呼ぶ） */

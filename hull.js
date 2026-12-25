@@ -30,7 +30,8 @@ function dedupe(pts) {
   if (out.length > 1) { const a = out[0], b = out[out.length - 1]; if (Math.abs(a[0] - b[0]) <= 1e-7 && Math.abs(a[1] - b[1]) <= 1e-7 && Math.abs(a[2] - b[2]) <= 1e-7) out.pop(); }
   return out;
 }
-function clip(faces, n, d) {
+/** src：切り口の面に付ける出どころ（面取りの面は、元の 2 面の番号。smoothShade が使う） */
+function clip(faces, n, d, src) {
   const out = [], capPts = [];
   for (const f of faces) {
     const P = f.pts, m = P.length, kept = [];
@@ -48,7 +49,7 @@ function clip(faces, n, d) {
         kept.push(q); capPts.push(q);
       }
     }
-    const kd = dedupe(kept); if (kd.length >= 3) out.push(f.box ? { n: f.n, pts: kd, b: f.b, box: true } : { n: f.n, pts: kd, b: f.b });
+    const kd = dedupe(kept); if (kd.length >= 3) { const g = { n: f.n, pts: kd, b: f.b }; if (f.box) g.box = true; if (f.src) g.src = f.src; out.push(g); }
   }
   if (capPts.length >= 3) {
     // 切り口の面：重複を除き、面の中で角度順に並べる
@@ -57,7 +58,7 @@ function clip(faces, n, d) {
     const uniq = [];
     for (const p of capPts) if (!uniq.some(q => len(sub(p, q)) < 1e-6)) uniq.push(p);
     uniq.sort((p, q) => Math.atan2(dot(sub(p, c), v), dot(sub(p, c), u)) - Math.atan2(dot(sub(q, c), v), dot(sub(q, c), u)));
-    if (uniq.length >= 3) out.push({ n: n.slice(), pts: uniq, cap: true });
+    if (uniq.length >= 3) out.push(src ? { n: n.slice(), pts: uniq, cap: true, src } : { n: n.slice(), pts: uniq, cap: true });
   }
   return out;
 }
@@ -90,6 +91,9 @@ export function buildHull(planes, { bevel = 0, bevelSegs = 1, reach = 4, marks =
   faces = faces.map(f => { if (!f.box) return f; const { box, ...rest } = f; return rest; });
   // the box's faces that no plane replaced count as sharp planes (bevel none) — a box(w, h, d) is given as planes anyway
   faces = faces.map(f => { const o = own.find(p => dot(p.n, f.n) > 0.9999 && Math.abs(p.d - dot(p.n, f.pts[0])) < 1e-6); return { ...f, b: o ? o.b : 0 }; });
+  // 滑らかな陰（marks：{ smoothF, smoothE, angle }）がある時は、面取りの前の面を覚え、面ごとに出どころの番号 src を付ける（印と角度は面取りの前の面どうしで見る）
+  const shade = marks && (marks.smoothF?.length || marks.smoothE?.length || marks.angle > 0), base = shade ? faces.map(f => polyNormal(f.pts, f.n)) : null;
+  if (shade) faces = faces.map((f, i) => ({ ...f, src: [i] }));
   // 面取り：隣り合う 2 面の辺ごとに、間の向きの平面で角を落とす
   if (bevel > 0 || own.some(p => p.b > 0)) {
     const edgeKey = (a, b) => { const ka = a.map(v => Math.round(v * 1e5)).join(','), kb = b.map(v => Math.round(v * 1e5)).join(','); return ka < kb ? ka + '|' + kb : kb + '|' + ka; };
@@ -118,13 +122,13 @@ export function buildHull(planes, { bevel = 0, bevelSegs = 1, reach = 4, marks =
       for (let s = 1; s <= segs; s++) {
         // one flat facet per segment: the chord between two points of the arc (its normal is the arc's middle normal)
         const nn = nAt((s - 0.5) / segs), q = add(centre, mul(nAt((s - 1) / segs), r));
-        cuts.push([nn[0], nn[1], nn[2], dot(nn, q)]);
+        cuts.push([nn[0], nn[1], nn[2], dot(nn, q), fs]);
       }
     }
-    for (const c of cuts) faces = clip(faces, [c[0], c[1], c[2]], c[3]);
+    for (const c of cuts) faces = clip(faces, [c[0], c[1], c[2]], c[3], shade ? c[4] : undefined);
   }
-  // 滑らかな陰の印（marks：{ smoothF, smoothE }）がある時は、印の面・辺だけ法線をならす（角・面の数は変えない。issue 1750）
-  if (marks && (marks.smoothF?.length || marks.smoothE?.length)) return { faces, ...smoothShade(faces, marks) };
+  // 滑らかな陰がある時は、印の面・辺と、折れが角度より小さい辺だけ法線をならす（角・面の数は変えない。issue 1750・2133）
+  if (shade) return { faces, ...smoothShade(faces, base, marks) };
   // 三角形へ（面ごとに平らな法線）
   const pos = [], nor = [];
   for (const f of faces) {
@@ -144,6 +148,8 @@ export function buildHull(planes, { bevel = 0, bevelSegs = 1, reach = 4, marks =
 // 面の向きで持つのは、角・面を直すたびに平面の並びが作り直されて番号が変わるため（直した後は smoothFollow で付いてこさせる）。
 // つなぐ決まり：辺は、印が付いているか、両側の面がどちらも滑らかな面なら滑らか。角ごとに、滑らかな辺でつながった面の向きを、角の開きで重みを付けて足す
 // （箱の 6 面を全部滑らかにすると、角は 3 面の真ん中を向く）。印の無いブロックは今までどおり面ごとに平ら
+// 面取りのある形（issue 2133、WonD さん 2026-12-26「滑らかな影に設定していても影がキュッと分かれて見える」）：面取りの細い面が辺の両側の面の間に入る。
+// 滑らかな辺の面取りの面は、面取りの無い時の角と同じ 1 つの向きにし、両側の面をその向きへつなぐ（形は変えない）
 
 const MARK_COS = 0.95;   // 印の向きと面の向きがこれより近ければ、その面（約 18° まで）
 /** ブロックに滑らかな陰の印があるか */
@@ -159,34 +165,68 @@ function polyNormal(P, fallback) {
   for (let i = 0; i < P.length; i++) n = add(n, cross(P[i], P[(i + 1) % P.length]));
   return len(n) > 1e-12 ? norm(n) : fallback;
 }
-/** 面の並び（buildHull の faces）を三角形にし、印の面・辺だけ法線をならす。{ positions, normals } */
-export function smoothShade(faces, { smoothF = [], smoothE = [] } = {}) {
-  const fn = faces.map(f => polyNormal(f.pts, f.n));
-  const sf = new Set(); for (const m of smoothF) { const i = nearestDir(fn, m); if (i >= 0) sf.add(i); }
-  const se = new Set();
-  for (const [a, b] of smoothE) { const i = nearestDir(fn, a), j = nearestDir(fn, b); if (i >= 0 && j >= 0 && i !== j) se.add(Math.min(i, j) + ':' + Math.max(i, j)); }
-  const vk = p => p.map(v => Math.round(v * 1e5)).join(',');
-  // 角ごとに、そこに集まる面の角（面の番号 f、角の番号 i、となりの角 2 つの鍵）
-  const at = new Map();
-  faces.forEach((f, fi) => { const P = f.pts, m = P.length; for (let i = 0; i < m; i++) { const k = vk(P[i]); const e = { f: fi, i, nb: [vk(P[(i + m - 1) % m]), vk(P[(i + 1) % m])] }; (at.get(k) ?? at.set(k, []).get(k)).push(e); } });
-  const smoothEdge = (f, g) => (sf.has(f) && sf.has(g)) || se.has(Math.min(f, g) + ':' + Math.max(f, g));
-  const cornerN = faces.map(f => f.pts.map(() => null));
-  for (const list of at.values()) {
-    const par = list.map((_, i) => i), root = i => (par[i] === i ? i : (par[i] = root(par[i])));
-    for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
-      const A = list[x], B = list[y];
-      if (A.f !== B.f && A.nb.some(k => B.nb.includes(k)) && smoothEdge(A.f, B.f)) par[root(x)] = root(y);
+/** 面の並び faces（buildHull の物。src：出どころの面の番号。面取りの面は 2 つ）を三角形にし、滑らかな辺だけ法線をならす。base：面取りの前の面の向き。
+ *  angle（度）：折れがこの角度より小さい辺も滑らかにする。{ positions, normals } */
+function smoothShade(faces, base, { smoothF = [], smoothE = [], angle = 0 } = {}) {
+  const fn = faces.map(f => (f.src.length === 1 ? base[f.src[0]] : polyNormal(f.pts, f.n)));
+  const sf = new Set(); for (const m of smoothF) { const i = nearestDir(base, m); if (i >= 0) sf.add(i); }
+  const ek = (i, j) => Math.min(i, j) + ':' + Math.max(i, j), se = new Set();
+  for (const [a, b] of smoothE) { const i = nearestDir(base, a), j = nearestDir(base, b); if (i >= 0 && j >= 0 && i !== j) se.add(ek(i, j)); }
+  const cosA = angle > 0 ? Math.cos(Math.min(180, angle) * Math.PI / 180) : 2;
+  // 元の面 i・j の間の辺が滑らかか ／ 面取りの面 f の、元の辺が滑らかか ／ となり合う面 f・g の間をつなぐか
+  const joined = (i, j) => (sf.has(i) && sf.has(j)) || se.has(ek(i, j)) || dot(base[i], base[j]) > cosA;
+  const isCut = f => faces[f].src.length === 2, soft = faces.map(f => f.src.length === 2 && joined(...f.src));
+  const smoothPair = (f, g) => {
+    if (dot(fn[f], fn[g]) > cosA) return true;
+    if ((isCut(f) && !soft[f]) || (isCut(g) && !soft[g])) return false;
+    const a = faces[f].src, b = faces[g].src;
+    if (a.length === 1 && b.length === 1) return joined(a[0], b[0]);
+    if (a.length === 2 && b.length === 2) return true;
+    const [i, e] = a.length === 1 ? [a[0], b] : [b[0], a];
+    return e.includes(i) || e.some(j => joined(i, j));
+  };
+  // 角の番号：同じ角が面ごとにわずかに（1e-6 まで）ずれて切り出されるので、升目の境で分かれないよう、となりの升目も見る
+  const cell = new Map();
+  const vid = p => {
+    const r = p.map(v => [...new Set([Math.round(v * 1e5), Math.round((v - 2e-6) * 1e5), Math.round((v + 2e-6) * 1e5)])]), ks = r[0].flatMap(x => r[1].flatMap(y => r[2].map(z => x + ',' + y + ',' + z)));
+    const hit = ks.find(k => cell.has(k)), id = hit === undefined ? cell.size : cell.get(hit);
+    for (const k of ks) if (!cell.has(k)) cell.set(k, id);
+    return id;
+  };
+  const at = new Map(), side = new Map(), all = [], first = [];   // at：角ごとの、面の角の番号。side：辺ごとの面。all：面の角ぜんぶ（面 f、角 i）
+  const V = faces.map(f => f.pts.map(vid));
+  faces.forEach((f, fi) => {
+    const m = f.pts.length; first.push(all.length);
+    for (let i = 0; i < m; i++) {
+      const v = V[fi][i], k = ek(v, V[fi][(i + 1) % m]); (at.get(v) ?? at.set(v, []).get(v)).push(all.length); (side.get(k) ?? side.set(k, []).get(k)).push(fi);
+      all.push({ f: fi, i, nb: [V[fi][(i + m - 1) % m], V[fi][(i + 1) % m]] });
     }
-    const sum = new Map();
-    list.forEach((e, x) => {
-      const P = faces[e.f].pts, m = P.length, p = P[e.i], u = norm(sub(P[(e.i + m - 1) % m], p)), v = norm(sub(P[(e.i + 1) % m], p));
-      const w = Math.acos(Math.max(-1, Math.min(1, dot(u, v))));   // 角の開き
-      const r = root(x); sum.set(r, add(sum.get(r) ?? [0, 0, 0], mul(fn[e.f], w)));
-    });
-    list.forEach((e, x) => { const s = sum.get(root(x)); cornerN[e.f][e.i] = len(s) > 1e-12 ? norm(s) : fn[e.f]; });
+  });
+  const par = all.map((_, i) => i), root = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; }, join = (x, y) => { par[root(x)] = root(y); };
+  for (const list of at.values()) for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
+    const A = all[list[x]], B = all[list[y]];
+    if (A.f !== B.f && A.nb.some(k => B.nb.includes(k)) && smoothPair(A.f, B.f)) join(list[x], list[y]);
+  }
+  // 滑らかな辺の面取りの面：元の 2 面・同じ辺の面取りの面に接しない縁（辺の端の、面取りを横切る縁）の両端を 1 つにつなぐ
+  faces.forEach((f, fi) => {
+    if (!soft[fi]) return;
+    const m = f.pts.length, along = g => (isCut(g) ? ek(...faces[g].src) === ek(...f.src) : f.src.includes(faces[g].src[0]));
+    for (let i = 0; i < m; i++) { const j = (i + 1) % m; if (!side.get(ek(V[fi][i], V[fi][j])).some(g => g !== fi && along(g))) join(first[fi] + i, first[fi] + j); }
+  });
+  // つながった角ごとに、面の向きを角の開きで重みを付けて足す。滑らかな辺の面取りの面は足さず、面取りで切られた面の角は切られる前の開きに戻す（面取りの無い時と同じ向きになる）
+  const sums = new Map();
+  all.forEach((e, x) => {
+    const P = faces[e.f].pts, m = P.length, p = P[e.i], u = norm(sub(P[(e.i + m - 1) % m], p)), v = norm(sub(P[(e.i + 1) % m], p)), w = Math.acos(Math.max(-1, Math.min(1, dot(u, v))));
+    const r = root(x), g = sums.get(r) ?? sums.set(r, new Map()).get(r); g.set(e.f, (g.get(e.f) ?? Math.PI) - (Math.PI - w));
+  });
+  const nOf = new Map();
+  for (const [r, g] of sums) {
+    const hard = [...g].filter(([f]) => !soft[f]);
+    const s = (hard.length ? hard : [...g]).reduce((a, [f, w]) => add(a, mul(fn[f], Math.max(1e-3, w))), [0, 0, 0]);
+    nOf.set(r, len(s) > 1e-12 ? norm(s) : null);
   }
   const pos = [], nor = [];
-  faces.forEach((f, fi) => { const P = f.pts, N = cornerN[fi]; for (let i = 1; i < P.length - 1; i++) { pos.push(...P[0], ...P[i], ...P[i + 1]); nor.push(...N[0], ...N[i], ...N[i + 1]); } });
+  faces.forEach((f, fi) => { const P = f.pts, N = P.map((_, i) => nOf.get(root(first[fi] + i)) ?? fn[fi]); for (let i = 1; i < P.length - 1; i++) { pos.push(...P[0], ...P[i], ...P[i + 1]); nor.push(...N[0], ...N[i], ...N[i + 1]); } });
   return { positions: new Float32Array(pos), normals: new Float32Array(nor) };
 }
 /** 平面の並び → 単位の向き */

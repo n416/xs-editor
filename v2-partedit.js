@@ -674,7 +674,7 @@ export function initPartEdit(ctx) {
   // 合体の時に、ブロックごとに違ってよい物（形・置き方・名前・グループ・形態のずれ）。ほかの設定（色・色の役・付く骨・はたらき・あたり など）はそろっている時だけ合体する
   const FUSE_OWN = new Set(['name', 'kind', 'planes', 'pts', 'depth', 'bevel', 'bevelSegs', 'corner', 'cornerSegs', 'taper', 'tiltY', 'ridge', 'arc', 'arcC', 'segments', 'secs', 'steps',
     'rings', 'rOut', 'rIn', 'len', 'bend', 'bendDir', 'ringN', 'ringSteps', 'capA', 'capB', 'capR', 'side', 'top', 'tf', 'pos', 'mirror', 'mirrorZ', 'arrayCount', 'arrayStep',
-    'smooth', 'smoothF', 'smoothE', 'ax', 'grp', 'forms', 'tris', 'nors', 'fid', 'fusedFrom']);
+    'smooth', 'smoothCut', 'smoothF', 'smoothE', 'ax', 'grp', 'forms', 'tris', 'nors', 'fid', 'fusedFrom']);
   const fuseRest = p => Object.fromEntries(Object.entries(p).filter(([k]) => !FUSE_OWN.has(k)).sort(([a], [b]) => (a < b ? -1 : 1)));
   const FUSE_NAMES = { color: '色', role: '色の役', glow: '発光', keepGlow: '発光', bone: '付く骨', pivot: '回転の中心', op: 'はたらき（足す・引く）', blockout: 'あたり', jt: 'つながるジョイント',
     cg: '削る相手の組', hinge: '蝶番', bendJoint: '関節で曲げる', blendTo: '蛇腹の先の骨', formDelay: '形態の遅れ', team: '陣営の色', noHit: '当たり判定なし', metal: '金属感', rough: '粗さ' };
@@ -1307,6 +1307,7 @@ export function initPartEdit(ctx) {
     if (kind === 'hull') {
       bind('bevel', () => val(pc, 'bevel'), v => { pc.bevel = Math.max(0, v); });
       bind('bevelSegs', () => val(pc, 'bevelSegs'), v => { pc.bevelSegs = Math.max(1, Math.round(v)); });
+      bind('smooth', () => pc.smooth ?? 0, v => { if (v > 0) { pc.smooth = Math.min(180, v); pc.smoothCut = true; } else { delete pc.smooth; delete pc.smoothCut; } });
       const nSel = hullEdit(pc) ? selOf().length : 0;
       if (!hullEdit(pc)) html.push('<h2>形を直す</h2><div class="hint">この面の形は、置き方（位置・回転・拡大）を別に持っています。つまみと上の数値で動かせます。角・面を直すには、置き方を形に焼き込みます（面取りの幅は、拡大した後の大きさで掛かり直す）</div><div class="pebar"><button id="peBake">置き方を形に焼き込む（角・面を直せるようにする）</button></div>');
       else html.push(`<h2>形を直す</h2><div class="seg">
@@ -1329,6 +1330,8 @@ export function initPartEdit(ctx) {
       }
       if (hasSmoothMarks(pc) && st.mode !== 'block') html.push(`<div class="pebar"><span class="hint">滑らかな陰：面 ${pc.smoothF?.length ?? 0} 枚・辺 ${pc.smoothE?.length ?? 0} 本</span><button id="peSmoothOff" title="このブロックの滑らかな陰をぜんぶやめて、面ごとに平らな陰に戻す">ぜんぶ角ばった陰に戻す</button></div>`);
       if (st.mode === 'face' && st.face >= 0 && nSel === 1) html.push('<div class="pebar"><button id="peFaceCorner" title="この面の真ん中に角を 1 つ足す（引き出すと、とがった形・屋根の形になる）">面の真ん中に角を足す</button><button id="peFaceDel" title="この面をなくす（となりの面が伸びてふさぐ）">この面をなくす</button></div>');
+      // 角度でつなぐ滑らかな陰（issue 2133、WonD さん 2026-12-26「スムージング基準になる角度を設定できる機能が欲しい」）
+      html.push('<h2>滑らかな陰（ブロック全体）</h2>', slider('つなぐ角度', 'smooth', 0, 180, 1), '<div class="hint">となりの面との折れがこの角度（度）より小さい辺の陰を、ぜんぶ滑らかにつなぐ。0 は使わない。辺・面ごとの「滑らかな陰にする」も一緒に使える</div>');
       html.push('<h2>辺の面取り</h2>', slider('面取り幅', 'bevel', 0, +(S * 0.25).toFixed(4), +(S / 400).toPrecision(1)), slider('段数', 'bevelSegs', 1, 6, 1), '<div class="hint">段数 1 は斜めに落とす、2 以上は丸める</div>');
     } else if (kind === 'bellows') {
       const F = [['rings', '輪の数', 1, 60, 1], ['rOut', '外の半径（山）', 0, S, step], ['rIn', '内の半径（谷）', 0, S, step], ['len', '長さ', 0, S * 2, step], ['bend', '曲がり（度）', -180, 180, 1],
@@ -1526,7 +1529,7 @@ export function initPartEdit(ctx) {
     if ($('#peFaceCorner')) $('#peFaceCorner').onclick = addCornerOnFace;
     if ($('#peFaceDel')) $('#peFaceDel').onclick = removeFace;
     if ($('#peSmooth')) $('#peSmooth').onclick = () => setSmooth($('#peSmooth').dataset.on === '1');
-    if ($('#peSmoothOff')) $('#peSmoothOff').onclick = () => { delete pc.smoothF; delete pc.smoothE; changed(false); };
+    if ($('#peSmoothOff')) $('#peSmoothOff').onclick = () => { delete pc.smoothF; delete pc.smoothE; delete pc.smooth; delete pc.smoothCut; changed(false); };
     if ($('#peToHull')) $('#peToHull').onclick = toHull;
     for (const el of E.right.querySelectorAll('[data-sechard]')) el.onchange = () => { const sec = pc.secs[+el.dataset.sechard]; if (el.checked) sec.hard = true; else delete sec.hard; changed(false); };
     for (const el of E.right.querySelectorAll('[data-secadd]')) el.onclick = () => {
