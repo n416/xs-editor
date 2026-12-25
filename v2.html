@@ -74,6 +74,10 @@
   #partName { background: var(--panel, #1d2026); color: var(--text); border: 1px solid var(--line); border-radius: 8px; width: min(460px, 92vw); }
   #partName::backdrop { background: rgba(0, 0, 0, .55); }
   #partName input { width: 100%; box-sizing: border-box; margin: 10px 0; padding: 6px 8px; background: #12151a; color: var(--text); border: 1px solid #3a3f49; border-radius: 4px; font: inherit; }
+  #workBox { background: var(--panel, #1d2026); color: var(--text); border: 1px solid var(--line); border-radius: 8px; width: min(460px, 92vw); }
+  #workBox::backdrop { background: rgba(0, 0, 0, .55); }
+  #workBox p { margin: 10px 0; overflow-wrap: anywhere; }
+  #workBox .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
   #partName ul { margin: 4px 0 12px; padding-left: 20px; overflow-wrap: anywhere; }
   #partName .row { display: flex; flex-wrap: wrap; gap: 6px; }
   #partName [hidden] { display: none; }
@@ -219,6 +223,10 @@
 </script>
 </head>
 <body>
+<dialog id="workBox"><form method="dialog"><b>パーツエディタの途中の控えがあります</b>
+  <p id="workName"></p>
+  <div class="hint">前回の続きから再開しますか？再開しない時も、直したパーツはカタログに ★ 付きで残っています。</div>
+  <div class="row"><button class="acc" value="go">続きから再開</button><button value="no">再開しない（控えを捨てる）</button></div></form></dialog>
 <div id="updBar" hidden><span>新しい版のエディタが出ています。作業中の機体は自動で保存されているので、そのまま続きから開けます。</span><button id="updGo" class="acc">今すぐ更新</button><button id="updLater">あとで</button></div>
 <header>
   <h1 id="appTitle" class="badge asm">機体エディタ</h1>
@@ -531,6 +539,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=53dfbcb"></script>
+<script type="module" src="./v2.js?v=0dc2a7b"></script>
 </body>
 </html>

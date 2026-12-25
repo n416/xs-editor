@@ -846,16 +846,18 @@ export function initPartEdit(ctx) {
     st.hist.length = st.hpos + 1; st.hist.push({ s, sel: st.sel });
     if (st.hist.length > 300) st.hist.shift();
     st.hpos = st.hist.length - 1;
-    ctx.saveUserPart(st.def);
+    ctx.saveUserPart(st.def); keepWork();
     renderHistory();
   }
+  /** 直している途中の控えを書き直す（タブが閉じても続きから：v2-work.js、issue 2122） */
+  const keepWork = () => ctx.work?.put({ def: st.def, backup: st.backup, replaced: st.replaced, isNew: st.isNew });
   function restore(pos) {
     if (pos < 0 || pos >= st.hist.length) { ctx.note(pos < 0 ? 'これより前には戻せません（パーツエディタを開いたときの形）' : 'やり直す操作はありません'); return; }
     st.hpos = pos;
     const d = JSON.parse(st.hist[pos].s);
     st.def.name = d.name; st.def.pieces.length = 0; st.def.pieces.push(...d.pieces);
     st.sel = Math.min(st.hist[pos].sel, st.def.pieces.length - 1); clearSel();
-    ctx.saveUserPart(st.def);
+    ctx.saveUserPart(st.def); keepWork();
     ctx.rebuild();
     ctx.note(`${pos + 1} / ${st.hist.length}`);
   }
@@ -1992,6 +1994,22 @@ export function initPartEdit(ctx) {
     ctx.placeDef(def);
     begin(def, null, true);
   }
+  /** 前のページが残した控え rec の続きから開く（issue 2122）：機体のパーツを直していた写しに替え、「戻す」「やめる」は控えの、開いた時の形へ戻る。
+   *  def は rec.def を目次に入れた物。機体に元のパーツも写しも無ければ、startDef と同じに仮に置く */
+  function resume(def, rec) {
+    if (st) return;
+    const on = id => ctx.items().some(it => it.part === id);
+    if (!on(def.id) && rec.replaced && on(rec.replaced.from)) ctx.swapPart(rec.replaced.from, def.id);
+    const placed = on(def.id);
+    if (!placed) ctx.placeDef(def);
+    begin(def, rec.replaced ?? null, !!rec.isNew);
+    st.tmp = !placed;
+    st.backup = structuredClone(rec.backup);
+    const s = JSON.stringify({ name: st.backup.name, pieces: st.backup.pieces });
+    if (s !== st.hist[0].s) { st.hist.unshift({ s, sel: 0 }); st.hpos = 1; }
+    keepWork(); renderHistory();
+    ctx.note('前回の続きから開きました。「やめる」で、直す前の形に戻せます');
+  }
   function begin(def, replaced, isNew) {
     ctx.restPose();
     // ブロックの置き場所（pos）を形に焼き込んで、パーツの座標だけで扱う。名前はパーツの中で 1 つに
@@ -2015,6 +2033,7 @@ export function initPartEdit(ctx) {
     prof?.dispose(); prof = null;
     gizmo.showX = gizmo.showY = gizmo.showZ = true; gizmo.setSpace('world'); gizmo.setMode('translate');
     st = null; E.head.dataset.id = '';
+    ctx.work?.clear();
     for (const g of ctx.groups()) for (const t of [g, ...g.userData.extra.values()]) t.visible = true;
     ctx.setMode(false); ctx.setFocus(null);
     camera.position.copy(s.cam.pos); orbit.target.copy(s.cam.target); orbit.update();
@@ -2171,7 +2190,7 @@ export function initPartEdit(ctx) {
     gizmo.setMode(m);
     gizmo.setSpace(st.mode !== 'block' || axis === 'part' || (m === 'scale' && block() && !hullEdit(block()) && blocksOf().length < 2) ? 'local' : 'world');
   }
-  return { active: () => !!st, editing: () => st?.def.id ?? null, touch: () => { if (st) { commit(); refresh(); } }, start, startDef, startNew, pick, onGizmoChange, onDragEnd, afterRebuild: refresh, key, home, undo, redo, setGizmoMode, setAxis, axis: () => axis, tick,
+  return { active: () => !!st, editing: () => st?.def.id ?? null, touch: () => { if (st) { commit(); refresh(); } }, start, startDef, startNew, resume, pick, onGizmoChange, onDragEnd, afterRebuild: refresh, key, home, undo, redo, setGizmoMode, setAxis, axis: () => axis, tick,
     debug: () => st, jointMarks: () => ({ mark: jMark, links: jLinks }),
     state: () => st && { sel: st.sel, mode: st.mode, corner: st.corner, edge: st.edge, face: st.face, hist: st.hist.length, hpos: st.hpos, blocks: st.def.pieces.length, chosen: blocksOf() } };
 }

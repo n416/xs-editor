@@ -28,6 +28,7 @@ import { initShare, errWhere } from './v2-share.js';
 import { stampFrom, joinOrigins, setOrigins, makersOf, originLines, isLegacy, safeText, shapeMark } from './v2-origin.js';   // 自分のパーツの出どころ
 import { PART_RECIPES, keptPieces, recipeText, canAsk, SLOT_WORD, HEAD_WHOLE, headWholeText } from './airecipes.js';
 import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
+import { workKeep } from './v2-work.js';
 import { makeWeaponBench } from './v2-weapon.js';
 import { FONTS as DECAL_FONTS, DECAL_MAX, DECAL_BYTES, DECAL_TEXT_MAX, newText as newDecalText, readImage as readDecalImage, decalLoad, holderOfHit, spotOf, buildDecals, clearDecals, hideDecals, mergeDecals, GAME_DECAL_MAX, gameDecals } from './v2-decal.js';
 import { atlasOf, bakeDecals } from './v2-decalglb.js';
@@ -3253,7 +3254,10 @@ function flameTick(now) {
 }
 /** パーツを直している間は、組み替えの操作を止める */
 const busy = () => { if (!PE.active()) return false; note('パーツエディタを開いている間は、組み替えできません（「完了して機体へ戻る」か「やめる」で終わってから）', true); return true; };
+/** パーツエディタで直している途中の控え（v2-work.js、issue 2122）。ゲームのスキンにする見えない窓（?skin）では残さない */
+const work = SKIN_MODEL ? null : workKeep(SAVE_KEY);
 const PE = initPartEdit({
+  work,
   scene, camera, orbit, gizmo, canvas, byId, items: () => items, groups: () => groups, note, save: () => save(),
   rebuild: () => rebuild(), restPose: () => setPose([]),
   /** 形態（v2-forms.js）：今の形態・数・切り替える・足す・ブロックの見た目を変えた後にかけ直す。武器の口の試し撃ち */
@@ -4845,7 +4849,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '53dfbcb';
+const BUILD = '0dc2a7b';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -5009,10 +5013,33 @@ save();
 showUnitName();
 requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
-// 言語を替える時（ページを読み直す）：今の機体は残してから。作っている途中のパーツ（まだカタログに入っていない）は消えるので聞く
-if (globalThis.XSI18N) XSI18N.leave = () => { persist(); return !items.some(it => it.tmp) || confirm('作っている途中のパーツは、まだ保存されていません。言語を替えると、ページを読み直すので消えます。替えますか？'); };
+// 言語を替える時（ページを読み直す）：今の機体は残してから。作っている途中のパーツ（まだカタログに入っていない）は消えるので聞く（控えがあれば、読み直した後に続きから開ける）
+if (globalThis.XSI18N) XSI18N.leave = () => { persist(); return !items.some(it => it.tmp) || !!work?.has() || confirm('作っている途中のパーツは、まだ保存されていません。言語を替えると、ページを読み直すので消えます。替えますか？'); };
 window.__asm = { aiExtra: () => aiExtra(), place: id => place(byId[id]), midDocAt: (k, n) => midDocAt(k, n), bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null,
   barrelPivot: k => { const c = barrelPivotAt(k); if (!c) return null; root.updateMatrixWorld(true); return c.applyMatrix4(torsoJ.inner.matrixWorld).toArray(); }, barrelMeshes: k => (barrelBoxes(), barrelCache.meshes[k] ?? []) };   // （砲身のつまみ、issue 1903：回る点（世界の座標）と回る部品）
+/** 前のページがパーツエディタの途中で終わっていたら、続きから再開するか尋ねる（issue 2122）。「再開しない」は控えだけを捨てる：直したパーツは
+ *  前からカタログに ★ 付きで残っている。Esc で閉じた時は控えを残し、次に開いた時にまた尋ねる */
+async function askWork() {
+  const left = await work?.left();
+  if (!left || PE.active()) return;
+  const { key, rec } = left, box = $('#workBox');
+  $('#workName').textContent = `「${ownName(rec.def.name)}」 ${new Date(rec.at).toLocaleString()}`;
+  box.returnValue = '';
+  box.onclose = () => {
+    if (box.returnValue === 'no') { void work.drop(key); note('控えを捨てました'); return; }
+    if (box.returnValue !== 'go' || PE.active()) return;
+    const def = rec.def;
+    if (byId[def.id]?.user) unregisterUser(def.id);
+    registerUser(def); userParts[def.id] = def;
+    selected = -1; picked = []; gizmo.detach();
+    PE.resume(def, rec);   // （ここで、このページの控えに書き写る）
+    void work.drop(key);
+    persistUser(); renderCatalog();
+  };
+  box.showModal();
+}
+// （機体ファイルや「みんなの機体」を開きに来た時は尋ねない。控えは残る。隠れたタブでは、見えるようになってから尋ねる）
+{ const q = new URLSearchParams(location.search); if (!q.has('unit') && !q.has('share')) requestAnimationFrame(() => requestAnimationFrame(() => void askWork())); }
 // ?unit=<機体ファイル（この画面からの相対パス）>：開いたときにその機体を読み込む（試作を見せる用。&save=<名前> を付けると「つづきから」の保存を別の場所にする）
 {
   const u = new URLSearchParams(location.search).get('unit');

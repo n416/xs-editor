@@ -5509,5 +5509,11 @@ XSI18N.dict({
 "ブロック（{0}）": "Block ({0})",
 "形態 {0} のずらす・回すは、付けたブロックの動きで決まります（「噴射口」の欄の「付けるブロック」）": "Form {0} shift and rotation follow the attached block (\"Attach to block\" in the \"Thrusters\" panel)",
 "パーツの中のジョイントでつないだブロックに付いている。形態 2 からのずらす・回すは、そのブロックの動きで決まる": "Attached to a block connected by a joint inside a part. Shift and rotation from Form 2 on follow that block",
-"→{0} 番の {1}": "→{1} of no. {0}"
+"→{0} 番の {1}": "→{1} of no. {0}",
+"パーツエディタの途中の控えがあります": "There is unfinished work from the Part Editor",
+"前回の続きから再開しますか？再開しない時も、直したパーツはカタログに ★ 付きで残っています。": "Resume where you left off? Even if you don't, the part you edited stays in the catalog, marked with ★.",
+"続きから再開": "Resume",
+"再開しない（控えを捨てる）": "Don't resume (discard the backup)",
+"控えを捨てました": "The backup was discarded",
+"前回の続きから開きました。「やめる」で、直す前の形に戻せます": "Resumed where you left off. \"Cancel\" returns the part to its shape before editing"
 });

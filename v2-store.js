@@ -12,11 +12,13 @@
 //   Store.where() → 'indexeddb' か 'localstorage'
 // IndexedDB が使えないブラウザ（開けない・止められている）では、前と同じ localStorage に置く（入る量も前と同じ）。
 //
-// 名前の決まり：保存した機体は 1 体ごとに 'save:<id>'（中身は { name, at, thumb, doc } の JSON）、作ったパーツは 'userparts'（{ id: パーツ } の JSON）。
+// 名前の決まり：保存した機体は 1 体ごとに 'save:<id>'（中身は { name, at, thumb, doc } の JSON）、作ったパーツは 'userparts'（{ id: パーツ } の JSON）、
+// パーツエディタで直している途中の控えは 'work:<保存先>:<ページごとの番号>'（v2-work.js、issue 2122）。
 
 const DB = 'xsv2', TABLE = 'kv';
 const OLD_SAVES = 'xsv2.saves', OLD_USER = 'xsv2.userparts';
-export const SAVE_PRE = 'save:', USER_KEY = 'userparts';
+export const SAVE_PRE = 'save:', USER_KEY = 'userparts', WORK_PRE = 'work:';
+const LS_PRE = 'xsv2.', LS_WORK = LS_PRE + WORK_PRE;
 const mem = new Map();
 let db = null;
 
@@ -59,6 +61,13 @@ function readLocal() {
   try { for (const [id, rec] of Object.entries(JSON.parse(ls.get(OLD_SAVES) ?? '{}') ?? {})) mem.set(SAVE_PRE + id, JSON.stringify(rec)); } catch { /* 壊れている */ }
   const u = ls.get(OLD_USER);
   if (u) mem.set(USER_KEY, u);
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith(LS_WORK)) mem.set(k.slice(LS_PRE.length), ls.get(k)); } catch { /* 止められている */ }
+}
+/** localStorage に置くときの 1 つ分の書き込み（text が無ければ消す）：途中の控えは 1 つずつ、ほかは前と同じ 2 つの名前にまとめて */
+function putLocal(key, text) {
+  if (!key.startsWith(WORK_PRE)) return writeLocal();
+  if (text == null) { ls.del(LS_PRE + key); return true; }
+  return ls.set(LS_PRE + key, text);
 }
 /** 前の置き場（localStorage）に残っているものを IndexedDB へ移す。移し終えたものだけ、前の置き場から消す */
 async function moveOld() {
@@ -97,7 +106,7 @@ export const Store = {
   async set(key, text) {
     const had = mem.has(key), before = mem.get(key);
     mem.set(key, text);
-    const ok = db ? await write(t => t.put(text, key)) : writeLocal();
+    const ok = db ? await write(t => t.put(text, key)) : putLocal(key, text);
     if (!ok && mem.get(key) === text) { if (had) mem.set(key, before); else mem.delete(key); }   // （その間に書き直されていなければ、元に戻す）
     return ok;
   },
@@ -105,7 +114,7 @@ export const Store = {
     if (!mem.has(key)) return true;
     const before = mem.get(key);
     mem.delete(key);
-    const ok = db ? await write(t => t.delete(key)) : writeLocal();
+    const ok = db ? await write(t => t.delete(key)) : putLocal(key, null);
     if (!ok && !mem.has(key)) mem.set(key, before);
     return ok;
   },
