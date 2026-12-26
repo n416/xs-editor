@@ -63,6 +63,15 @@ const CSS = `
 #shareBox #shPerm .ln, #shareBox #shCheck .ln { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 5px 0; overflow-wrap: anywhere; }
 #shareBox #shPerm .ln > span, #shareBox #shCheck .ln > span { flex: 1 1 260px; }
 #shareBox #shPerm input[type=text] { width: 320px; max-width: 100%; box-sizing: border-box; background: #12151a; color: var(--text); border: 1px solid #3a3f49; border-radius: 4px; padding: 3px 5px; font: inherit; }
+#shareBox .card .meta.memo { color: var(--text); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#shareBox #shMemo { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--acc); border-radius: 8px; background: #181b20; scroll-margin-bottom: 60px; }
+#shareBox #shMemo[hidden] { display: none; }
+#shareBox #shMemo h3 { margin: 0 0 6px; font-size: 13px; }
+#shareBox #shMemo textarea { width: 100%; box-sizing: border-box; min-height: 52px; resize: vertical; background: #12151a; color: var(--text); border: 1px solid #3a3f49; border-radius: 4px; padding: 5px 6px; font: inherit; }
+#shareBox #shMemo .ln { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+#shareBox #shMemo .past { display: flex; gap: 8px; align-items: baseline; border-top: 1px solid var(--line); padding: 5px 0; }
+#shareBox #shMemo .past time { color: var(--dim); white-space: nowrap; }
+#shareBox #shMemo .past span { flex: 1; overflow-wrap: anywhere; }
 #shareBox #shAuth .badge { background: #f0a93b; color: #1a1a1a; border-radius: 9px; padding: 0 6px; margin-left: 5px; font-weight: 700; }
 #shareBox .rule { margin: 8px 0 4px; padding: 7px 10px; border: 1px solid #c9a227; border-radius: 6px; background: #2a2412; color: #f3dc8a; }
 #shareBox .rule small { display: block; color: #cdbb7f; margin-top: 2px; }
@@ -72,6 +81,7 @@ const HTML = `<div class="box">
   <div class="rule" role="note"><b>著作権に違反する機体は、運営が削除することがあります。</b>ほかの作品のロボットをそのまま写した機体や、ほかの人が作った機体を自分の物として投稿するのはやめてください。<small lang="en">Machines that infringe copyright may be deleted by the operators. Please do not post a copy of a robot from another work, or a machine someone else made as your own.</small></div>
   <div class="bar2" id="shAuth"></div>
   <div id="shPerm" hidden></div>
+  <div id="shMemo" hidden></div>
   <div class="bar2"><input type="text" id="shTitle" placeholder="機体名（40 文字まで）" maxlength="40"><input type="text" id="shAi" placeholder="使った AI（なければ空欄）" maxlength="40"><button id="shUpload" class="acc" title="今の機体を、だれでも見られる所に出す（つながりと関節を調べて、問題があれば知らせる。問題があっても投稿はできる）">今の機体を投稿</button></div>
   <div class="hint" id="shCheck" hidden></div>
   <div class="bar2 tabs2"><button data-tab="rank" class="on">月間ランキング</button><select id="shMonth"></select><button data-tab="new">新着</button><button data-tab="likes">イイネ順</button><button data-tab="weapon" title="武器だけの作品（「武器を作る」で作った手持ちの武器だけを投稿した物）。新しい順">武器</button><button data-tab="ship" title="艦（戦艦・強襲艦）。新しい順">艦</button><button data-tab="mine">自分の機体</button></div>
@@ -361,7 +371,7 @@ export function initShare(ctx) {
     sel.onchange = () => setTab('rank');
   }
   function setTab(tab) {
-    share.tab = tab; share.author = null;
+    share.tab = tab; share.author = null; $('#shMemo').hidden = true;
     box.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
     return loadShare();
   }
@@ -460,14 +470,14 @@ export function initShare(ctx) {
   // 「投稿」「上書き」は、どの道で終わっても知らせを出す（issue 2016）。送っている間にもう一度押しても 1 回だけ
   let sendingNow = false;
   const notSent = (what, why) => sNote(`${what}していません：${why}`, true);
-  /** what（投稿・上書き）を送る：調べる → ask で確かめる → 送る。送れたらサーバーの答え、送らなかったら（知らせを出して）null */
+  /** what（投稿・上書き）を送る：調べる → ask で確かめる（null なら画面の中でもう確かめた）→ 送る。送れたらサーバーの答え、送らなかったら（知らせを出して）null */
   async function send(what, ask, path, method, more = {}) {
     if (sendingNow) return null;
     sendingNow = true;
     try {
       const body = await ready(what);
       if (!body) return null;
-      if (!confirm(ask)) { notSent(what, '確認の窓で「キャンセル」になりました。窓が出なかった時は、このページを開き直してください。'); return null; }
+      if (ask && !confirm(ask)) { notSent(what, '確認の窓で「キャンセル」になりました。窓が出なかった時は、このページを開き直してください。'); return null; }
       sNote(`${what}する機体を送っています…`);
       return await sendModel(path, method, { ...more, ...body });
     } catch (e) {
@@ -477,6 +487,62 @@ export function initShare(ctx) {
       return null;
     } finally { sendingNow = false; }
   }
+  // ---- 更新メモ（server/central/modelnotes.ts）：いつ・何を直したか。上書きの時に書くか、後から足す ----
+  // （一覧の答えに notes の無い、まだ対応していないサーバーでは、札にも出さず、上書きは今までの確認の窓だけ）
+  const day = ms => new Date(ms).toLocaleDateString('ja-JP');
+  const NOTE_MAX = 200;
+  /** メモの欄を開く。overwrite：「上書き」から開いた（書いて、そのまま上書きする） */
+  async function openMemo(m, overwrite) {
+    const at = $('#shMemo'), name = ownName(m.title); at.innerHTML = ''; at.hidden = false;
+    at.appendChild(el('h3', '', overwrite ? `「${name}」を今の機体で上書きします` : `「${name}」の更新メモ`));
+    const row = el('div', 'ln'), shut = el('button', '', overwrite ? 'やめる' : '閉じる');
+    shut.onclick = () => { at.hidden = true; };
+    if (m.mine) {
+      const t = el('textarea'); t.id = 'shMemoText'; t.maxLength = NOTE_MAX;
+      t.placeholder = overwrite ? 'どこを直したかのメモ（200 文字まで。空でもよい）。だれでも読めます' : '後から足すメモ（200 文字まで）。だれでも読めます';
+      const go = el('button', 'acc', overwrite ? '上書きする' : 'メモを足す'); go.id = 'shMemoGo';
+      go.onclick = async () => {
+        const note = t.value.trim();
+        if (overwrite) { if (await overwriteWith(m, note)) at.hidden = true; return; }
+        if (!note) { sNote('更新メモを書いてください。', true); return; }
+        go.disabled = true;
+        try { await central(`/api/models/${m.id}/notes`, 'POST', { note }); await loadShare(); await openMemo(m, false); sNote('更新メモを足しました。'); }
+        catch (e) { go.disabled = false; sNote(e.message, true); }
+      };
+      at.appendChild(t); row.append(go);
+    }
+    row.append(shut); at.append(row);
+    const list = el('div'); at.append(list);
+    at.scrollIntoView({ block: 'nearest' }); $('#shMemoText')?.focus();
+    try {
+      const { notes } = await central(`/api/models/${m.id}/notes`);
+      if (!notes.length && !overwrite) list.appendChild(el('div', 'hint', 'まだメモがありません。'));
+      for (const n of notes) {
+        const ln = el('div', 'past'); ln.append(el('time', '', day(n.at)), el('span', '', ownName(n.note)));
+        if (m.mine && !overwrite) {
+          const x = el('button', '', '削除');
+          x.onclick = async () => {
+            if (!confirm('この更新メモを削除しますか？元に戻せません。')) return;
+            try { await central(`/api/models/${m.id}/notes/${n.id}`, 'DELETE'); await loadShare(); await openMemo(m, false); sNote('更新メモを削除しました。'); }
+            catch (e) { sNote(e.message, true); }
+          };
+          ln.append(x);
+        }
+        list.appendChild(ln);
+      }
+    } catch (e) { sNote(e.message, true); }
+  }
+  /** 自分の機体 m を今の機体で上書きする。note：更新メモ（undefined：メモに対応していないサーバー。確認の窓で確かめる）。できたら true */
+  async function overwriteWith(m, note) {
+    const r = await send('上書き', note === undefined ? `「${ownName(m.title)}」を今の機体で上書きしますか？` : null, `/api/models/${m.id}`, 'PUT', note ? { note } : {});
+    if (!r) return false;
+    await loadShare();
+    const at = m.hidden ? '（通報により非表示中なので、ほかの人の一覧には出ません）' : '「新着」での並びは、最初に投稿した時のままです。';
+    const lost = note && !r.noted ? '更新メモは残せませんでした。' : '';
+    sNote(`「${ownName(m.title)}」を上書きしました。${at}${lost}${share.checkNote ?? ''}`, !!lost || !!share.checkNote);
+    return true;
+  }
+
   /** 投稿した物がどのタブに出るか */
   const whereShown = role => ({ weapon: '「武器」のタブ', ship: '「艦」のタブ' })[group(role)] ?? '「新着」のタブ';
 
@@ -492,6 +558,9 @@ export function initShare(ctx) {
     else meta.append(ownName(m.author ?? ''));
     meta.append(` ・ ${new Date(m.created_at).toLocaleDateString('ja-JP')} ・ ${m.part_count} 部品` + (ctx.kinds[m.role] ? ` ・ ${ctx.kinds[m.role]}` : '') + (m.month_likes ? ` ・ この月 ${m.month_likes} イイネ` : ''));
     c.appendChild(meta);
+    const hasNotes = typeof m.notes === 'number';
+    if (m.updated_at - m.created_at > 60_000) c.appendChild(el('div', 'meta', `更新：${day(m.updated_at)}`));
+    if (m.last_note) { const l = el('div', 'meta memo', `${day(m.last_note.at)}　${ownName(m.last_note.note)}`); l.title = '一番新しい更新メモ'; c.appendChild(l); }
     // the accounts wearing it as their own skin in the game (issue #259 の 3; a central before it sends none, and nothing is shown)
     // （武器だけの作品は XS のスキンにならないので出さない、issue 1102）
     if (typeof m.use_count === 'number' && group(m.role) === 'xs') c.appendChild(el('div', 'meta uses', `スキンに使っている人：${m.use_count}人`));
@@ -511,12 +580,7 @@ export function initShare(ctx) {
     }, m.liked ? 'liked' : '');
     if (m.mine) {
       heart.disabled = true; heart.title = '自分の機体にはイイネできません';
-      button('上書き', async () => {
-        if (!await send('上書き', `「${ownName(m.title)}」を今の機体で上書きしますか？`, `/api/models/${m.id}`, 'PUT')) return;
-        await loadShare();
-        const at = m.hidden ? '（通報により非表示中なので、ほかの人の一覧には出ません）' : '「新着」での並びは、最初に投稿した時のままです。';
-        sNote(`「${ownName(m.title)}」を上書きしました。${at}${share.checkNote ?? ''}`, !!share.checkNote);
-      });
+      button('上書き', () => hasNotes ? openMemo(m, true) : overwriteWith(m));
       if (m.perm) button('許可', () => openModelPerm(m)).title = 'この機体のパーツを、ほかの人がどこまで使ってよいか';
       button('削除', async () => {
         if (!confirm(`「${ownName(m.title)}」を削除しますか？\n集まったイイネも消えます。元に戻せません。`)) return;
@@ -530,6 +594,7 @@ export function initShare(ctx) {
       try { await central(`/api/models/${m.id}/report`, 'POST', { reason }); sNote('通報しました。ありがとうございます。'); }
       catch (e) { sNote(e.message, true); }
     });
+    if (hasNotes && (m.notes || m.mine)) button(`更新メモ（${m.notes}）`, () => openMemo(m, false)).title = '作者が、いつ・何を直したか';
     c.appendChild(btns);
     return c;
   }
@@ -576,7 +641,7 @@ export function initShare(ctx) {
 
   return {
     async open() {
-      box.hidden = false; fillMonths(); sNote(''); $('#shCheck').hidden = true;
+      box.hidden = false; fillMonths(); sNote(''); $('#shCheck').hidden = true; $('#shMemo').hidden = true;
       if (!$('#shTitle').value) $('#shTitle').value = ctx.name().slice(0, 40);
       await loadMe();
       await loadShare();
