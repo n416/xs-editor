@@ -3,6 +3,7 @@
 //   （追加の色・発光 2〜3 は issue #240 で足した枠。ブロックの色の役で選んだ時だけ使い、元からのパーツは使わない）
 //   塗り paint = { pal: { main, sub, frame, accent, ex1, ex2, ex3, glow, glow2, glow3 }, type, vivid: { colors: [色…], on: { パーツの部位名: 何番目の色 } } }
 //   alpha：役ごとの不透明度 { 役: 0〜1 }（無い役は 1＝不透明。issue #746：バイザー・盾・光る所を半透明に）。エディタの欄は「透明度 0〜100%」（＝ 1 − 不透明度）
+//   finish：役ごとの質感 { 役: { rough: 粗さ 0.02〜1, metal: 金属感 0〜1 } }（書いてある物だけ。issue #2134）。エディタの欄は「光沢 0〜100%」（＝ 1 − 粗さ）と「金属感」。発光の役は光沢だけ
 //   ビビッド：数色の鮮やかな色。on に入っている部位のパーツは主装甲をその色で塗り、差し色のブロックはビビッドの色を使う。
 // 役は、いまのカタログのブロックの色から決める（部品を作る道具の 5 色：明るい装甲・暗い装甲・黒・差し色・発光。ほかの色は明るさと鮮やかさで振り分ける）。
 // 光（エフェクト：光っていて当たり判定のないブロック）と透けるブロックは、塗りの対象にしない（自分の色のまま）。
@@ -99,6 +100,25 @@ export function opacityAt(pc, paint, n) {
   return a < 1 ? a : pc.opacity ?? null;
 }
 
+// 役ごとの質感（光沢・金属感。issue #2134、temu さん「色ごとに光沢、金属感、発光のみ光沢をつまみで調整」）
+/** つまみを動かしていない役の質感（エディタが描いてきた値。発光は金属感 0） */
+export const finishBase = role => ({ metal: GLOW_ROLES.has(role) ? 0 : 0.45, rough: 0.5 });
+/** ブロック pc に塗りの役の質感が決めてあれば { metal, rough }（片方だけなら、もう片方は今までの値）、無ければ null。
+ *  own：自分の質感を持つブロック（自由なパーツ・武器の飾り）。その役を書いていない（色を自分で持つ）物には効かない */
+export function finishOf(pc, paint, own = false) {
+  if (own && !pc.role) return null;
+  const role = roleOf(pc), f = role ? paint?.finish?.[role] : null;
+  if (!f || (f.rough == null && f.metal == null)) return null;
+  const b = own ? { metal: pc.metal ?? 0.55, rough: pc.rough ?? 0.38 } : finishBase(role);
+  return { metal: clamp(f.metal ?? b.metal, 0, 1), rough: clamp(f.rough ?? b.rough, 0.02, 1) };
+}
+/** 役 role の質感 k（'rough' | 'metal'）を v にする。v が null なら、その役の質感を消す（今までの質感に戻る） */
+export function setFinish(paint, role, k, v) {
+  const all = { ...(paint.finish ?? {}) };
+  if (v == null) delete all[role]; else all[role] = { ...(all[role] ?? {}), [k]: Math.round(v * 100) / 100 };
+  if (Object.keys(all).length) paint.finish = all; else delete paint.finish;
+}
+
 const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 /** ブロック pc（部位 cat のパーツの中）の色 */
 export function colorOf(pc, cat, paint) {
@@ -143,7 +163,7 @@ export function randomPalette(rnd = Math.random, prev = null) {
     const gl = [...glows].sort(() => rnd() - 0.5), glow = gl[0] ?? GLOWS[0], rest = GLOWS.filter(g => g !== glow).sort(() => rnd() - 0.5);
     const pal = { main: hslToHex(...main), sub: hslToHex(...sub), frame: hslToHex(...frame), accent: hslToHex(...accent), ex1: hslToHex(...ex1), ex2: hslToHex(...ex2), ex3: hslToHex(...ex3), glow, glow2: rest[0], glow3: rest[1] };
     for (const role of Object.keys(pal)) if (lock[role] && prev?.pal?.[role]) pal[role] = prev.pal[role];
-    return { type: type[0], pal, lock: { ...lock }, alpha: { ...(prev?.alpha ?? {}) }, ...(prev?.formAlpha ? { formAlpha: structuredClone(prev.formAlpha) } : {}), ...(axisGlowOf(prev) ? { axisGlow: axisGlowOf(prev) } : {}), vivid: prev?.vivid ?? { colors: [], on: {} } };
+    return { type: type[0], pal, lock: { ...lock }, alpha: { ...(prev?.alpha ?? {}) }, ...(prev?.formAlpha ? { formAlpha: structuredClone(prev.formAlpha) } : {}), ...(prev?.finish ? { finish: structuredClone(prev.finish) } : {}), ...(axisGlowOf(prev) ? { axisGlow: axisGlowOf(prev) } : {}), vivid: prev?.vivid ?? { colors: [], on: {} } };
   }
   return prev ?? DEFAULT_PAINT();
 }

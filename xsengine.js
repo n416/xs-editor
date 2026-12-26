@@ -36,6 +36,7 @@ export const DEFAULTS = {
                            //     model draws it so (materials of its own, transparent); `opacity` is not used there
   formAlpha: null,         // ... and in Ver2's other 形態 (issue #863): { form number (2..): opacity 0..1, 1 = solid }, only the forms that differ
                            //     from form 1. Its own materials again, which carry it (userData.formAlpha, glTF extras) for the game's AXIS shape
+  fin: false,              // 塗りの役の質感（Ver2 の paint.finish、issue #2134）で metal・rough が決まった部品：質感ごとに別の材質にする（平均しない）
   pos: [0, 0, 0], rot: [0, 0, 0], scl: [1, 1, 1],
   side: null, top: null,   // extrude only: outlines seen from the side [[z, y], ...] and from above [[x, z], ...]; null = none
   planes: null,            // kind 'hull' only: the planes of a convex solid [[nx, ny, nz, d, bevel?], ...] (hull.js); n·p ≤ d is kept
@@ -597,11 +598,38 @@ function alphaOfKey(key) {
   const alpha = a ? +a[1] / 100 : null, form = f ? Object.fromEntries(f[1].split(',').map(e => { const [n, v] = e.split(':'); return [n, +v / 100]; })) : null;
   return { alpha, form, sfx: (alpha != null ? `_a${a[1]}` : '') + (form ? '_f' + Object.entries(form).map(([n, v]) => `${n}a${Math.round(v * 100)}`).join('_') : '') };
 }
+/** 塗りの役の質感（部品の fin、issue #2134）の、材質の鍵の後ろに付ける分（'|q金属感_粗さ'、%）。無ければ '' */
+const finKey = p => (p.fin ? `|q${Math.round(p.metal * 100)}_${Math.round(p.rough * 100)}` : '');
+const finOfKey = key => { const m = /\|q(\d+)_(\d+)/.exec(key); return m ? [+m[1], +m[2]] : null; };
+const finSfx = key => { const q = finOfKey(key); return q ? `_q${q[0]}_${q[1]}` : ''; };
+/** 質感で分けた分として、近くの形の描画回数の上限に足してよい数 [独自]。銃・バズーカ・体・発光で 4〜5 回を使うので、足さないと主装甲と副装甲を別の質感に
+ *  できない。試合では、材質の値（色・粗さ・金属感）だけが違う部品は 1 つの描きにまとまる（client/src/models.ts XsMulti の progKey） */
+const FIN_EXTRA = 4;
+/** 質感の分を除いた鍵・その組の数 */
+const plainKey = k => k.replace(/\|q\d+_\d+/, ''), plainSize = groups => new Set([...groups.keys()].map(plainKey)).size;
+/** 近くの形の材質の組 groups（鍵 → 部品）を、描画回数の上限 budget に収める：質感だけが違う組（同じ種類・色・透明度）の、いちばん近い 2 つから 1 つに
+ *  まとめる（まとめた組の質感は、頂点の数で平均した値になる）。どれも質感が決まっていて「body」の名の組が無い時は、最初の組を body にする
+ *  （ゲームは体の形を xs_body の名前で探す：client/src/models.ts） */
+function fitFinish(groups, budget) {
+  while (groups.size > budget) {
+    const ks = [...groups.keys()].filter(finOfKey); let best = null;
+    for (let i = 0; i < ks.length; i++) for (let j = i + 1; j < ks.length; j++) {
+      if (plainKey(ks[i]) !== plainKey(ks[j])) continue;
+      const a = finOfKey(ks[i]), b = finOfKey(ks[j]), d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (!best || d < best.d) best = { d, a: ks[i], b: ks[j] };
+    }
+    if (!best) break;
+    groups.get(best.a).push(...groups.get(best.b)); groups.delete(best.b);
+  }
+  if (groups.has('body')) return groups;
+  const first = [...groups.keys()].find(k => /^body\|q\d+_\d+$/.test(k));
+  return first ? new Map([...groups].map(([k, v]) => [k === first ? 'body' : k, v])) : groups;
+}
 function materialClass(p) {
   if (p.kind === 'mesh') return 'skin:' + (MESHES.get(p.mesh)?.texId ?? '');
   if (p.team) return 'team';
   if (isGlow(p)) return 'glow';
-  if (p.metal >= 0.7) return 'metal';
+  if (p.metal >= 0.7 && !p.fin) return 'metal';   // （塗りの質感で金属感を上げた物は body のまま：ゲームの装甲の模様が付く種類を変えない）
   return 'body';
 }
 
@@ -1785,25 +1813,26 @@ function buildGameModel(opt = {}) {
       report.materials.push(mesh.name); report.belts.push(mesh.name);
     }
     // group by material class; glow keeps its own colour per material (emissive can't take vertex colours)
-    const groups = new Map();
+    let groups = new Map();
     for (const pc of pieces) {
       let cls = isBazooka(pc.part) ? 'bazooka' : isGun(pc.part) ? 'gun' : materialClass(pc.part);
       if (cls.startsWith('skin') && !pc.geo.attributes.uv) cls = 'body';
-      const a = alphaKey(pc.part), fa = formAlphaKey(pc.part), key = (cls === 'glow' && level === 0 ? 'glow:' + pc.part.color : cls) + (a ? '|a' + a : '') + (fa ? '|f' + fa : '');   // (see-through parts: a material of their own per opacity, and per opacity in the other forms)
+      const a = alphaKey(pc.part), fa = formAlphaKey(pc.part), key = (cls === 'glow' && level === 0 ? 'glow:' + pc.part.color : cls) + (a ? '|a' + a : '') + (fa ? '|f' + fa : '') + (level === 0 && !cls.startsWith('skin') ? finKey(pc.part) : '');   // (塗りの質感は近くの形だけ分ける。遠くの形は平均の 1 つ、issue #2134)  (see-through parts: a material of their own per opacity, and per opacity in the other forms)
       (groups.get(key) || groups.set(key, []).get(key)).push(pc);
     }
     // stay within the draw-call budget (the belts come on top: a tracked XS may use 5 + 2, gltfrig.ts drawLimit):
     // fold extra glow colours into one, then metal into body
     const budget = GAME_LIMITS.drawCalls;
-    if (level === 0 && groups.size > budget) {
+    if (level === 0 && plainSize(groups) > budget) {
       const glowKeys = [...groups.keys()].filter(k => k.startsWith('glow:') && !k.includes('|a') && !k.includes('|f'));
       const keep = glowKeys.shift();
       for (const k of glowKeys) { groups.get(keep).push(...groups.get(k)); groups.delete(k); }
     }
-    if (level === 0 && groups.size > budget && groups.has('metal')) {
+    if (level === 0 && plainSize(groups) > budget && groups.has('metal')) {
       (groups.get('body') || groups.set('body', []).get('body')).push(...groups.get('metal'));
       groups.delete('metal');
     }
+    if (level === 0) { groups = fitFinish(groups, budget + FIN_EXTRA); if ([...groups.values()].some(l => l.some(pc => pc.part.fin))) report.maxCalls = budget + FIN_EXTRA; }
     for (const [key, list] of groups) {
       const cls = key.split(/[:|]/)[0], { alpha, form: formAlpha, sfx } = alphaOfKey(key);
       const P = [], N = [], C = [], SI = [], SW = [], UV = [], Q = [], R = [], FW = [];   // R：ロマン砲変形の印（unitparts.js p.roman：スロット × 2 + 出るなら 1、0 は印なし）
@@ -1848,7 +1877,7 @@ function buildGameModel(opt = {}) {
       const merged = opt.noMerge ? g : mergeVertices(g, 1e-5);
       const glowColor = cls === 'glow' ? new THREE.Color(list[0].part.color) : null;
       const mat = new THREE.MeshStandardMaterial({
-        name: (cls === 'team' ? 'team_color' : cls === 'glow' ? `glow_${[...groups.keys()].indexOf(key)}` : cls) + sfx,
+        name: (cls === 'team' ? 'team_color' : cls === 'glow' ? `glow_${[...groups.keys()].indexOf(key)}` : cls) + sfx + finSfx(key),
         vertexColors: !skinTex, map: skinTex ?? null, metalness: n ? metal / n : 0.3, roughness: n ? rough / n : 0.5,
         emissive: glowColor || 0x000000, emissiveIntensity: glowColor ? 1 : 0,
         ...(alpha != null ? { transparent: true, opacity: alpha, depthWrite: false } : {}),   // (glTF: alphaMode BLEND; the game's loader makes it see-through)
@@ -1878,7 +1907,7 @@ function buildGameModel(opt = {}) {
     const byCls = new Map(), box = new THREE.Box3();
     for (const p of shieldParts) for (const g of worldGeometries(p)) {
       const geo = g.index ? g.toNonIndexed() : g, pos = geo.attributes.position, nor = geo.attributes.normal;
-      const a = alphaKey(p), cls = (isGlow(p) ? 'glow:' + p.color : p.team ? 'team' : 'body') + (a ? '|a' + a : '');
+      const a = alphaKey(p), cls = (isGlow(p) ? 'glow:' + p.color : p.team ? 'team' : 'body') + (a ? '|a' + a : '') + finKey(p);
       if (!byCls.has(cls)) byCls.set(cls, { P: [], N: [], C: [], metal: 0, rough: 0, n: 0 });
       const o = byCls.get(cls), col = new THREE.Color(p.color);
       for (let i = 0; i < pos.count; i++) {
@@ -1898,7 +1927,7 @@ function buildGameModel(opt = {}) {
       if (o.N.length === o.P.length) g.setAttribute('normal', new THREE.Float32BufferAttribute(o.N, 3)); else g.computeVertexNormals();
       g.setAttribute('color', new THREE.Float32BufferAttribute(o.C, 3));
       g.translate(-c.x, -c.y, -c.z);
-      const [k0, a] = key.split('|a'), alpha = a ? +a / 100 : null, sfx = alpha != null ? `_a${a}` : '';
+      const k0 = key.split('|')[0], a = /\|a(\d+)/.exec(key)?.[1], alpha = a ? +a / 100 : null, sfx = (alpha != null ? `_a${a}` : '') + finSfx(key);
       const glow = k0.startsWith('glow') ? new THREE.Color(k0.slice(5)) : null;
       const mat = new THREE.MeshStandardMaterial({ name: (glow ? 'shield_glow' : k0 === 'team' ? 'team_shield' : 'body_shield') + sfx, vertexColors: !glow, color: glow ?? 0xffffff,
         metalness: o.metal / o.n, roughness: o.rough / o.n, emissive: glow ?? 0x000000, emissiveIntensity: glow ? 1 : 0,
@@ -1941,13 +1970,13 @@ function buildVehicle(kind) {
   const root = new THREE.Group(); root.name = 'ship';
   const groups = new Map();
   for (const pc of pieces) {
-    const cls = materialClass(pc.part), key = cls === 'glow' ? 'glow:' + pc.part.color : cls;
+    const cls = materialClass(pc.part), key = (cls === 'glow' ? 'glow:' + pc.part.color : cls) + finKey(pc.part);
     (groups.get(key) || groups.set(key, []).get(key)).push(pc);
   }
   let tris = 0, gi = 0;
   const mats = [], box = new THREE.Box3();
   for (const [key, list] of groups) {
-    const cls = key.split(':')[0];
+    const cls = key.split(/[:|]/)[0];
     const P = [], N = [], C = [];
     let metal = 0, rough = 0, n = 0;
     for (const pc of list) {
@@ -1966,7 +1995,7 @@ function buildVehicle(kind) {
     g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
     const glowColor = cls === 'glow' ? new THREE.Color(list[0].part.color) : null;
     const mat = new THREE.MeshStandardMaterial({
-      name: cls === 'team' ? 'team_color' : cls === 'glow' ? `glow_${gi++}` : cls, vertexColors: true,
+      name: (cls === 'team' ? 'team_color' : cls === 'glow' ? `glow_${gi++}` : cls) + finSfx(key), vertexColors: true,
       metalness: n ? metal / n : 0.3, roughness: n ? rough / n : 0.5, emissive: glowColor || 0x000000, emissiveIntensity: glowColor ? 1 : 0,
     });
     const mesh = new THREE.Mesh(mergeVertices(g, 1e-5), mat);
@@ -2004,7 +2033,7 @@ function buildVehicle(kind) {
 function weaponGroups(h) {
   const pieces = lodPieces(0), groups = new Map();
   for (const pc of pieces) {
-    const cls = materialClass(pc.part), key = cls === 'glow' ? 'glow:' + pc.part.color + ':' + (pc.part.opacity ?? 1) : cls;
+    const cls = materialClass(pc.part), key = (cls === 'glow' ? 'glow:' + pc.part.color + ':' + (pc.part.opacity ?? 1) : cls) + finKey(pc.part);
     (groups.get(key) || groups.set(key, []).get(key)).push(pc);
   }
   const at = (x, y, z) => [-(x - h[0]) * UNIT_M, (z - h[2]) * UNIT_M, (y - h[1]) * UNIT_M];
@@ -2082,7 +2111,7 @@ function buildWeapon(hand, opt = {}) {
   let tris = 0, gi = 0;
   const mats = [], box = new THREE.Box3(), _p = new THREE.Vector3();
   for (const [key, gr] of groups) {
-    const cls = key.split(':')[0], { list, P, N, C, metal, rough, n } = gr;
+    const cls = key.split(/[:|]/)[0], { list, P, N, C, metal, rough, n } = gr;
     for (let i = 0; i < P.length; i += 3) box.expandByPoint(_p.set(P[i], P[i + 1], P[i + 2]));
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
@@ -2098,7 +2127,7 @@ function buildWeapon(hand, opt = {}) {
     }
     const glowColor = cls === 'glow' ? new THREE.Color(list[0].part.color) : null, op = list[0].part.opacity;
     const mat = new THREE.MeshStandardMaterial({
-      name: cls === 'team' ? 'team_color' : cls === 'glow' ? `glow_${gi++}` : cls, vertexColors: true,
+      name: (cls === 'team' ? 'team_color' : cls === 'glow' ? `glow_${gi++}` : cls) + finSfx(key), vertexColors: true,
       metalness: n ? metal / n : 0.3, roughness: n ? rough / n : 0.5, emissive: glowColor || 0x000000, emissiveIntensity: glowColor ? 1 : 0,
       ...(cls === 'glow' && op != null && op < 1 ? { transparent: true, opacity: op, depthWrite: false } : {}),
     });

@@ -19,7 +19,7 @@ import { FREE_SETS as EYE_SETS } from './parts/free/eyes.js';
 import { FREE_SETS as TIRE_SETS } from './parts/free/tires.js';
 import * as THREE from 'three';
 import { headDims, faceOf } from './xsasm-random.js';
-import { colorOf, roleAlpha, roleAlphaForm, roleOf } from './paint.js';
+import { colorOf, finishOf, roleAlpha, roleAlphaForm, roleOf } from './paint.js';
 import { formWhenCode, ownWhenOf } from './v2-forms.js';
 import { makeSheet } from './xsbody.js';
 
@@ -120,7 +120,9 @@ export function unitParts(doc, { shaped = false } = {}) {
     for (const n of formNs) { const v = roleAlphaForm(pc, paint, n); if (v != null) fa[n] = v; }
     return { ...(a != null ? { alpha: a } : {}), ...(Object.keys(fa).length ? { formAlpha: fa } : {}) };
   };
-  const paintOf = (pc, def) => (team && roleOf(pc) === 'accent' ? { color: '#f2f2f2', team: true, ...alphaOf(pc) } : { color: colorOf(pc, def.cat, paint), ...alphaOf(pc) });
+  // 塗りの役の質感（paint.finish、issue #2134）：決めてある役のブロックだけ、その粗さ・金属感と印 fin を持つ（xsengine.js が質感ごとに材質を分ける）
+  const finOf = (pc, def) => { const f = finishOf(pc, paint, !!(def.free || def.deco)); return f ? { ...f, fin: true } : {}; };
+  const paintOf = (pc, def) => ({ ...(team && roleOf(pc) === 'accent' ? { color: '#f2f2f2', team: true } : { color: colorOf(pc, def.cat, paint) }), ...alphaOf(pc), ...finOf(pc, def) });
   // (doc.headAt：形態の形を書き出す時の頭の置き方。画面は頭の入れ物を形態 1 の所に置いたまま、頭のパーツを形態で動かす（v2.js placeHead）ので、
   // 焼いた形（v2-forms.js bakeForm）で頭蓋が動いても、頭の置き方は形態 1 の物にする：v2.js exportGame0 が渡す)
   const { k, at } = doc.headAt ?? headPlace(items, adj);

@@ -39,7 +39,7 @@ import { KEEP_R, KEEP_MAX, keepCount, paintAt, keepSpheres, markKeep, showKeep, 
 import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, drawBoxOf, cuttersOf, flipNames, tfMatrix, tfFromMatrix, soloGeo } from './partgeo.js';
 import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, hasTrackSet, hasTireSet, setLegsDrive, setWheelsDrive, anyLegsDrive, anyWheelsDrive, driveOf, setDrive, DRIVES, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret, BARREL_OTHER, partOf, pivotOfPart } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
-import { AXIS_GLOW, axisGlowOf, DEFAULT_PAINT, ROLE_LABEL, GLOW_ROLES, colorOf, opacityOf, opacityAt, roleAlphaAt, setFormAlpha, paintFormsUsed, loadPaint, randomPalette, randomVivid, hexToHsl } from './paint.js';
+import { AXIS_GLOW, axisGlowOf, DEFAULT_PAINT, ROLE_LABEL, GLOW_ROLES, colorOf, finishBase, finishOf, setFinish, opacityOf, opacityAt, roleAlphaAt, setFormAlpha, paintFormsUsed, loadPaint, randomPalette, randomVivid, hexToHsl } from './paint.js';
 import { buildHull, hullReach } from './hull.js';
 import { makeSheet } from './xsbody.js';
 import { hull2, pushAngle, bandedOutlines } from './skirtpush.js';
@@ -243,8 +243,9 @@ const MATS = new Map();
 const material = (pc, def) => {
   // 自由な部品（機体エディタの形式）は、塗りではなく自分の色・質感。光るかどうかは名前からも決まる
   const free = !!(def?.free || def?.deco), glow = free ? !!isGlowPart(pc) : !!pc.glow;   // （武器の飾りも、武器の色・質感のまま）
-  const c = free && !pc.role ? pc.color ?? '#c3c9d2' : colorOf(pc, def?.cat ?? '', paint), op = free && !pc.role ? pc.opacity ?? null : opacityOf(pc, paint), k = `${c}|${glow ? 1 : 0}|${op ?? 1}|${free ? `${pc.metal}/${pc.rough}` : ''}`;
-  if (!MATS.has(k)) MATS.set(k, new THREE.MeshStandardMaterial({ color: c, metalness: free ? pc.metal ?? 0.55 : glow ? 0 : 0.45, roughness: free ? pc.rough ?? 0.38 : 0.5, side: THREE.DoubleSide,
+  const c = free && !pc.role ? pc.color ?? '#c3c9d2' : colorOf(pc, def?.cat ?? '', paint), op = free && !pc.role ? pc.opacity ?? null : opacityOf(pc, paint), fin = finishOf(pc, paint, free);   // （fin：塗りの役の質感、issue #2134）
+  const metal = fin ? fin.metal : free ? pc.metal ?? 0.55 : glow ? 0 : 0.45, rough = fin ? fin.rough : free ? pc.rough ?? 0.38 : 0.5, k = `${c}|${glow ? 1 : 0}|${op ?? 1}|${metal}/${rough}`;
+  if (!MATS.has(k)) MATS.set(k, new THREE.MeshStandardMaterial({ color: c, metalness: metal, roughness: rough, side: THREE.DoubleSide,
     ...(glow ? { emissive: c, emissiveIntensity: 0.85 } : {}), ...(op != null ? { transparent: true, opacity: op, depthWrite: false } : {}) }));
   return MATS.get(k);
 };
@@ -1175,8 +1176,8 @@ function forceChanges(ix, base) {
 /** 武器に統合する時（issue 1833）、カタログのパーツのブロック q（元 pc、パーツ d）に今の塗りの色・質感を焼き込む（material と同じ色・透明度・光り方）。
  *  役 keep：統合した武器は自由なパーツなので、塗りの役で塗り直さない（後で機体の塗りを変えても、この色のまま） */
 function bakePaint(q, pc, d) {
-  const op = opacityOf(pc, paint), glow = !!pc.glow;
-  Object.assign(q, { color: colorOf(pc, d.cat ?? '', paint), metal: glow ? 0 : 0.45, rough: 0.5, glow, role: 'keep' });
+  const op = opacityOf(pc, paint), glow = !!pc.glow, fin = finishOf(pc, paint);
+  Object.assign(q, { color: colorOf(pc, d.cat ?? '', paint), metal: glow ? 0 : 0.45, rough: 0.5, ...(fin ?? {}), glow, role: 'keep' });
   if (op != null) q.opacity = op; else delete q.opacity;
 }
 /** 武器に統合した武器 nd（元 src）の、名前で決まる点（形態 1 の銃口・刃の先：xsengine.js weaponPoints の決め方）が、足したブロックで変わる時は、
@@ -3381,6 +3382,8 @@ function applyPaint() {
   showFormNow();
 }
 const ROLE_KEYS = Object.keys(ROLE_LABEL);
+/** 役 r の光沢・金属感（%。光沢は 1 − 粗さ、issue #2134）。決めていない役は、今まで描いてきた値 */
+const finPct = (r, k) => { const v = paint.finish?.[r]?.[k] ?? finishBase(r)[k]; return Math.round((k === 'rough' ? 1 - v : v) * 100); };
 /** 役 r の、今の形態の透明度（%。塗りの alpha・formAlpha は不透明度。形態 2 からは paint.formAlpha、issue #863） */
 const tpOf = r => Math.round((1 - roleAlphaAt(r, paint, formNow)) * 100);
 function showPaint() {
@@ -3388,7 +3391,11 @@ function showPaint() {
   $('#paintAxis').value = axisGlowOf(paint) ?? AXIS_GLOW;   // （AXIS 発動中の発光の色、issue 1533）
   const el = $('#paintBox'), row = r => `<div class="pal"><input type="color" data-role="${r}" value="${paint.pal[r]}"><span>${ROLE_LABEL[r]}</span><label title="「いい感じに塗る」でこの色を変えない"><input type="checkbox" data-lock="${r}" ${paint.lock?.[r] ? 'checked' : ''}>固定</label>`
     // 透明度（issue #746）：0% は不透明、100% は見えない。その役のブロックがみな同じだけ透ける（盾・武器も、ブロックの色の役で選んだ枠の透明度になる）
-    + `<div class="palA"><span title="${formNow > 1 ? `形態 ${formNow} での透明度（形態 1 と同じにすると、形態 1 の値に従う）` : '形態 1 の透明度（ほかの形態も、変えていなければこの値）'}">${formNow > 1 ? `透明度（形態 ${formNow}）` : '透明度'}</span><input type="range" min="0" max="100" step="5" data-alpha="${r}" value="${tpOf(r)}"><b>${tpOf(r)}%</b></div></div>`;
+    + `<div class="palA"><span title="${formNow > 1 ? `形態 ${formNow} での透明度（形態 1 と同じにすると、形態 1 の値に従う）` : '形態 1 の透明度（ほかの形態も、変えていなければこの値）'}">${formNow > 1 ? `透明度（形態 ${formNow}）` : '透明度'}</span><input type="range" min="0" max="100" step="5" data-alpha="${r}" value="${tpOf(r)}"><b>${tpOf(r)}%</b></div>`
+    // 光沢・金属感（issue #2134）：動かした役だけに効く。発光の役は光沢だけ
+    + `<div class="palA"><span title="高いほど、つやが出る。動かすまでは今までの質感のまま（形態で変えることはできない）">光沢</span><input type="range" min="0" max="98" step="1" data-fin="${r}" data-fk="rough" value="${finPct(r, 'rough')}"><b>${finPct(r, 'rough')}%</b></div>`
+    + (GLOW_ROLES.has(r) ? '' : `<div class="palA"><span title="高いほど、金属のように見えて暗くなる。低いほど明るく見える。動かすまでは今までの質感のまま">金属感</span><input type="range" min="0" max="100" step="1" data-fin="${r}" data-fk="metal" value="${finPct(r, 'metal')}"><b>${finPct(r, 'metal')}%</b></div>`)
+    + `<button class="small palF" data-finoff="${r}" ${paint.finish?.[r] ? '' : 'hidden'}>質感を元に戻す</button></div>`;
   // 光らない色・光る色に分けて並べる。追加の色・発光 2〜3 は、パーツエディタでブロックの「色の役」に選んだ所だけに付く
   el.innerHTML = '<div class="hint">光らない色</div>' + ROLE_KEYS.filter(r => !GLOW_ROLES.has(r)).map(row).join('')
     + '<div class="hint">光る色</div>' + ROLE_KEYS.filter(r => GLOW_ROLES.has(r)).map(row).join('')
@@ -3406,6 +3413,12 @@ function showPaint() {
     else { const alpha = { ...(paint.alpha ?? {}) }; if (t > 0) alpha[r] = (100 - t) / 100; else delete alpha[r]; paint.alpha = alpha; }
     i.nextElementSibling.textContent = `${t}%`; applyPaint(); save();
   };
+  for (const i of el.querySelectorAll('[data-fin]')) i.oninput = () => {
+    const r = i.dataset.fin, k = i.dataset.fk, v = +i.value / 100;
+    setFinish(paint, r, k, k === 'rough' ? 1 - v : v);
+    i.nextElementSibling.textContent = `${i.value}%`; el.querySelector(`[data-finoff="${r}"]`).hidden = false; applyPaint(); save();
+  };
+  for (const b of el.querySelectorAll('[data-finoff]')) b.onclick = () => { setFinish(paint, b.dataset.finoff, null, null); applyPaint(); showPaint(); save(); };
   for (const i of el.querySelectorAll('[data-lock]')) i.onchange = () => { paint.lock = { ...paint.lock, [i.dataset.lock]: i.checked }; save(); };
   for (const i of el.querySelectorAll('[data-vivid]')) i.oninput = () => { paint.vivid.colors[+i.dataset.vivid] = i.value; applyPaint(); save(); };
 }
@@ -3961,7 +3974,7 @@ $('#bGame').onclick = async () => {
     box.innerHTML = `<b>${id}.glb を書き出しました</b>（${(u8.length / 1048576).toFixed(1)} MB）<br>`
       + (noCheck ? 'つながり・関節：チェックしていません<br>'
         : `つながり ${r.floating.length ? `✗ 離れている部品 ${r.floating.length} 組` : '✓'} ／ 関節 ${r.loose.length ? `✗ ${r.loose.length} 個の動きで外れる・めり込む` : '✓'}<br>`)
-      + `三角形 ${r.report.tris.map((t, i) => `${t.toLocaleString()} ${ok(t, GAME_LIMIT[i])}`).join(' / ')}（近く・中・遠く）、描画 ${r.report.calls[0]} 回 ${ok(r.report.calls[0], 5)}、骨 ${r.report.bones.length} 本<br>`
+      + `三角形 ${r.report.tris.map((t, i) => `${t.toLocaleString()} ${ok(t, GAME_LIMIT[i])}`).join(' / ')}（近く・中・遠く）、描画 ${r.report.calls[0]} 回 ${ok(r.report.calls[0], r.report.maxCalls ?? 5)}、骨 ${r.report.bones.length} 本<br>`
       + (r.keepTris ? `間引かない面：三角形 ${r.keepTris.toLocaleString()} に印を付けました（運営が三角形を減らす時、ここは動かしません）<br>` : '')
       + `炎の出る噴射口 ${r.report.jets} 個（${r.report.ownJets ? '置いた噴射口' : '部品の噴射口'}）、盾 ${r.report.shield ? `あり（三角形 ${r.report.shield.tris.toLocaleString()}）` : 'なし（ゲームのいつもの盾）'}<br>`
       + (r.purged ? `パージで外れた姿 ${id}_purged.glb も書き出しました（「パージで外れる」の部品 ${purgeCount().items} 個${purgeCount().blocks ? `・ブロック ${purgeCount().blocks} 個` : ''}を除いた姿。ゲームでパージできる機体で、外れた後の姿に使う）<br>` : '')
@@ -4849,7 +4862,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '55d4623';
+const BUILD = '4ff5957';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

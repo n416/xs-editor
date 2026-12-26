@@ -142,6 +142,7 @@
   .pal label { color: var(--dim); font-size: 11px; display: flex; gap: 3px; align-items: center; }
   .palA { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(40px, auto) 1fr 34px; gap: 6px; align-items: center; color: var(--dim); font-size: 11px; margin: -2px 0 2px; }
   .palA input { width: 100%; margin: 0; } .palA b { font-weight: normal; text-align: right; }
+  .palF { grid-column: 1 / -1; justify-self: end; font-size: 11px; } .palF[hidden] { display: none; }
   #note { position: absolute; left: 10px; bottom: 10px; color: var(--dim); font-size: 12px; pointer-events: none; }
   #gizmo { position: absolute; right: 10px; top: 10px; display: flex; gap: 4px; }
   #views { position: absolute; left: 10px; top: 10px; display: flex; flex-wrap: wrap; gap: 4px; max-width: calc(100% - 285px); }   /* 右上の移動・回転・拡大に掛からないよう折り返す（高さは --viewsH、v2.js） */
@@ -539,6 +540,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=55d4623"></script>
+<script type="module" src="./v2.js?v=4ff5957"></script>
 </body>
 </html>
