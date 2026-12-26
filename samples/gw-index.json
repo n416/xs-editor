@@ -11,14 +11,14 @@
   {
    "file": "w_a_aqua_heavy_bazooka",
    "v": "fe25bf84",
-   "name": "エクサス・マリーンのバズーカ（連合）",
+   "name": "エクサス沿岸警備仕様のバズーカ（連合）",
    "shape": "aqua_heavy_bazooka",
    "faction": "a"
   },
   {
    "file": "w_a_aqua_heavy_gun",
    "v": "a50159de",
-   "name": "エクサス・マリーンの銃（連合）",
+   "name": "エクサス沿岸警備仕様の銃（連合）",
    "shape": "aqua_heavy_gun",
    "faction": "a"
   },

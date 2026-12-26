@@ -2061,7 +2061,7 @@ function weaponPoints(h, pts = {}) {
   if (pts?.muzzle) out.muzzle = at(...pts.muzzle);
   else {
     // （「武器の口」の印（mouth: 'muzzle'）のブロックがあれば、名前より先に、その全部の箱の、握りから遠い方の端の面の真ん中（印は長い銃身・軸に付く事があり、
-    //  真ん中では銃口の 2 m 奥になった）。名前で見つけた物は今までどおり箱の真ん中。前は名前だけを見ていて、印しか無い武器（エクサス・マリーンの複合武装ユニット）は銃口の点が無いまま書き出され、弾が銃口から約 4 m 離れた所から出た、issue 2095）
+    //  真ん中では銃口の 2 m 奥になった）。名前で見つけた物は今までどおり箱の真ん中。前は名前だけを見ていて、印しか無い武器（エクサス沿岸警備仕様の複合武装ユニット）は銃口の点が無いまま書き出され、弾が銃口から約 4 m 離れた所から出た、issue 2095）
     const solid = parts.filter(p => p.op === 'add' && !p.blockout), marked = solid.filter(p => p.mouth === 'muzzle');
     const mz = marked.length ? marked : solid.filter(p => /マズル|銃口/.test(p.name)).slice(0, 1);
     if (mz.length) {
