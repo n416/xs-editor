@@ -4142,6 +4142,7 @@ $('#bWeaponGlb').onclick = async () => {
   const shape = ($('#weaponShape').value.trim() || def.wbase || def.shape || '').replace(/[^a-z0-9_]/gi, '').toLowerCase();
   if (!shape) { box.textContent = '形の名前（半角の英数字と _。例 heat_axe）を入れてください。ゲームの武器のデータの「held」と同じ名前'; return; }
   const file = `w_${def.faction === 'a' || def.faction === 'b' ? def.faction : $('#gameId').value[0] === 'b' ? 'b' : 'a'}_${shape}.glb`;   // （陣営は「武器を作る」の陣営、無ければ書き出しの機体の陣営）
+  if (await othersWeapon(def)) { box.textContent = WEAPON_REFUSED; return; }
   box.textContent = '書き出しています…';
   try {
     const r = await exportWeaponGlb(def, shape), p = r.report;
@@ -4153,9 +4154,16 @@ $('#bWeaponGlb').onclick = async () => {
       + `みんなのゲームに入れるのは、作品を「みんなの機体」に投稿して採用された時（運営が tools/sharewpn.ts で取り込む）</span>`;
   } catch (e) { box.textContent = '書き出せませんでした：' + (e?.message ?? e); }
 };
+/** ほかの人の作品の武器か（出どころの記録のどれかが、自分の作品でない）。作者を確かめられない時も、そうだとする */
+async function othersWeapon(def) {
+  for (const id of new Set((def?.by ?? []).flatMap(c => c.map(h => h.m)))) if (await SHARE.originOf(id).catch(() => true)) return true;
+  return false;
+}
+const WEAPON_REFUSED = 'ほかの人の作品から取り込んだ武器は、.glb に書き出せません。';
 /** ふつうの .glb：今の形（立った姿勢）を、骨なしで書き出す */
 $('#bGlb').onclick = async () => {
   if (busy() || glbRefused()) return;
+  if (kept().length && kept().every(it => byId[it.part]?.tab === 'weapon') && await othersWeapon(byId[kept()[0].part])) { $('#gameOut').textContent = WEAPON_REFUSED; return; }
   try {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
     setPose([]); root.updateMatrixWorld(true);
@@ -4751,7 +4759,16 @@ const IMPORT_SAMPLES = ['./samples/wings-import.json'];
 const DECAL_IMG = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/;
 const postText = v => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f<>"'`]/g, '').slice(0, 120)
   : Array.isArray(v) ? v.map(postText) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'img' && typeof x === 'string' && DECAL_IMG.test(x) ? x : postText(x)])) : v;
-const postDoc = () => { const d = postText(structuredClone(unitDoc())); delete d.name; return d; };   // （デカールも載せる：出してよいかは機体の申請の時に、デカールを写した小さな絵で見る [依頼主 2026-12-16「機体申請時に見れるようにすればいいだけでは」]。issue 1751）
+// カタログの武器（★ でない物）は番号だけを送るので、テスターの作品から取り込んだ武器には、だれの作品かの記録だけを添える（形は送らない）。
+// サーバーが元の作者の許可を確かめる（server/central/partperm.ts）[依頼主 2026-12-27「武器も直して」]
+const postDoc = () => {
+  const d = structuredClone(unitDoc()); delete d.name;
+  for (const it of d.items) {
+    const at = byId[it.part], def = byId[at?.src] ?? at;   // （武器の飾りは、元の武器）
+    if (def && !def.user && def.by) d.userParts[`by·${def.id}`] = { name: def.name, ref: def.id, by: structuredClone(def.by) };
+  }
+  return postText(d);
+};   // （デカールも載せる：出してよいかは機体の申請の時に、デカールを写した小さな絵で見る [依頼主 2026-12-16「機体申請時に見れるようにすればいいだけでは」]。issue 1751）
 /** 取り込んだ形（kind 'mesh'）が中身に入る、置いたパーツ（投稿できない物）：[{ i 番号, game ゲームの武器の模型を写した物だけか }]。サーバー（models.ts cleanUnit）も
  *  中身に mesh があれば断る。「武器」のタブの模型そのまま（直していない物）は番号だけを送るので、ここには入らない（issue 1772） */
 const meshItems = () => {
@@ -4866,7 +4883,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '8cc900c';
+const BUILD = 'a9116e8';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -4999,12 +5016,20 @@ for (const [f, id, name] of [['a', 'w·a', '連合の強襲の 1 式（ライフ
 // 自分のモデルとして書き出す武器（ゲームが手に持たせる 1 つの形。samples/w_<陣営>_<形の名前>.json）。def.shape が、ゲームでの形の名前
 // （テスターの作品から取り込んだ武器は samples/w-index.json：tools/sharewpn.ts が足す）
 const W_TAKEN = await fetch('./samples/w-index.json').then(r => (r.ok ? r.json() : []), () => []).catch(() => []);
+// 武器のうち「みんなの機体」の作品から取り込んだ物の、元の作者（samples/w-from.json、tools/weaponfrom.ts が作る）。カタログの武器に出どころとして付ける
+const W_FROM = await fetch('./samples/w-from.json').then(r => (r.ok ? r.json() : {}), () => ({})).catch(() => ({}));
+const fromWork = (id, file) => {
+  const f = W_FROM[file], def = byId[id]; if (!f || !def || def.user) return;
+  const at = { id: f.p, pieces: def.pieces, by: structuredClone(f.by ?? []) };
+  stampFrom(at, f); def.by = at.by;
+};
 for (const file of ['w_a_machine_gun', 'w_b_machine_gun', 'w_a_beam_rifle', 'w_a_beam_rifle_f1', 'w_b_beam_rifle', 'w_a_beam_shotgun', 'w_b_beam_shotgun', 'w_a_charge_rifle', 'w_b_charge_rifle', 'w_a_bazooka', 'w_b_bazooka', 'w_a_sniper_rifle', 'w_b_sniper_rifle', 'w_a_charge_sniper', 'w_b_charge_sniper', 'w_a_beam_sniper', 'w_b_beam_sniper', 'w_a_repair_torch', 'w_b_repair_torch', 'w_a_knife', 'w_b_knife', 'w_a_saber', 'w_b_saber', 'w_a_aqua_beam', 'w_b_aqua_beam', 'w_a_harpoon', 'w_b_harpoon', 'w_a_aqua_charge', 'w_b_aqua_charge', 'w_a_aqua_missile', 'w_b_aqua_missile', 'w_b_heat_axe', ...W_TAKEN]) {
   try {
     const w = await (await fetch(`./samples/${file}.json`)).json();
     // テスターの作品から取り込んだ武器（tools/sharewpn.ts）：作品の武器の自分のパーツ（形態・点のまま）を src に持つ
     if (w.src?.pieces) registerUser({ ...w.src, id: `w·${file.slice(2)}`, name: w.name, cat: WEAPON_CAT, user: false, free: true, half: 'free', tab: 'weapon', hand: w.hand_r, shape: w.shape, faction: w.faction });
     else registerUser({ ...freeDef(`w·${file.slice(2)}`, w.name, w.parts, { tab: 'weapon', from: 'sample' }), cat: WEAPON_CAT, user: false, hand: w.hand_r, shape: w.shape, faction: w.faction });
+    fromWork(`w·${file.slice(2)}`, file);
   } catch (e) { console.warn('weapon', file, e); }
 }
 // ゲームにもうある武器の模型そのまま（issue 1101：samples/gw-index.json、tools/gameweaponparts.ts。上のブロックの形の元が無い物）。
@@ -5015,6 +5040,7 @@ for (const w of (await fetch('./samples/gw-index.json').then(r => (r.ok ? r.json
   if (byId[id]) continue;
   registerUser({ ...freeDef(id, w.name, [{ name: `${w.name}・模型`, kind: 'mesh', mesh: `${GW_PREFIX}${w.file}.${w.v}`, bone: 'fore', color: '#ffffff', metal: 0.4, rough: 0.5, pos: [0, 0, 0] }], { tab: 'weapon', from: 'game' }),
     cat: WEAPON_CAT, user: false, hand: [0, 0, 0], shape: w.shape, faction: w.faction });
+  fromWork(id, w.file);
 }
 // 置き場（IndexedDB）を開く。前の置き場（localStorage）に残っていた機体・パーツは、ここで移る
 const stored = await Store.open();
@@ -5040,7 +5066,7 @@ requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
 // 言語を替える時（ページを読み直す）：今の機体は残してから。作っている途中のパーツ（まだカタログに入っていない）は消えるので聞く（控えがあれば、読み直した後に続きから開ける）
 if (globalThis.XSI18N) XSI18N.leave = () => { persist(); return !items.some(it => it.tmp) || !!work?.has() || confirm('作っている途中のパーツは、まだ保存されていません。言語を替えると、ページを読み直すので消えます。替えますか？'); };
-window.__asm = { aiExtra: () => aiExtra(), place: id => place(byId[id]), midDocAt: (k, n) => midDocAt(k, n), bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null,
+window.__asm = { postDoc: () => postDoc(), aiExtra: () => aiExtra(), place: id => place(byId[id]), midDocAt: (k, n) => midDocAt(k, n), bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null,
   barrelPivot: k => { const c = barrelPivotAt(k); if (!c) return null; root.updateMatrixWorld(true); return c.applyMatrix4(torsoJ.inner.matrixWorld).toArray(); }, barrelMeshes: k => (barrelBoxes(), barrelCache.meshes[k] ?? []) };   // （砲身のつまみ、issue 1903：回る点（世界の座標）と回る部品）
 /** 前のページがパーツエディタの途中で終わっていたら、続きから再開するか尋ねる（issue 2122）。「再開しない」は控えだけを捨てる：直したパーツは
  *  前からカタログに ★ 付きで残っている。Esc で閉じた時は控えを残し、次に開いた時にまた尋ねる */

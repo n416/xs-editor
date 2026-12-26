@@ -1,0 +1,275 @@
+{
+ "w_a_bullpup_gun": {
+  "id": "m_viNvku8ZuyFM",
+  "p": "u·free·49",
+  "title": "支援用マシンガンVer２",
+  "user_id": 1516,
+  "author": "Yjack",
+  "by": [
+   [
+    {
+     "m": "m_AoNgnMIbopQ5",
+     "p": "u·free·26",
+     "u": 2527,
+     "n": "Sharin",
+     "t": "小型マシンガン",
+     "h": "1doxw0k34z3",
+     "ed": 1
+    },
+    {
+     "m": "m_-mTOK3807ZKb",
+     "p": "u·free·49",
+     "u": 1516,
+     "n": "Yjack",
+     "t": "支援用マシンガン",
+     "h": "azqha50vf5",
+     "ed": 1
+    }
+   ]
+  ]
+ },
+ "w_a_cnc_flame": {
+  "id": "m_N1pAWV1zsv18",
+  "p": "u·free·27",
+  "title": "フレイムスロワー",
+  "user_id": 2527,
+  "author": "Sharin"
+ },
+ "w_a_cnc_sg": {
+  "id": "m_AeiigzyDtVD0",
+  "p": "u·free·30",
+  "title": "ショットガン",
+  "user_id": 2527,
+  "author": "Sharin"
+ },
+ "w_a_cnc_smg": {
+  "id": "m_AoNgnMIbopQ5",
+  "p": "u·free·26",
+  "title": "小型マシンガン",
+  "user_id": 2527,
+  "author": "Sharin"
+ },
+ "w_a_compact_beam_rifle": {
+  "id": "m_Q83vudqQ-jlI",
+  "p": "u·free·13",
+  "title": "コンパクトビームライフル",
+  "user_id": 2527,
+  "author": "Sharin"
+ },
+ "w_a_ex_br": {
+  "id": "m_rU-OIhdiBe2Y",
+  "p": "u·free·11",
+  "title": "ビームライフル(エクサス)",
+  "user_id": 6748,
+  "author": "Li-Brasta"
+ },
+ "w_a_large_beam_rifle": {
+  "id": "m_lLgbNFOXaI4C",
+  "p": "u·free·16",
+  "title": "ラージビームライフル",
+  "user_id": 2527,
+  "author": "Sharin"
+ },
+ "w_a_mk2_bl": {
+  "id": "m_8HM1kfYnUoPK",
+  "p": "u·free·5",
+  "title": "メガビームランチャー(エクサスMk-2)",
+  "user_id": 6748,
+  "author": "Li-Brasta"
+ },
+ "w_a_mk2_br": {
+  "id": "m_lA0Io5ajPu0A",
+  "p": "u·free·7",
+  "title": "ビームライフル(エクサスMk-2)",
+  "user_id": 6748,
+  "author": "Li-Brasta"
+ },
+ "w_a_mr_harpoon": {
+  "id": "m_vkcKlmfnHn-K",
+  "p": "u·free·52",
+  "title": "ハープンガン（エクサスM・複合武装）",
+  "user_id": 2779,
+  "author": "アマビコ"
+ },
+ "w_a_mr_prism": {
+  "id": "m_oIMeOK9ugYOc",
+  "p": "u·free·53",
+  "title": "偏光ビームライフル（エクサスM・複合武装）",
+  "user_id": 2779,
+  "author": "アマビコ"
+ },
+ "w_a_mrs_harpoon": {
+  "id": "m_DsI5jBjHXdbT",
+  "p": "u·free·50",
+  "title": "ミサイルポッド（エクサスM・複合武装）",
+  "user_id": 2779,
+  "author": "アマビコ"
+ },
+ "w_a_pt_br": {
+  "id": "m_jBPLMaCLl4P0",
+  "p": "u·free·11",
+  "title": "試作型ビームライフル(プロトエクサス)",
+  "user_id": 6748,
+  "author": "Li-Brasta"
+ },
+ "w_b_anti_ship_rifle": {
+  "id": "m_LhiK0auZdo5_",
+  "p": "u·free·25",
+  "title": "対艦ライフル",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_bazooka": {
+  "id": "m_k7QsaWkl9mY_",
+  "p": "u·free·3",
+  "title": "SGIバズーカ (GIO)",
+  "user_id": 2527,
+  "author": "Sharin"
+ },
+ "w_b_blz_hmg": {
+  "id": "m_0Oa_DRhevMUi",
+  "p": "u·free·15",
+  "title": "ブレイズ用ヘビーマシンガン",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_blz_katana": {
+  "id": "m_T8uIAfgwQS79",
+  "p": "u·free·17",
+  "title": "ブレイズ用ビームカタナ",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_brina_blade": {
+  "id": "m_AFI4JfiGJG1h",
+  "p": "u·free·4",
+  "title": "GIOブリーナ用ブレード",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_gf_blade": {
+  "id": "m_Ra7J5Hi19q1B",
+  "p": "u·free·4",
+  "title": "GIO　グリエ系用ブレード",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_gz3_emg": {
+  "id": "m_laKhQz8BhPCj",
+  "p": "u·free·27",
+  "title": "ギゼⅢエネルギーマシンガン",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強",
+  "by": [
+   [
+    {
+     "m": "m_5Aat8vpc8kcC",
+     "p": "u·free·27",
+     "u": 1076,
+     "n": "ソウル@ごま油最強",
+     "t": "ヴァルキリー用BR・FABR",
+     "h": "1mdm998jq93",
+     "ed": 1
+    }
+   ]
+  ]
+ },
+ "w_b_heat_chopper": {
+  "id": "m_yEQ1f6DRI0Q5",
+  "p": "u·free·7",
+  "title": "ヒートチョッパー (GIO)",
+  "user_id": 2527,
+  "author": "Sharin"
+ },
+ "w_b_heat_slasher": {
+  "id": "m_yFPee8gWoDyv",
+  "p": "u·free·11",
+  "title": "ヒートスラッシャー (GIO)",
+  "user_id": 2527,
+  "author": "Sharin"
+ },
+ "w_b_hjg_blade": {
+  "id": "m_FHRtIbfgzipB",
+  "p": "u·free·17",
+  "title": "GIO高機動型ジェルグッチ用ブレード",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_ifn_blade": {
+  "id": "m_YSOztlDcTnK2",
+  "p": "u·free·4",
+  "title": "GIOイブリース用ブレード",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_jg_beam_rifle": {
+  "id": "m_pdyNey7zXVks",
+  "p": "u·free·15",
+  "title": "ジェルグッチ用ビームライフル",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_large_beam_rifle": {
+  "id": "m_oIV_B8WoJWYb",
+  "p": "u·free·15",
+  "title": "高機動型ジェルグッチ用BR",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_machine_gun": {
+  "id": "m_fww8GkNaGce3",
+  "p": "u·free·23",
+  "title": "120mm突撃砲",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_rapid_beam_rifle": {
+  "id": "m_pdyNey7zXVks",
+  "p": "u·free·15",
+  "title": "ジェルグッチ用ビームライフル",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_rocket380": {
+  "id": "m_sEXxIYoqQstk",
+  "p": "u·free·23",
+  "title": "380mm対艦ロケット砲",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_shotgun": {
+  "id": "m_vo2MyXNmmAh_",
+  "p": "u·free·23",
+  "title": "85式散弾砲",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_smg": {
+  "id": "m_7gksF2yQkk8h",
+  "p": "u·free·22",
+  "title": "MP80",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_vk_br": {
+  "id": "m_5Aat8vpc8kcC",
+  "p": "u·free·27",
+  "title": "ヴァルキリー用BR・FABR",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_vk_pr": {
+  "id": "m_qglAS7f-GrWP",
+  "p": "u·free·25",
+  "title": "試作型プラズマライフル",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ },
+ "w_b_vk_sg": {
+  "id": "m_4Hcve1SOurf5",
+  "p": "u·free·26",
+  "title": "ヴァルキリー用ショットガン",
+  "user_id": 1076,
+  "author": "ソウル@ごま油最強"
+ }
+}

@@ -6,6 +6,7 @@
 //   h：取った時の形の印（shapeMark）、k: 1 ＝ この人は形を変えずに通しただけ（元の作者の鎖がその前にある）、
 //   ed: 1 ＝ 取った後で形を変えた（投稿する時に書く。鎖の最後の手だけ今の形と比べる）、
 //   l: 1 ＝ このブラウザにもう同じ形の物があった所へ後から付けた記録（自分が作った物なら「出どころを外す」で外せる）
+// 形の無い記録（pieces が無く、ref と by だけ）：投稿する時に付ける、カタログの武器の元の作者（v2.js postDoc）。
 // by の無い自分のパーツは、自分で作った物か、この記録ができる前に取った物。
 // 使ってよいかは server/central/partperm.ts が投稿の時に決める。ここは記録と見せ方だけ。
 
@@ -64,7 +65,7 @@ export function stampFrom(def, m, legacy = false) {
 /** 投稿する機体の JSON（写し）の自分のパーツに、取った後で形を変えたかを書く */
 export function markEdited(doc) {
   for (const [id, def] of Object.entries(doc.userParts ?? {})) {
-    const cs = chainsOf(def); if (!cs.length) continue;
+    const cs = chainsOf(def); if (!cs.length || !Array.isArray(def.pieces)) continue;   // （形の無い記録は、直していない武器の物）
     const now = shapeMark(def);
     doc.userParts[id] = { ...def, by: cs.map(c => c.map((h, i) => { const { ed, l, ...rest } = h; return (i < c.length - 1 ? ed : h.h !== now) ? { ...rest, ed: 1 } : rest; })) };
   }
