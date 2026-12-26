@@ -16,6 +16,7 @@ const GAME = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? CENTRAL : 'h
 const GAMES = [GAME, CENTRAL, 'https://play.lagoonport.com', 'https://play.scrapstep.com'].map(u => new URL(u).origin);
 import { LEVELS, PRESETS, permText, markEdited, safeText } from './v2-origin.js';
 import { own as ownName } from './words.js';
+import { paintHits } from './findhits.js';
 const PROVIDER_NAMES = { google: 'Google', discord: 'Discord' };
 // （Ver2 の機体を受け取れない前のサーバーは、unit を読まずにこう答える）
 const OLD_SERVER = /部品は1〜|変更する内容がありません/;
@@ -377,7 +378,13 @@ export function initShare(ctx) {
   }
   box.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => setTab(b.dataset.tab); });
 
+  // 一覧を読んで、探した言葉に当たった機体名・作者名に色を付ける
   async function loadShare(append = false) {
+    const ok = await loadCards(append);
+    paintHits('share', $('#shGrid').querySelectorAll('.card :is(.nm, .au)'), share.q, t => t.toLowerCase());
+    return ok;
+  }
+  async function loadCards(append) {
     const grid = $('#shGrid');
     if (!append) { share.page = 0; grid.innerHTML = ''; }
     $('#shMore').hidden = true;
