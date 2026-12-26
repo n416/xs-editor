@@ -4769,6 +4769,15 @@ const meshProblem = () => {
 const xsRole = () => { const r = $('#gameId').value.replace(/^[ab]_/, ''); return ROLES[r] ? r : ''; };
 /** 武器だけの作品（置いたパーツが手持ちの武器だけ、「武器を作る」）ならその武器の作ったパーツ、違えば null */
 const weaponOnly = () => { const only = kept(); return only.length && only.every(it => byId[it.part]?.tab === 'weapon') ? byId[only[0].part] : null; };
+// from：みんなの機体の作者と題（自分の機体なら null）。入っている自分のパーツに、だれのどの機体から来たかを書いてから開く
+function openFrom(doc, title, from = null) {
+  if (from?.id) doc = { ...doc, lockGlb: String(from.id) };   // （ほかの人の作品：.glb に書き出せない印）
+  if (from) for (const def of Object.values(doc.userParts ?? {})) if (def?.id && Array.isArray(def.pieces)) {
+    const mark = shapeMark(def), had = Object.values(userParts).find(u => !u.by && (u.id === def.id || u.name === def.name) && shapeMark(u) === mark);
+    stampFrom(def, from, !!had);
+  }
+  openDoc(doc, title); note(`「${ownName(title)}」を開きました（このブラウザにはまだ保存していません。「保存」で残せます）`);
+}
 const SHARE = initShare({
   busy, okToLeave, kinds: { ...ROLES, weapon: '武器', ...Object.fromEntries(Object.entries(VEHICLES).map(([k, v]) => [k, v.name])) }, ships: Object.keys(VEHICLES), doc: postDoc, name: () => unitName, thumb: () => unitThumb(),
   // 武器だけの作品（置いたパーツが手持ちの武器だけ、「武器を作る」）は用途「weapon」で出す：みんなの機体の「武器」のタブに並び、
@@ -4816,14 +4825,7 @@ ${conn.text}` };
     const r = await X.reportAsync(id, onStep);
     return { ok: r.ok, text: `${$('#gameId').selectedOptions[0].textContent} として調べました\n${r.conn}\n${r.joint}` };
   },
-  // from：みんなの機体の作者と題（自分の機体なら null）。入っている自分のパーツに、だれのどの機体から来たかを書いてから開く
-  openUnit: (doc, title, from = null) => {
-    if (from?.id) doc = { ...doc, lockGlb: String(from.id) };   // （ほかの人の作品：.glb に書き出せない印）
-    if (from) for (const def of Object.values(doc.userParts ?? {})) if (def?.id && Array.isArray(def.pieces)) {
-      const mark = shapeMark(def), had = Object.values(userParts).find(u => !u.by && (u.id === def.id || u.name === def.name) && shapeMark(u) === mark);
-      stampFrom(def, from, !!had);
-    }
-    openDoc(doc, title); note(`「${ownName(title)}」を開きました（このブラウザにはまだ保存していません。「保存」で残せます）`); },
+  openUnit: openFrom,
   openScene: (parts, title, role, ai, from = null) => { const def = openE1(parts, title, role); if (from?.id) { lockGlb = String(from.id); persist(); } if (from && def) stampFrom(def, from); if (ai) def.ai = ai; if (ai || from) { persistUser(); renderCatalog(); } },
 });
 $('#bShare').onclick = () => { if (!busy()) SHARE.open(); };
@@ -4864,7 +4866,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'a1740f3';
+const BUILD = '8cc900c';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -4931,9 +4933,17 @@ function renderE1(box) {
     el.innerHTML = groups.map(g => `<h3 class="hint">${esc(g.k)}</h3><div class="svcells">${g.list.map(s => `<div class="svcell" data-gu="${d.samples.indexOf(s)}"><div class="nm" title="${esc(s.name)}">${esc(s.name)}</div><div class="hint" title="${esc(s.note)}">${s.note ? esc(s.note) : `部品 ${s.doc.items.length} 個`}</div><div class="bar"><button class="small acc" data-act="unit">機体として開く</button></div></div>`).join('')}</div>`).join('');
     for (const cell of el.querySelectorAll('[data-gu]')) {
       const s = d.samples[+cell.dataset.gu];
-      cell.querySelector('[data-act=unit]').onclick = () => {
-        if (busy() || !okToLeave(`「${s.name}」を開きます`)) return;
-        try { openDoc(structuredClone(s.doc), s.name); $('#saveBox').hidden = true; note(`「${s.name}」を開きました（このブラウザにはまだ保存していません。「保存」で残せます）`); } catch (e) { note('開けません：' + e.message, true); }
+      // （みんなの機体から取り込んだ形（doc.from）は、みんなの機体から開いた時と同じに、作者の記録と .glb に書き出せない印を付ける
+      //  [依頼主 2026-12-27「両方直して」]。作者を確かめられない時は開かない）
+      const btn = cell.querySelector('[data-act=unit]');
+      btn.onclick = async () => {
+        if (busy()) return;
+        btn.disabled = true;
+        try {
+          const from = s.doc.from?.share ? await SHARE.originOf(s.doc.from.share) : null;
+          if (busy() || !okToLeave(`「${s.name}」を開きます`)) return;
+          openFrom(structuredClone(s.doc), s.name, from); $('#saveBox').hidden = true;
+        } catch (e) { note('開けません：' + e.message, true); alert('開けません：' + e.message); } finally { btn.disabled = false; }
       };
     }
   }).catch(() => { const el = gu.querySelector('#svGameUnits'); if (el) el.innerHTML = '<span class="hint">ゲームの形を読めませんでした</span>'; });

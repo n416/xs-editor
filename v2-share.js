@@ -151,7 +151,7 @@ export function initShare(ctx) {
         b.id = 'shPermOpen'; b.title = '自分が投稿した機体のパーツを、ほかの人がどこまで使ってよいか。届いた「使いたい」への返事も';
         if (n) b.appendChild(el('span', 'badge', String(n)));
         b.onclick = () => { if ($('#shPerm').hidden) openPerm(); else $('#shPerm').hidden = true; };
-        a.append(b, el('span', 'hint', share.perms.prefs ? `今：${permText(share.perms.prefs)}` : 'まだ決めていません（決めるまでは「改変していい・使う前に一言ほしい」）'));
+        a.append(b, el('span', 'hint', share.perms.prefs ? `今：${permText(share.perms.prefs)}` : 'まだ決めていません（決めるまでは「見るだけ」）'));
       }
       return;
     }
@@ -654,6 +654,14 @@ export function initShare(ctx) {
       await loadShare();
     },
     active: () => !box.hidden,
+    /** 作品 id の作者（openUnit の from と同じ形。自分の作品なら null）。確かめられない時は投げる */
+    async originOf(id) {
+      let m;
+      try { m = (await central(`/api/models/${id}`)).model; }
+      catch (e) { throw new Error(e.status === 404 ? '元の作品が「みんなの機体」に無いので、作者の許可を確かめられません。' : e.message); }
+      if (typeof m?.user_id !== 'number') throw new Error('作者の許可を確かめられません。');
+      return m.mine ? null : { id: m.id, title: m.title, user_id: m.user_id, author: m.author };
+    },
     central: CENTRAL,
   };
 }
