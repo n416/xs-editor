@@ -53,7 +53,7 @@ export const DEFAULTS = {
   fromBones: null,         // ... imported with bones of its own: their weights are what is not given by hand (not the spheres)
   blend: null,             // a part that bends over a joint (機体エディタ Ver2's bellows, partgeo.js blendOf): { to: bone group, a, b, pivot }
                            //     in the part's frame: at a it is all its own bone's, at b all `to`'s, shared on the way; `to` turns at pivot
-  bendJoint: null,         // 関節で曲げる（機体エディタ Ver2 のブロックの欄、issue 1384）：{ to: 隣の骨の組（'arm' 上腕・'fore' 前腕・'leg' 太もも・'shin' すね・'foot' 足・'torso' 胴・'hips' 腰）, w: 幅 }。
+  bendJoint: null,         // 関節で曲げる（機体エディタ Ver2 のブロックの欄、issue 1384）：{ to: 隣の骨の組（'arm' 上腕・'fore' 前腕・'leg' 太もも・'shin' すね・'foot' 足・'torso' 胴・'hips' 腰・'head' 頭）, w: 幅 }。
                            //     付く骨とその隣の骨の間の関節（書き出しの関節の位置）を中心に、幅 w の間で頂点の重みを付く骨から隣の骨へなめらかに移す（blendOfPiece）。
                            //     隣どうしでない骨の組なら何もしない（硬い部品のまま）
   mid: null,               // ... and the x of its centre line (left and right spheres mirror about it; none = 0)
@@ -697,9 +697,10 @@ function lodPieces(level) {
 
 // A part that bends over a joint (blend): where its root (a) and tip (b) are and where the tip's bone turns (pivot), in
 // editor space, and that bone's name on the part's side. A mirrored copy has them mirrored (they are written for one side).
-// 関節で曲げる（bendJoint、issue 1384）：骨の親子（子 → 親）。この 4 つの関節（ひじ・ひざ・足首・腹）だけ。子の骨が回る点が関節
+// 関節で曲げる（bendJoint、issue 1384）：骨の親子（子 → 親）。この 5 つの関節（ひじ・ひざ・足首・腹・首）だけ。子の骨が回る点が関節
 // (腹：胴（torso）と腰（hips）の間。ゲームの骨に腹の骨は無く、胴が回る点（胴の部品の下の端）がその関節。ポッチャさん 2026-12-07 #色々なツールへの要望「関節で曲げるの項目に腹の関節を追加してほしい」)
-const BEND_PARENT = { forearm: 'arm', shin: 'leg', foot: 'shin', torso: 'hips' };
+// (首：胴（torso）と頭（head）の間。頭が回る点（「首」の部品、無ければ頭の部品の下の端）がその関節。WonD さん 2026-12-31 #色々なツールへの要望「胴～頭（頭～胴）を設定できるように」、issue 2277)
+const BEND_PARENT = { forearm: 'arm', shin: 'leg', foot: 'shin', torso: 'hips', head: 'torso' };
 const BEND_W = 0.12;   // 幅の既定（エディタの長さ。機体の全高はおよそ 3）[独自]
 // 関節で曲げるブロック：付く骨とその隣の骨の間の関節 J（at、書き出しの関節の位置）を中心に、親の関節 → J の向きに幅 w の間で重みを移す。
 // at が無い時（関節の位置を決める途中）は { to } だけ（骨を書き出すかどうかの判断に使う）。隣どうしでない骨なら null
@@ -1845,7 +1846,9 @@ function buildGameModel(opt = {}) {
         const col = cls === 'skin' ? new THREE.Color(0xffffff) : new THREE.Color(pc.part.color), bi = boneIndex[pc.orb] ?? boneIndex[pc.bone] ?? boneIndex[GAME_BONES.find(([b]) => b === pc.bone)?.[1]] ?? boneIndex.hips;   // （骨を作らなかった時は親の骨、issue 1990）
         const uv = cls === 'skin' ? pc.geo.attributes.uv : null;
         const si = pc.part.rig ? pc.geo.attributes.skinIndex : null, sw = si ? pc.geo.attributes.skinWeight : null;
-        const bl = !si && pc.orb == null ? blendOfPiece(pc, at) : null, bt = bl?.A ? boneIndex[bl.to] : undefined, bw = bt !== undefined ? blendWeights(pc, bl) : null;   // a part bending over a joint
+        // (首の組は近くの形だけ曲げる：中・遠くの形で胴のブロックの上の端が頭の骨に付くと、ゲームが「頭はある」と数え、落ちた頭を戻さない（client/src/farhead.ts hasHead）、issue 2277)
+        const neckFar = level > 0 && !pc.part.blend && pc.part.bendJoint && (pc.bone === 'head' || pc.part.bendJoint.to === 'head');
+        const bl = !si && pc.orb == null && !neckFar ? blendOfPiece(pc, at) : null, bt = bl?.A ? boneIndex[bl.to] : undefined, bw = bt !== undefined ? blendWeights(pc, bl) : null;   // a part bending over a joint
         const map = si ? IMPORT_BONES.map(n => boneIndex[n] ?? (n.startsWith('foot_') ? boneIndex['shin_' + n.slice(-1)] : undefined) ?? boneIndex.torso) : null;   // (an ankle not exported: the shin)
         const tq = (cls === 'body' || cls === 'team' || cls === 'metal') && !si ? texFrame(pc.geo) ?? [0, 0, 0, 1] : [0, 0, 0, 1];
         const rc = pc.part.roman | 0, fw = pc.part.formw | 0;

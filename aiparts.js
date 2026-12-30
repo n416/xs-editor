@@ -17,7 +17,7 @@ const MOVES = { forms: null, joint: null, jt: null };
 export const AI_MOVE_KEYS = Object.keys(MOVES);
 const FIELDS = { ...DEFAULTS, ...SHAPES, ...MOVES };
 const KINDS = ['extrude', 'lathe', 'loft', 'bellows', 'hull'];
-const BEND_TO = ['torso', 'hips', 'arm', 'fore', 'leg', 'shin', 'foot'];
+const BEND_TO = ['torso', 'hips', 'arm', 'fore', 'leg', 'shin', 'foot', 'head'];
 
 // The AI's answer, as pasted: the JSON may sit in a code block or between sentences, come in two messages
 // (「続き」), be cut off, or carry what chat AIs like to add: comments, trailing commas, curly quotes, True/None.
