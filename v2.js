@@ -1217,12 +1217,13 @@ function mergePicked({ force = false, finish = null } = {}) {
   const toWeapon = wix.length === 1, follow = force || toWeapon;
   // 基準：ふだんは今選んでいるパーツ。1 番目に合わせる時は、1 番目に選んだパーツ（picked は選んだ順）。武器に統合する時は武器
   const base = toWeapon ? wix[0] : force ? ix[0] : ix.includes(selected) ? selected : ix[0];
-  // 役目のある部品（噴射口・盾・武器の点・ラック・効果）は 1 つずつのまま
+  // 役目のある部品（噴射口・盾・武器の点・ラック・効果）は 1 つずつのまま。武器の飾り（見た目だけの武器）は、武器に統合する時・「武器にする」時は混ぜられる
+  // （Wijick さん 2026-12-31 #モデラーだけ：飾りで置いたバズーカが「役目のある部品」と断られ、武器にできなかった）
   for (const i of ix) {
     const it = items[i], d = byId[it.part];
     if (isJet(it)) return no(`${labelOf(it)} は噴射口（役目のある部品は統合できません）`);
     if (it.bone === 'shield') return no(`${labelOf(it)} は盾（役目のある部品は統合できません）`);
-    if (isFx(it) || isStow(it) || d.deco) return no(`${labelOf(it)} は役目のある部品（統合できません）`);
+    if (isFx(it) || isStow(it) || (d.deco && !toWeapon)) return no(`${labelOf(it)} は役目のある部品（統合できません）`);
     if (i === base && toWeapon) { if (it.joint || it.jt) return no(`${labelOf(it)} はジョイントにつながっている`); continue; }   // （武器のブロックは移さない）
     // （武器に統合する時は、銃の部品の名前（「マズル」など）のブロックを持つ自由なパーツも足せる：銃口などの点は元の武器の物のまま、keepWeaponPoints）
     if (d.wpts?.length || d.tab === 'weapon' || (!toWeapon && d.free && d.pieces.some(pc => !pc.blockout && isHeldPart(pc)))) return no(`${labelOf(it)} は武器の点を持つ部品（統合できません）`);
@@ -1263,7 +1264,8 @@ function mergePicked({ force = false, finish = null } = {}) {
         last = { P: h.P, Pm: h.P };
         const a = into(h.P, i), m = h.Pm === h.P ? a : into(h.Pm, i);
         got = movedPieces(pc, a.H, !!d.free, m.H, toWeapon);
-        if (typeof got !== 'string') got.forEach((q, n) => { q.bone = (n ? m : a).f.bone; if (toWeapon && !d.free) bakePaint(q, pc, d); });
+        if (d.deco && typeof got !== 'string') for (const q of got) { delete q.pivot; delete q.gun; delete q.noHeight; if (!q.glow) delete q.noHit; }   // （飾りの印を外す：ふつうの武器のブロックに戻す）
+        if (typeof got !== 'string') got.forEach((q, n) => { q.bone = (n ? m : a).f.bone; if (toWeapon && !d.free && !(d.deco && (pc.role ?? 'keep') === 'keep')) bakePaint(q, pc, d); });
       } else got = movedPieces(pc, H, !!d.free);
       if (typeof got === 'string') return no(`${labelOf(items[i])} に${got}がある`);
       if (grouped) for (const q of got) q.cg = q.cg == null ? String(k) : `${k}.${q.cg}`;
@@ -4946,7 +4948,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '7637941';
+const BUILD = '1e3cd30';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
