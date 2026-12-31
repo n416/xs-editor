@@ -20,6 +20,17 @@ import { profileEditor, symOk, symTwin, symInsert, symRemove, mirrorRight } from
 import { FORM_DELAY_MAX, FORM_MAX, formDelayOf, formOf, setForm, ownWhenHtml, wireOwnWhen, setOwnWhen, FORM_WHEN } from './v2-forms.js';
 import { JOINT_KIND, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointCycle, makeJoint, clampJoint, jointValue, setJointType, syncBlockJoints, makeAxisMark, makeJointLinks, jointRowMarks } from './v2-joints.js';
 
+/** 「見せ方 ▾」の選びをブラウザに覚える・読む（issue 2302、とりさん 2026-12-31「削る箱」の多いパーツを開くたびに消す手間）。置き場は xsv2.<名前>、見た目だけで作品には入らない。
+ *  覚えた値が無い・読めない時は first（初めの値）。of を渡すと、その中に無い値も初めの値にする */
+export const recallShow = (key, first, of) => {
+  let v = null;
+  try { v = localStorage.getItem('xsv2.' + key); } catch { /* storage blocked */ }
+  if (typeof first === 'boolean') return v === '1' || (v !== '0' && first);
+  return of.includes(v) ? v : first;
+};
+export const keepShow = (key, v) => { try { localStorage.setItem('xsv2.' + key, typeof v === 'boolean' ? (v ? '1' : '0') : v); } catch { /* storage blocked */ } return v; };
+const OTHERS = [['faint', '薄く'], ['hide', '隠す'], ['show', 'そのまま']];   // ほかのパーツの見せ方
+
 /** 「武器の口」（issue #144）：その武器の弾・ビームが、このブロックの真ん中から出る（ゲーム用に書き出した形で。xsengine.js MOUTH_NODE）。武器の種類と強さは機体の種別で決まる */
 export const MOUTH_CHOICES = { '': 'なし（名前に「銃口」「ビームの口」があればそこ）', muzzle: '手に持つ武器の銃口', arm: '腕の武器の口（ビーム・腕の銃）', head: '頭の機関砲の口', chest: '胸の武器の口', belly: '腹の武器の口', shoulder: '肩の砲・ロケットの口', back: 'ミサイルの発射口（背中・肩当て）', shield: '盾の武器の口', leg: '脚の武器の口（左右）', anchor: 'ハンドアンカー・ヒート・ウィップを出す口（左右。右から出す）' };
 const mouthRow = pc => `<div class="row"><label>武器の口</label><select id="peMouth">${Object.entries(MOUTH_CHOICES).map(([k, v]) => `<option value="${k}" ${(pc.mouth ?? '') === k ? 'selected' : ''}>${v}</option>`).join('')}</select><button id="peFire" class="small" title="選んだ口から、試しにビームを撃って見せる（このブロックの真ん中から機体の前へ）">試し撃ち</button></div>
@@ -943,7 +954,7 @@ export function initPartEdit(ctx) {
     // 3D の上の 1 段目（v2.html の #views。依頼主 2026-12-18 の見た目の案）：「パーツに寄る」は視点の隣、ほかのパーツ・引くブロック・あたりは「見せ方 ▾」の中。
     // 2 段目（#peTools）は形を直す道具だけ：直し方・軸・回す中心
     $('#peViewSlot').innerHTML = `<button class="small" id="peFrame" title="パーツが画面いっぱいに入るよう視点を寄せる（F）">パーツに寄る</button>`;
-    $('#peShowSlot').innerHTML = `<div class="h">ほかのパーツ</div><div class="row">${[['faint', '薄く'], ['hide', '隠す'], ['show', 'そのまま']].map(([k, t]) => `<button data-others="${k}" class="small ${st.others === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+    $('#peShowSlot').innerHTML = `<div class="h">ほかのパーツ</div><div class="row">${OTHERS.map(([k, t]) => `<button data-others="${k}" class="small ${st.others === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <button id="peSubs" class="small tog ${st.showSubs ? 'on' : ''}" title="引くブロックを、赤く薄い形で見せる">引くブロックを見せる</button>
       ${nBlk ? `<button id="peBlk" class="small tog ${st.showBlock ? 'on' : ''}" title="あたり（下書きのブロック。書き出す形には入らない）を見せる">あたりを見せる</button><button id="peBlkDel" class="small" title="あたり（下書き）のブロックを、ぜんぶ消す（装甲を付け終わったら）">あたりを消す（${nBlk} 個）</button>` : ''}`;
     E.tools.innerHTML = `
@@ -956,14 +967,14 @@ export function initPartEdit(ctx) {
       ${st.mode === 'block' ? `<div class="g"><span>軸</span>${[['world', '世界', '左右・上下・前後の軸で動かす・回す・拡大する'], ['part', 'パーツ', '選んだブロックの向きの軸で動かす・回す・拡大する']].map(([k, t, tip]) => `<button data-axis="${k}" class="${axis === k ? 'on' : ''}" title="つまみの軸：${tip}（X で切り替え）">${t}</button>`).join('')}</div>` : ''}
       ${pc ? `<div class="g"><span>回す中心</span><button data-pivot="center" class="${pivotMode === 'center' ? 'on' : ''}" title="形（選んだ角・辺・面）の真ん中のまわりに回す・拡大する">真ん中</button><button data-pivot="point" class="${pivotMode === 'point' ? 'on' : ''}" title="置いた点（桃色の印）のまわりに回す・拡大する">点</button><button id="pePivotPut" class="${st.placing ? 'on' : ''}" title="押してから形の上を押すと、そこに点を置く（角・形の真ん中の近くなら吸い付く）">点を置く</button>${st.mode !== 'block' ? '<button id="pePivotSel" title="選んでいる角・辺・面の真ん中に点を置く">選んだ所を点に</button>' : ''}</div>` : ''}`;
     $('#peFrame').onclick = frame;
-    for (const el of document.querySelectorAll('#peShowSlot [data-others]')) el.onclick = () => { st.others = el.dataset.others; refresh(); };
+    for (const el of document.querySelectorAll('#peShowSlot [data-others]')) el.onclick = () => { st.others = keepShow('others', el.dataset.others); refresh(); };
     for (const el of E.tools.querySelectorAll('[data-axis]')) el.onclick = () => setAxis(el.dataset.axis);
     for (const el of E.tools.querySelectorAll('[data-pivot]')) el.onclick = () => setPivot(el.dataset.pivot);
     if ($('#pePivotPut')) $('#pePivotPut').onclick = () => { st.placing = !st.placing; ctx.note(st.placing ? '形の上を押すと、そこに回す中心の点を置きます（角の近くなら角に吸い付く。Esc でやめる）' : '点を置くのをやめました'); renderTools(); };
     if ($('#pePivotSel')) $('#pePivotSel').onclick = () => { if (!st.selC) { ctx.note('先に角・辺・面を選んでください', true); return; } st.pivot = st.selC.clone(); pivotMode = 'point'; st.placing = false; ctx.note('回す中心：選んだ所の真ん中に点を置きました'); refresh(false); };
-    $('#peSubs').onclick = () => { st.showSubs = !st.showSubs; refresh(); };
+    $('#peSubs').onclick = () => { st.showSubs = keepShow('subs', !st.showSubs); refresh(); };
     if ($('#peBlk')) {
-      $('#peBlk').onclick = () => { st.showBlock = !st.showBlock; refresh(); };
+      $('#peBlk').onclick = () => { st.showBlock = keepShow('blockout', !st.showBlock); refresh(); };
       $('#peBlkDel').onclick = () => {
         const keep = st.def.pieces.filter(p => !p.blockout);
         if (!keep.some(p => !isSub(p))) { ctx.note('あたりを消すと、足すブロックが 1 個も残りません。先に装甲のブロックを付けてください', true); return; }
@@ -2021,7 +2032,7 @@ export function initPartEdit(ctx) {
     for (const pc of def.pieces) { if (pc.pos && pc.pos.some(v => v)) { if (kindOf(pc) === 'hull') pc.planes = movePlanes(pc.planes, pc.pos).map(p => p.map(r5)); else if (pc.tf) pc.tf.p = pc.tf.p.map((v, k) => r5(v + pc.pos[k])); } pc.pos = [0, 0, 0]; }
     const seen = new Set();
     for (const pc of def.pieces) { let n = pc.name; for (let k = 2; seen.has(n); k++) n = `${pc.name} ${k}`; pc.name = n; seen.add(n); }
-    st = { def, replaced, isNew, sel: 0, mode: 'block', corner: -1, edge: -1, face: -1, more: [], blocks: [], handles: [], helper: null, ghosts: new Map(), others: 'faint', showSubs: true, showBlock: true, sym: true, profSym: false, snap: true, face2d: 'front',
+    st = { def, replaced, isNew, sel: 0, mode: 'block', corner: -1, edge: -1, face: -1, more: [], blocks: [], handles: [], helper: null, ghosts: new Map(), others: recallShow('others', 'faint', OTHERS.map(([k]) => k)), showSubs: recallShow('subs', true), showBlock: recallShow('blockout', true), sym: true, profSym: false, snap: true, face2d: 'front',
       hist: [], hpos: -1, cam: { pos: camera.position.clone(), target: orbit.target.clone() } };
     st.backup = structuredClone({ name: def.name, pieces: def.pieces });
     st.hist.push({ s: snapshot(), sel: 0 }); st.hpos = 0;

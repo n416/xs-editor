@@ -27,7 +27,7 @@ import { AI_SHAPE_KEYS, AI_MOVE_KEYS, engineParts, settleJoints, settledParts, u
 import { initShare, errWhere } from './v2-share.js';
 import { stampFrom, joinOrigins, setOrigins, makersOf, originLines, isLegacy, safeText, shapeMark } from './v2-origin.js';   // 自分のパーツの出どころ
 import { PART_RECIPES, keptPieces, recipeText, canAsk, SLOT_WORD, HEAD_WHOLE, headWholeText } from './airecipes.js';
-import { initPartEdit, cornersOf, planesOf } from './v2-partedit.js';
+import { initPartEdit, cornersOf, planesOf, recallShow, keepShow } from './v2-partedit.js';
 import { workKeep } from './v2-work.js';
 import { makeWeaponBench } from './v2-weapon.js';
 import { FONTS as DECAL_FONTS, DECAL_MAX, DECAL_BYTES, DECAL_TEXT_MAX, newText as newDecalText, readImage as readDecalImage, decalLoad, holderOfHit, spotOf, buildDecals, clearDecals, hideDecals, mergeDecals, GAME_DECAL_MAX, gameDecals } from './v2-decal.js';
@@ -820,16 +820,18 @@ function rebuild() {
 }
 
 // ---- パージ後を見る（issue #745）：「パージで外れる」の印（item.purge）を付けた部品を隠す。見た目だけ（保存・書き出す形は変わらない）。パーツエディタの間は隠さない ----
-let showPurged = false;
+let showPurged = recallShow('purged', false);   // （この 3 つの選びも、輪郭線・影と同じくブラウザに覚える、issue 2302）
 // 撃ち切り後を見る（issue #795）：「ロマン砲変形」の印（item.roman）の、撃ち切ると外れる部品を隠し、撃ち切ると出る部品だけを出す。印の無い時は全部を出す
 // （出る部品も、ふだんは見えて置き直せる）。見た目だけ
-let showRoman = false;
+let showRoman = recallShow('roman', false);
 // 発動後を見る（issue 1546）：「特殊システムの発動で外れる」の印（item.sysPurge・ブロックの pc.sysPurge）の部品を隠す。見た目だけ
-let showSysOff = false;
+let showSysOff = recallShow('sysoff', false);
+$('#bPurged').classList.toggle('on', showPurged); $('#bRoman').classList.toggle('on', showRoman); $('#bSysOff').classList.toggle('on', showSysOff);
 function applyPurgeView() {
-  const hide = it => !PE.active() && ((showPurged && it?.purge) || (showRoman && it?.roman?.m === 'd') || (showSysOff && it?.sysPurge && !it?.roman));
+  if (PE.active()) return;   // （パーツエディタの間は触らない：見せる・隠すは dimOthers が決める。前は組み直すたびに全部を見せ、「ほかのパーツ 隠す」が開いた時に効かなかった、issue 2302）
+  const hide = it => (showPurged && it?.purge) || (showRoman && it?.roman?.m === 'd') || (showSysOff && it?.sysPurge && !it?.roman);
   // （パーツエディタで「パージで外れる」を付けたブロック pc.purge も隠す。ポッチャさん 2026-11-20「パーツエディタの方でも、パージする設定ほしい」）
-  const off = showPurged && !PE.active(), sysOff = showSysOff && !PE.active();
+  const off = showPurged, sysOff = showSysOff;
   groups.forEach((g, i) => {
     const v = !hide(items[i]); g.visible = v;
     for (const e of g.userData.extra.values()) e.visible = v;
@@ -839,7 +841,7 @@ function applyPurgeView() {
 /** パージで外れる物の数：置いたパーツ（item.purge）と、それ以外のパーツの中のブロック（pc.purge） */
 const purgeCount = () => { const ks = kept(); return { items: ks.filter(it => it.purge).length, blocks: ks.filter(it => !it.purge).reduce((n, it) => n + (byId[it.part]?.pieces ?? []).filter(pc => pc.purge).length, 0) }; };
 $('#bRoman').onclick = () => {
-  showRoman = !showRoman; $('#bRoman').classList.toggle('on', showRoman); applyPurgeView();
+  showRoman = keepShow('roman', !showRoman); $('#bRoman').classList.toggle('on', showRoman); applyPurgeView();
   if (showRoman) { const ms = kept().filter(it => it.roman), d = ms.filter(it => it.roman.m === 'd').length; note(ms.length ? `武器を撃ち切った後の姿（外れる部品 ${d} 個を隠し、出る部品 ${ms.length - d} 個を出しています。どのスロットも撃ち切った姿）。もう一度押すと戻る` : '「ロマン砲変形」の印を付けた部品がありません（部品を選んで、右の欄の「ロマン砲変形」で付ける）', !ms.length); }
 };
 /** 特殊システムの発動で外れる物の数：置いたパーツ（item.sysPurge。ロマン砲変形の印のある物はそちら）と、それ以外のパーツの中のブロック（pc.sysPurge） */
@@ -853,11 +855,11 @@ function sysPurgeWarn() {
 }
 $('#gameId').addEventListener('change', () => sysPurgeWarn());   // （種別を替えた時も注意を出し直す）
 $('#bSysOff').onclick = () => {
-  showSysOff = !showSysOff; $('#bSysOff').classList.toggle('on', showSysOff); applyPurgeView();
+  showSysOff = keepShow('sysoff', !showSysOff); $('#bSysOff').classList.toggle('on', showSysOff); applyPurgeView();
   if (showSysOff) { const c = sysPurgeCount(), n = c.items + c.blocks; note(n ? `特殊システムを発動した後の姿（外れる部品 ${c.items} 個${c.blocks ? `・パーツの中のブロック ${c.blocks} 個` : ''}を隠しています）。もう一度押すと戻る` : '「特殊システムの発動で外れる」の印を付けた部品がありません（部品を選んで、右の欄のチェックで付ける。パーツエディタではブロックごとに付けられる）'); }
 };
 $('#bPurged').onclick = () => {
-  showPurged = !showPurged; $('#bPurged').classList.toggle('on', showPurged); applyPurgeView();
+  showPurged = keepShow('purged', !showPurged); $('#bPurged').classList.toggle('on', showPurged); applyPurgeView();
   if (showPurged) { const c = purgeCount(), n = c.items + c.blocks; note(n ? `パージで外れた後の姿（外れる部品 ${c.items} 個${c.blocks ? `・パーツの中のブロック ${c.blocks} 個` : ''}を隠しています）。もう一度押すと戻る` : '「パージで外れる」の印を付けた部品がありません（部品を選んで、右の欄のチェックで付ける。パーツの中のブロックだけなら、パーツエディタの「ゲーム用」で）', !n); }
 };
 /**
@@ -4276,8 +4278,12 @@ function unitThumb() {
   resize(); setView('threeq'); camera.position.lerp(orbit.target, 0.1); camera.updateMatrixWorld();
   showForms(formRoots(), 1, 1, 1, formMat); placeItemForms(null);   // （小さな絵は形態 1）
   flamesHidden = true; flameTick(0);   // （炎の見本は写さない）
+  // （「見せ方」のパージ後・撃ち切り後・発動後で隠した部品も写す：選びを次に開いた時も残すので、押したままでも投稿・保存の絵から部品が消えないように。issue 2302）
+  const cut = [showPurged, showRoman, showSysOff], whole = cut.some(Boolean) && !PE.active();
+  if (whole) { showPurged = showRoman = showSysOff = false; applyPurgeView(); }
   // （デカールは小さな絵にも写す：申請を見る人が絵で見る。issue 1751）
   renderer.render(scene, camera);
+  if (whole) { [showPurged, showRoman, showSysOff] = cut; applyPurgeView(); }
   flamesHidden = false;
   showFormNow();
   const cv = document.createElement('canvas'), src = renderer.domElement, side = Math.min(src.width, src.height);
@@ -4951,7 +4957,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'a34c8f8';
+const BUILD = 'c114a56';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
