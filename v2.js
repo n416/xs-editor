@@ -1197,8 +1197,9 @@ function keepWeaponPoints(nd, src) {
   if (p1.muzzle || p1.tip) { pts[1] = p1; nd.wpts = pts; }
 }
 /** 選んでいるもの（2 つ以上）を 1 つの自分のパーツに統合する。統合できた時は新しいパーツ、できなかった時は null（理由は note に 1 行）。
+ *  finish(nd, it)：形が変わっていないのを確かめた後、残す前に、統合したパーツ nd と置いたパーツ it に手を入れる（「武器にする」toWeaponPicked）
  *  force：1 番目に選んだパーツに合わせて統合する（issue 1488）。できなかった時、1 番目に合わせれば統合できる理由なら mergePicked.forceable が true */
-function mergePicked({ force = false } = {}) {
+function mergePicked({ force = false, finish = null } = {}) {
   mergePicked.forceable = false; mergePicked.why = '';
   if (PE.active()) return null;
   syncPicked();
@@ -1287,8 +1288,68 @@ function mergePicked({ force = false } = {}) {
     return force ? no('1 番目に合わせても、まとめると今の場所から形がずれてしまう（左右に分かれるブロックなど）')
       : no('まとめると形か色が変わってしまう（骨・塗りの部位の違う物が混ざっているかもしれません）', true);
   }
+  if (finish) { finish(nd, it); selected = items.indexOf(it); picked = [selected]; rebuild(); }
   keepUser(nd); attachGizmo(); renderList(); fillFields(); save();
   note(`${ix.length} 個を 1 つの自分のパーツ「${nd.name}」（ブロック ${pieces.length} 個）に統合しました${toWeapon ? `（武器「${baseName}」に。カタログのパーツの色は今の塗りの色のまま）` : force ? `（1 番目の「${baseName}」に合わせた）` : ''}（元に戻すで元の並びへ）`);
+  return nd;
+}
+// ---- 武器にする（Wijick さん 2026-12-31 #モデラーだけ「折角バズ作ったのになぜか武器判定がなくて武器に投稿できない」、依頼主 2026-12-31「作って」; 作り 独自）：
+// 「手持ちの武器」の印（def.tab = 'weapon'）は「新しい武器を作る」か元からある武器を直した物にしか付かず、ふつうのパーツで作った銃は後から武器にできなかった。
+// 選んだ置いたパーツ（1 つから）を、仮の武器（小さな箱 1 つ）へ「武器に統合」して（形・色はそのまま、issue 1833 と同じ道）、仮の箱を外し、握りと向きを決める
+/** 銃口・刃の先（無ければ前 +z に長い形の前）が下（−y：腕を下ろした姿勢の銃の向き）を向く回転。そのままでよければ null */
+function weaponTurn(pieces) {
+  const boxOf = list => { const b = new THREE.Box3(); for (const pc of list) b.union(new THREE.Box3().setFromBufferAttribute(soloGeo(pc).attributes.position)); return b; };
+  const solid = pieces.filter(pc => !isSub(pc) && !pc.blockout), all = boxOf(solid), size = all.getSize(new THREE.Vector3());
+  const front = boxOf(solid.filter(pc => /マズル|銃口|刃先|先端/.test(pc.name ?? '')));
+  const d = front.isEmpty() ? new THREE.Vector3(0, 0, size.z > Math.max(size.x, size.y) ? 1 : 0) : front.getCenter(new THREE.Vector3()).sub(all.getCenter(new THREE.Vector3()));
+  const [ax, ay, az] = d.toArray().map(Math.abs);
+  if (Math.max(ax, ay, az) < 1e-6 || (ay >= ax && ay >= az && d.y < 0)) return null;
+  const X = a => new THREE.Matrix4().makeRotationX(a), Y = a => new THREE.Matrix4().makeRotationY(a);
+  if (ay >= ax && ay >= az) return X(Math.PI);
+  return X(Math.PI / 2).multiply(Y(az >= ax ? (d.z > 0 ? 0 : Math.PI) : d.x > 0 ? -Math.PI / 2 : Math.PI / 2));   // （前 +z へ向けてから、前を下へ・上を前へ倒す）
+}
+/** 「武器にする」のボタン：選んだ置いたパーツを 1 つの手持ちの武器にして、右手に持たせる。できた時は新しい武器、できなかった時は null（理由は note に 1 行） */
+function toWeaponPicked() {
+  if (busy()) return null;
+  syncPicked();
+  const ix = picked.filter(i => items[i] && !items[i].tmp), no = why => { note(`武器にできませんでした：${why}`, true); return null; };
+  if (!ix.length) return no('置いたパーツを選んでください');
+  if (ix.some(i => byId[items[i].part]?.tab === 'weapon')) return no('もう武器のパーツが入っている（武器にほかのパーツを足す時は「1 つに統合」）');
+  const was = items, h = handNow() ?? [-0.59, 1.6, 0], name = items[ix[0]].name ?? byId[items[ix[0]].part]?.name ?? '武器';
+  // 仮の武器：右手の中心の小さな箱（ブロックの骨は右の前腕）
+  const seed = { ...freeDef(freeId(), '武器', [{ name: '握り', pts: [[-0.01, -0.01], [0.01, -0.01], [0.01, 0.01], [-0.01, 0.01]], depth: 0.02, bone: 'forearm_r', pos: h, color: '#808080' }], { tab: 'weapon', from: 'new' }), cat: WEAPON_CAT, hand: h.map(v => round(v, 4)) };
+  registerUser(seed);
+  items = [...items, { part: seed.id, mov: [0, 0, 0], rot: [0, 0, 0], scal: [1, 1, 1] }];
+  picked = [...ix, items.length - 1]; selected = ix[0];
+  let turned = false, swapped = false, nd = null;
+  try {
+    rebuild();
+    nd = mergePicked({ finish: (d, it) => {
+      let list = d.pieces.slice(seed.pieces.length);   // （武器のブロックが先に並ぶので、仮の箱は先頭）
+      const T = weaponTurn(list), moved = T && list.map(pc => movedPieces(pc, T, true, T, true));
+      if (moved?.every(Array.isArray)) { list = moved.flat(); turned = true; }
+      d.name = name;
+      // 握り：「握り」「グリップ」「柄」のブロックの真ん中、無ければ形の真ん中（後は「武器を作る」の点「握り」で動かす）
+      const box = new THREE.Box3(), grip = list.filter(pc => !isSub(pc) && /握り|グリップ|柄/.test(pc.name ?? ''));
+      for (const pc of grip.length ? grip : list.filter(pc => !isSub(pc) && !pc.blockout)) box.union(new THREE.Box3().setFromBufferAttribute(soloGeo(pc).attributes.position));
+      // 握りが右手の中心に来る所へ形を移す（体の無い機体では seatWeapons が動かさず、画面の外に残っていた）
+      const at = box.getCenter(new THREE.Vector3()).toArray(), M = new THREE.Matrix4().makeTranslation(...seed.hand.map((v, k) => v - at[k])), put = list.map(pc => movedPieces(pc, M, true, M, true));
+      if (put.every(Array.isArray)) { list = put.flat(); d.hand = seed.hand.slice(); } else d.hand = at.map(v => round(v, 4));
+      d.pieces.length = 0; d.pieces.push(...list);
+      delete it.hand; it.mov = [0, 0, 0];   // （右手の所へは seatWeapons が置く）
+      const n = items.length;
+      items = items.filter(x => x === it || byId[x.part]?.tab !== 'weapon'); swapped = items.length !== n;   // （武器は 1 つ：「武器」のタブで持たせる時と同じに入れ替える）
+    } });
+  } finally {
+    if (!nd) { items = was; picked = ix; selected = ix[0]; }
+    unregisterUser(seed.id);
+    if (!nd) { rebuild(); attachGizmo(); renderList(); fillFields(); }
+  }
+  if (!nd) return no(mergePicked.why);
+  showTab('weapon');
+  const rest = kept().length - 1;
+  note(`「${name}」を手持ちの武器にして、右手に持たせました${turned ? '（銃口が下を向くように回しました）' : ''}${swapped ? '（前の武器と入れ替え）' : ''}。左の「武器を作る」で握りと銃口の点を合わせてください。`
+    + (rest ? `「みんなの機体」の「武器」に出す時は、ほかの置いたパーツ ${rest} 個を外してから投稿します。` : 'このまま投稿すると「みんなの機体」の「武器」に並びます。') + '元に戻すで元の並びへ');
   return nd;
 }
 /** 「1 つに統合」のボタン：統合できず、1 番目に合わせれば統合できる時は、変わる物を出して聞き、OK なら 1 番目に合わせて統合する（issue 1488） */
@@ -1416,6 +1477,7 @@ function renderList() {
   $('#multiInfo').hidden = !many;
   if (many) $('#multiInfo').textContent = `${picked.length} 個を選んでいます${oneGroup ? `（${items[picked[0]].grp.replace(/^g/, 'グループ ')}）` : ''}。つまみ（移動・回転・拡大）でまとめて動く`;
   $('#bGroup').hidden = !many || oneGroup; $('#bUngroup').hidden = !grouped; $('#bMerge').hidden = !many;
+  $('#bToWeapon').hidden = !!shipKind() || !picked.some(i => items[i] && !items[i].tmp) || picked.some(i => byId[items[i]?.part]?.tab === 'weapon');
   fillMulti();   // まとめて数値で動かす（issue 1190）
   showBoneBar();   // 骨ごとに選ぶ（issue #1008）
   renderJetShield();
@@ -1719,6 +1781,7 @@ function moveMulti(Dl) {
 $('#bGroup').onclick = groupPicked;
 $('#bUngroup').onclick = ungroupPicked;
 $('#bMerge').onclick = () => mergeOrForce();
+$('#bToWeapon').onclick = () => toWeaponPicked();
 $('#bPickBone').onclick = pickBone;
 $('#fBoneBoth').onchange = showBoneBar;
 $('#fPickBone').onchange = showBoneBar;
@@ -4883,7 +4946,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '50f56ed';
+const BUILD = '7637941';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
@@ -5066,7 +5129,7 @@ requestAnimationFrame(tick);
 // 確かめるための出口（画面の外から、置いた部品と視点を見る）
 // 言語を替える時（ページを読み直す）：今の機体は残してから。作っている途中のパーツ（まだカタログに入っていない）は消えるので聞く（控えがあれば、読み直した後に続きから開ける）
 if (globalThis.XSI18N) XSI18N.leave = () => { persist(); return !items.some(it => it.tmp) || !!work?.has() || confirm('作っている途中のパーツは、まだ保存されていません。言語を替えると、ページを読み直すので消えます。替えますか？'); };
-window.__asm = { postDoc: () => postDoc(), aiExtra: () => aiExtra(), place: id => place(byId[id]), midDocAt: (k, n) => midDocAt(k, n), bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null,
+window.__asm = { postDoc: () => postDoc(), aiExtra: () => aiExtra(), place: id => place(byId[id]), midDocAt: (k, n) => midDocAt(k, n), bodyType: { apply: k => applyBodyType(BODY_TYPES[k]), neckBaseY, adj: () => adj }, exportWeaponGlb, weaponDoc, ship: { kind: () => shipKind(), open: openShip, exportShip, guides: () => guideGroup.children.length, shipPart }, saves: { store: Store, stored, readSaves, saveUnit, openFile, dirty, name: () => unitName, id: () => saveId, openE1, takeHead, e1Sources, importGlb }, MESHES, renderer, scene, camera, orbit, root, items: () => items, groups: () => groups, paint: () => paint, editorParts, exportGame, crossCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.crossCuts(); }, reCuts: async () => { const X = await editorWorker(); await X.applyUnit(structuredClone(unitDoc())); return X.reCuts(); }, unitDoc: () => unitDoc(), pe: PE, gizmo, select, selectOne, picked: () => picked, pivot, groupPicked, ungroupPicked, mergePicked, toWeaponPicked, postRole: () => shipKind() || (weaponOnly() ? 'weapon' : xsRole()), mergeOrForce, forceChanges, undo, userParts, byId, jointMark, jointLinks, headJ, pivotAt: k => (k.startsWith('wrist_') ? [wristPivot(k.slice(-1))] : pivotJoints(k).map(j => j.at.slice())), pivotWorld: k => { root.updateMatrixWorld(true); return pivotJoints(k).map(j => j.outer.getWorldPosition(new THREE.Vector3()).toArray()); }, pivotMark: () => pivotMark.parent ? pivotMark.getWorldPosition(new THREE.Vector3()).toArray() : null,
   barrelPivot: k => { const c = barrelPivotAt(k); if (!c) return null; root.updateMatrixWorld(true); return c.applyMatrix4(torsoJ.inner.matrixWorld).toArray(); }, barrelMeshes: k => (barrelBoxes(), barrelCache.meshes[k] ?? []) };   // （砲身のつまみ、issue 1903：回る点（世界の座標）と回る部品）
 /** 前のページがパーツエディタの途中で終わっていたら、続きから再開するか尋ねる（issue 2122）。「再開しない」は控えだけを捨てる：直したパーツは
  *  前からカタログに ★ 付きで残っている。Esc で閉じた時は控えを残し、次に開いた時にまた尋ねる */

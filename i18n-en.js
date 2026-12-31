@@ -5548,5 +5548,15 @@ XSI18N.dict({
 "更新メモは{0}文字までです。": "Update notes can be up to {0} characters.",
 "更新メモに使えない言葉が入っています。": "The update note contains words that can't be used.",
 "更新メモはまだ準備中です。": "Update notes aren't ready yet.",
-"自分の機体だけメモを書けます。": "You can only write notes on your own machines."
+"自分の機体だけメモを書けます。": "You can only write notes on your own machines.",
+"武器にする": "Make it a weapon",
+"選んでいる置いたパーツを、形・色をそのままに 1 つの手持ちの武器にして、右手に持たせる（今の武器と入れ替わる）。武器だけを置いて投稿すると「みんなの機体」の「武器」に並ぶ。元に戻すで元の並びへ戻る": "Turns the selected placed parts into one handheld weapon, keeping shape and color, and puts it in the right hand (replacing the current weapon). If you post with only the weapon placed, it is listed under \"Weapons\" in Everyone's Machines. Undo goes back to the original layout",
+"武器にできませんでした：{0}": "Couldn't make it a weapon: {0}",
+"もう武器のパーツが入っている（武器にほかのパーツを足す時は「1 つに統合」）": "a weapon part is already included (to add other parts to a weapon, use \"Combine into one\")",
+"置いたパーツを選んでください": "select a placed part",
+"「{0}」を手持ちの武器にして、右手に持たせました{1}{2}。左の「武器を作る」で握りと銃口の点を合わせてください。{3}元に戻すで元の並びへ": "\"{0}\" is now a handheld weapon in the right hand{1}{2}. Set the grip and muzzle points in \"Make a weapon\" on the left. {3} Undo goes back to the original layout",
+"（銃口が下を向くように回しました）": " (turned so the muzzle points down)",
+"（前の武器と入れ替え）": " (replaced the previous weapon)",
+"「みんなの機体」の「武器」に出す時は、ほかの置いたパーツ {0} 個を外してから投稿します。": "To list it under \"Weapons\" in Everyone's Machines, remove the other {0} placed parts before posting.",
+"このまま投稿すると「みんなの機体」の「武器」に並びます。": "Post it as it is to list it under \"Weapons\" in Everyone's Machines."
 });
