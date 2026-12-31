@@ -5558,5 +5558,18 @@ XSI18N.dict({
 "（銃口が下を向くように回しました）": " (turned so the muzzle points down)",
 "（前の武器と入れ替え）": " (replaced the previous weapon)",
 "「みんなの機体」の「武器」に出す時は、ほかの置いたパーツ {0} 個を外してから投稿します。": "To list it under \"Weapons\" in Everyone's Machines, remove the other {0} placed parts before posting.",
-"このまま投稿すると「みんなの機体」の「武器」に並びます。": "Post it as it is to list it under \"Weapons\" in Everyone's Machines."
+"このまま投稿すると「みんなの機体」の「武器」に並びます。": "Post it as it is to list it under \"Weapons\" in Everyone's Machines.",
+"姿勢の名前": "Pose name",
+"今の姿勢を保存": "Save this pose",
+"今の全部のつまみの値を、このブラウザに残す（別の機体でも使える。機体のデータ・書き出し・投稿には入らない）": "Keeps the values of all the sliders in this browser (usable on other machines too; not part of the machine's data, exports or posts)",
+"押すと、この姿勢にする": "Press to take this pose",
+"この姿勢を一覧から消す": "Remove this pose from the list",
+"保存した姿勢「{0}」を消しますか？": "Delete the saved pose \"{0}\"?",
+"姿勢の一覧を書き換えられませんでした（ブラウザの保存が止められています）": "Could not change the pose list (this browser's storage is blocked)",
+"ゲームの動きを選んでいる間は、姿勢を保存できません。「（つまみで動かす）」にしてから、つまみで姿勢を作ってください": "Poses can't be saved while a game motion is selected. Switch to \"(move with the sliders)\" and make the pose with the sliders",
+"姿勢 {0}": "Pose {0}",
+"保存できる姿勢は {0} 個までです。古い物を × で消してから保存してください": "You can save up to {0} poses. Delete an old one with × first",
+"同じ名前の姿勢「{0}」があります。今の姿勢で置き換えますか？": "There is already a pose named \"{0}\". Replace it with the current pose?",
+"姿勢を保存できませんでした（ブラウザの保存がいっぱいか、止められています）": "Could not save the pose (this browser's storage is full or blocked)",
+"姿勢「{0}」を保存しました": "Saved the pose \"{0}\""
 });

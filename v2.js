@@ -50,6 +50,7 @@ import { JET_R, JET, FX_KINDS, FX_WHEN, FX_N, FX_S, fxOf, STOW_KINDS, STOW_FAMIL
 import { JOINT_KIND, JOINT_RANGE, isSlide, jointsOn, putJoints, jointById, jointRoot, jointKids, jointParent, jointAncestors, jointCycle, jointOrder, jointDelayOf, makeJoint, clampJoint, jointValue, setJointType, jointMotion, kidForm, kidPlace, jointValueAt, blockJointAt, blockLerp, syncBlockJoints, makeJointLinks, jointRowMarks, dropJoint, dropTwinJoints, blockJointPlace, flipPlace, rideHost, newRideKey, tidyRides, remapRides } from './v2-joints.js';
 import { BONE_WORDS, boneName, sideBone } from './bonenames.js';
 import { own as ownName, jaText } from './words.js';
+import { initPoses } from './v2-poses.js';
 import { paintHits } from './findhits.js';
 /** パーツの名前を画面に出す時：自分のパーツ（★）の名前は人が付けた物なので訳さない（words.js） */
 const pn = def => (def?.user ? ownName(def.name) : def?.name);
@@ -742,6 +743,8 @@ $('#bKneel').onclick = () => setPose([92, -12, -10, -86]);   // 片膝：前の�
 $('#bSeiza').onclick = () => setPose([86, 86, -163, -163]);   // 正座（ゲームの動きには無い）：太ももを前へ、すねを折りたたむ（2 重関節のひざ）
 let swing = false, t0 = 0;
 $('#bSwing').onclick = () => { stopMove(); swing = !swing; t0 = performance.now(); };
+// 保存した姿勢（v2-poses.js、issue 2294）。砲身のつまみは、砲身の骨に付く部品がある時だけある（turnBarrels が行を隠す）
+initPoses({ sliders: SLIDERS, usable: k => $('#' + k).closest('.pose').style.display !== 'none', get: val, apply: v => setPose(v), moving: () => !!$('#moveSel').value, note: (s, warn) => note(s, warn) });
 
 // ゲームの動き（poses.json）：選ぶと 16 コマをくり返し再生する。脚はつまみへ写す（スカートの押し開きもそれで動く）
 const MOVE_LABEL = { saber_0_袈裟斬り: '剣：袈裟斬り', saber_1_横薙ぎ: '剣：横薙ぎ', saber_2_斬り上げ: '剣：斬り上げ', saber_3_唐竹割り: '剣：唐竹割り', saber_dash_唐竹割り: '剣：突進して唐竹割り',
@@ -4948,7 +4951,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '1e3cd30';
+const BUILD = 'a34c8f8';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

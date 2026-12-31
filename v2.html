@@ -122,6 +122,10 @@
   .row label { width: 34px; color: var(--dim); flex: none; }
   .pose { display: grid; grid-template-columns: 56px 1fr 44px; gap: 6px; align-items: center; margin: 2px 0; }
   .pose span:last-child { text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+  #poseList:empty { display: none; }
+  #poseList .saved { display: flex; max-width: 100%; }
+  #poseList .saved button:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #poseList .saved button:last-child { margin-left: -1px; }
   .pose.piv { grid-template-columns: 56px 1fr 64px; }
   .pose.piv input[type=number] { width: 64px; }
   label.chk { display: flex; gap: 6px; align-items: center; margin: 2px 0; cursor: pointer; }
@@ -493,6 +497,8 @@
     <div class="pose"><span>左ひざ</span><input type="range" id="shinL" min="-165" max="0" value="0"><span id="shinLv">0°</span></div>
     <div class="pose"><span>右ひざ</span><input type="range" id="shinR" min="-165" max="0" value="0"><span id="shinRv">0°</span></div>
     <div class="bar"><button class="small" id="bRest">立った姿勢に戻す</button><button class="small" id="bSwing">脚を振る</button><button class="small" id="bKneel">片膝</button><button class="small" id="bSeiza">正座</button></div>
+    <div class="bar" title="今の全部のつまみの値を、このブラウザに残す（別の機体でも使える。機体のデータ・書き出し・投稿には入らない）"><input type="text" id="poseName" placeholder="姿勢の名前" style="flex:1;min-width:80px"><button class="small" id="bPoseSave">今の姿勢を保存</button></div>
+    <div class="bar" id="poseList"></div>
     <div class="bar"><button class="small" id="bKneeFit" title="すねに付くひざ当てを前へ倒して、前スカートに当たらない角度にする（ひざ当て・前スカートを置いたときは自動で合わせる）">ひざ当ての角度を合わせる</button></div>
     <label class="chk"><input type="checkbox" id="ghost" checked>パーツを置いていない所に、仮の形を出す</label>
   </details>
@@ -540,6 +546,6 @@
   <div class="step"><b>6</b><div>残す・出す</div><span class="hint">「保存」でこのブラウザに残す（「開く」→「ファイルに保存」でファイルにも）。「ゲーム用に書き出す」でゲームの .glb、「みんなの機体」で投稿</span></div>
 </div></div>
 <nav id="mnav"><button data-sheet="parts">パーツ</button><button data-sheet="adjust">調整</button><button data-sheet="">3D だけ</button></nav>
-<script type="module" src="./v2.js?v=1e3cd30"></script>
+<script type="module" src="./v2.js?v=a34c8f8"></script>
 </body>
 </html>
