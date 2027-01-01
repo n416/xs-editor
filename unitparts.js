@@ -12,7 +12,7 @@ import { ARM, armById } from './parts/arm/index.js';
 import { LEG, legById } from './parts/leg/index.js';
 import { PARTS as HEAD_RAW, byId as headRawById } from './xsasm-parts.js';
 import { rotMatrix } from './xsasm.js';
-import { shapesOf, isSub, freeShapes } from './partgeo.js';
+import { shapesOf, isSub, freeShapes, exportPcs } from './partgeo.js';
 import { freeParts, freeDef, isGlowPart } from './freeparts.js';
 import { FREE_SETS } from './parts/free/artillery.js';
 import { FREE_SETS as EYE_SETS } from './parts/free/eyes.js';
@@ -132,7 +132,7 @@ export function unitParts(doc, { shaped = false } = {}) {
     // 首の上端の「段」（pivot が head のブロック）が頭の回転の中心になる
     const def = byId[it.part], onBody = def.cat === '首', mov = it.mov.map((v, i) => at[i] + k * v), scal = it.scal.map(v => v * k), R = rotMatrix(it.rot ?? [0, 0, 0]), e = new THREE.Euler().setFromRotationMatrix(R, 'XYZ');
     return shapesOf(def).map(({ pc, shape }) => {
-      const off = new THREE.Vector3(pc.pos[0] * scal[0], pc.pos[1] * scal[1], pc.pos[2] * scal[2]).applyMatrix4(R), { pos, ...rest } = pc;
+      const off = new THREE.Vector3(pc.pos[0] * scal[0], pc.pos[1] * scal[1], pc.pos[2] * scal[2]).applyMatrix4(R), { pos, suji, ...rest } = pc;
       return { ...rest, name: `頭・${it.name ?? def.name}・${pc.name}`, ...shape, pos: [mov[0] + off.x, mov[1] + off.y, mov[2] + off.z], rot: [e.x, e.y, e.z], scl: scal.slice(),
         bone: onBody ? 'torso' : 'head', pivot: onBody && pc.pivot === 'head' ? 'head' : 'none', gun: false, glow: !!pc.glow, noHit: !!pc.noHit, ...paintOf(pc, def), src: it._i };
     });
@@ -140,7 +140,7 @@ export function unitParts(doc, { shaped = false } = {}) {
   const body = bodyParts(items.filter(it => !isHead(it.part)), adj, null);
   // 体の色：bodyParts の部品は、置いたパーツの順・ブロックの順に並ぶ
   let n = 0;
-  for (const it of items.filter(x => !isHead(x.part))) { const def = byId[it.part]; if (def.free) { for (const p of freeParts(def, it, freeShapes)) { if (p.role && p.role !== 'keep') Object.assign(body.parts[n], { team: false }, paintOf(p, def)); n++; } continue; }   /* 自由な部品は役を書いたブロックだけ塗る（役のある間は、ブロックの「陣営色で塗る」は使わない：役が色を決める。issue 1021） */ for (const pc of def.pieces) if (!isSub(pc)) Object.assign(body.parts[n++], paintOf(pc, def)); }
+  for (const it of items.filter(x => !isHead(x.part))) { const def = byId[it.part]; if (def.free) { for (const p of freeParts(def, it, freeShapes)) { if (p.role && p.role !== 'keep') Object.assign(body.parts[n], { team: false }, paintOf(p, def)); n++; } continue; }   /* 自由な部品は役を書いたブロックだけ塗る（役のある間は、ブロックの「陣営色で塗る」は使わない：役が色を決める。issue 1021） */ for (const pc of exportPcs(def)) Object.assign(body.parts[n++], paintOf(pc, def)); }
   const nW = items.filter(held).reduce((a, it) => a + freeParts(byId[it.part], it, freeShapes).length, 0);
   const parts = [...body.parts.slice(0, nW), ...head, ...body.parts.slice(nW)];
   // 噴射口・炎の点（parts/back/jetshield.js）：エディタの中だけのブロック（editorOnly：向きの矢印、炎の点の口）は書き出さない（あたりと同じ扱い）。

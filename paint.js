@@ -38,10 +38,13 @@ export const AXIS_GLOW = '#ff2a1a';
 /** 塗りの AXIS 発動中の発光の色（選んでいなければ null） */
 export const axisGlowOf = paint => (typeof paint?.axisGlow === 'string' && /^#[0-9a-f]{6}$/i.test(paint.axisGlow) ? paint.axisGlow.toLowerCase() : null);
 const KNOWN = Object.fromEntries(Object.entries(ROLE_COLOR).map(([k, v]) => [v, k]));
+/** スジボリの墨「自動」：塗りの色を暗くした色（suji.js inkAuto と同じ。明るさの並びの 0.22 倍） */
+const lin = v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), srgb = v => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+const darkInk = hex => '#' + [1, 3, 5].map(i => Math.round(srgb(lin(parseInt(hex.slice(i, i + 2), 16) / 255) * 0.22) * 255).toString(16).padStart(2, '0')).join('');
 const roleCache = new Map();
 /** ブロックの役。塗らないブロック（光・透けるもの）は null */
 export function roleOf(pc) {
-  if (pc.opacity != null) return null;
+  if (pc.inkOf || pc.opacity != null) return null;   // （スジボリの溝の面：塗りの役は持たない。色は下の colorOf）
   // 役を書いてあるブロック（形を取り込んだ自由な部品・武器の飾り）：その役。keep は塗らず自分の色のまま。光って当たりの無いブロック
   // （武器の飾りはどれも当たり無し）も、役を書いてあればその役（発光 2・3 を選んでも塗りの色にならなかった）
   if (pc.role) return pc.role === 'keep' ? null : pc.role;
@@ -122,6 +125,7 @@ export function setFinish(paint, role, k, v) {
 const hash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
 /** ブロック pc（部位 cat のパーツの中）の色 */
 export function colorOf(pc, cat, paint) {
+  if (pc.inkOf) return pc.inkOf === 'auto' ? darkInk(colorOf({ ...pc, inkOf: null, color: pc.base }, cat, paint)) : pc.color;
   const role = roleOf(pc);
   if (!role || !paint) return pc.color ?? '#c3c9d2';
   const v = paint.vivid ?? { colors: [], on: {} }, n = v.colors.length;

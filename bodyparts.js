@@ -215,7 +215,7 @@ export function bodyParts(items, adj = {}, colorOf = null) {
     // 書き出すブロック（partgeo.js の shapesOf）：カタログのパーツは凸の形そのまま。パーツエディタで作った押し出し・回転体・削った形は三角形で
     return shapesOf(def).map(({ pc, shape }) => {
       const off = new THREE.Vector3(...(pc.pos ?? [0, 0, 0])).multiply(new THREE.Vector3(...it.scal)).applyMatrix4(R);
-      const { pos, hinge, center, ...rest } = pc;
+      const { pos, hinge, center, suji, ...rest } = pc;
       if (deco) for (const k of ['tf', 'role', 'pts', 'planes', 'side', 'top', 'secs']) delete rest[k];   // （飾りの形は三角形で渡す：置き方 tf は掛けてある）
       // 付ける骨を選んだ部品（src.bone、機体エディタ Ver2 の「付ける骨」）は、ブロックの骨の決まりより先。回る中心はその骨のもの
       const bone = src.bone ?? pc.bone ?? (upper ? 'torso' : 'hips'), at = [it.mov[0] + off.x, it.mov[1] + off.y, it.mov[2] + off.z];

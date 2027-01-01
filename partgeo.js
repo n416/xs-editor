@@ -34,11 +34,13 @@
 //   tf      { p: 位置, r: 回転（度。x → y → z の順）, s: 拡大 }（押し出し・回転体の置き方。面で囲った形は面に焼き込むので持たない）
 //           pre：拡大の前に掛ける回転（度。x → y → z の順。省くと無し）。行列は 位置·回転·拡大·pre。縦横で違う倍率で置いたパーツの中のブロックを
 //           回した時、画面で見た形のまま回すと、位置・回転・拡大だけでは表せない（斜めにつぶれる）ので、その分をここに持つ（issue 1493。tfFromMatrix）
+//   suji    スジボリ：表面に彫る溝（suji.js）。「引く」で削った後に彫る。溝の中の面は geo.userData.ink（墨の色ごと）に分けて持つ
 //   pos     ブロックの置き場所のずれ（カタログのパーツ。形には入れず、置く側が足す）
 // カタログのパーツの hull だけ・引くなしのブロックの形は、前と同じもの（buildHull の三角形そのまま）。
 import * as THREE from 'three';
 import { Brush, Evaluator, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
 import { buildHull, hullReach, hasSmoothMarks } from './hull.js';
+import { engraved, hasSuji, inkAuto } from './suji.js';
 
 const D = Math.PI / 180;
 /**
@@ -95,7 +97,7 @@ const capOf = (pc, k, per) => Math.min(val(pc, k), Math.max(1, Math.round(segCap
 export const kindOf = pc => pc.kind ?? 'hull';
 export const isSub = pc => pc.op === 'sub';
 /** カタログのパーツと同じ、そのままの凸の形（引かれもしない）か */
-export const isPlain = pc => kindOf(pc) === 'hull' && !pc.mirror && !pc.mirrorZ && !(pc.arrayCount > 1) && !isSub(pc) && !pc.tf;
+export const isPlain = pc => kindOf(pc) === 'hull' && !pc.mirror && !pc.mirrorZ && !(pc.arrayCount > 1) && !isSub(pc) && !pc.tf && !hasSuji(pc);
 /** ブロック pc を削るブロック：同じパーツの中で、pc より下に並ぶ「引く」（組 cg のある物は、pc がその組の時だけ） */
 /** 「引く」ブロック s が、ブロック pc を削る相手にするか（組 cg：組の無い s は全部、組のある s は同じ組かその下の組だけ。issue 1433）。
  *  組の無いブロック pc（統合の後にパーツエディタで置いた物）は、組のある s にも削られる：統合で付いた組は画面に出ないので、
@@ -617,6 +619,8 @@ export const flipNames = pc => flipsOf(pc).map(f => (f.x ? 'x' : '') + (f.z ? 'z
 export function instFlip(pc, k) { const f = flipsOf(pc); return f[(k ?? 0) % f.length]; }
 function merge(geos, keep = false) {
   if (geos.length === 1) return geos[0];
+  // （スジボリの溝の面は、墨の色ごとにまとめる）
+  const ink = new Map(); for (const g of geos) for (const k of g.userData.ink ?? []) (ink.get(k.color) ?? ink.set(k.color, []).get(k.color)).push(k.geo);
   let n = 0; for (const g of geos) n += g.attributes.position.count;
   const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
   let o = 0;
@@ -624,6 +628,7 @@ function merge(geos, keep = false) {
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  if (ink.size) out.userData.ink = [...ink].map(([color, l]) => ({ color, geo: merge(l, true) }));
   return out;
 }
 
@@ -632,7 +637,7 @@ const shapeKey = pc => JSON.stringify([kindOf(pc), pc.planes, pc.pts, pc.depth, 
 const FINAL = new WeakMap();   // ブロック → { key, geo }
 const STALE = new Set();       // 作り直して要らなくなった形（画面が付け替えた後で捨てる）
 /** 作り直す前の形を捨てる（置いてあるメッシュを新しい形に付け替えた後で呼ぶ） */
-export function disposeStale() { for (const g of STALE) g.dispose(); STALE.clear(); }
+export function disposeStale() { for (const g of STALE) { g.dispose(); for (const k of g.userData.ink ?? []) k.geo.dispose(); } STALE.clear(); }
 const CUT = new WeakMap();     // 引くブロック → { key, geos: 1 個ずつの形（パーツの座標）, box }
 function cutterOf(pc) {
   const key = shapeKey(pc), c = CUT.get(pc);
@@ -703,10 +708,12 @@ function finalOf(def, pc) {
   if (c && !def.user) return c;   // カタログのパーツは、一度作ったらそのまま
   const cutters = cuttersOf(def, pc);
   const ranks = isSub(pc) ? [] : cutters.map(s => cutRank(def, s, pc));
-  const key = def.user ? shapeKey(pc) + cutters.map(shapeKey).join('') + ranks.join() + (pc.formAt ? JSON.stringify(pc.formAt) : '') : '';
+  const solidKey = def.user ? shapeKey(pc) + cutters.map(shapeKey).join('') + ranks.join() + (pc.formAt ? JSON.stringify(pc.formAt) : '') : '';
+  const key = solidKey + (def.user && hasSuji(pc) ? JSON.stringify(pc.suji) : '');
   if (c?.key === key) return c;
   let insts;
-  if (!cutters.length || isSub(pc)) insts = instances(pc);
+  if (c && c.solidKey === solidKey && !pc.formAt) insts = c.solid;   // （型を動かしただけ：彫る前の形はそのまま使う）
+  else if (!cutters.length || isSub(pc)) insts = instances(pc);
   else {
     const p = pc.pos ?? [0, 0, 0], subs = cutters.flatMap((s, i) => (ranks[i] ? cutterOf(s).geos.map(g => grow(g, GROW * ranks[i])) : cutterOf(s).geos));
     insts = instances(pc).map(g => {
@@ -727,15 +734,39 @@ function finalOf(def, pc) {
     cutters.forEach((s, i) => { if (ranks[i]) for (const g of subs.splice(0, cutterOf(s).geos.length)) g.dispose(); else subs.splice(0, cutterOf(s).geos.length); });   // （ふくらませた写しだけ捨てる）
   }
   // (形態で動かす印 pc.formAt：形態 1 で削った形を、写しごとに動かす。遠くの形（shapesOf・freeShapes の low）にも同じ行列 xf を掛ける)
-  const xf = pc.formAt ? formXfs(pc, insts) : null;
-  if (xf) insts.forEach((g, k) => g.applyMatrix4(xf[k]));
-  if (c) { for (const g of c.insts) STALE.add(g); if (c.geo) STALE.add(c.geo); }
-  const out = { key, insts, geo: null, xf };
+  const solid = insts;
+  if (hasSuji(pc) && !isSub(pc)) insts = solid.map((g, k) => engraved(g, pc, sujiMat(pc, k)));
+  const xf = pc.formAt ? formXfs(pc, solid) : null;
+  if (xf) insts.forEach((g, k) => { g.applyMatrix4(xf[k]); for (const q of g.userData.ink ?? []) q.geo.applyMatrix4(xf[k]); });
+  if (c) for (const g of [...c.insts, ...c.solid, ...(c.geo ? [c.geo] : [])]) if (!insts.includes(g) && !solid.includes(g)) STALE.add(g);
+  const out = { key, solidKey, solid, insts, geo: null, xf };
   FINAL.set(pc, out);
   return out;
 }
 /** できあがりの形（ブロックの座標 = パーツの座標から pos を引いたもの。置く側が pos を足す）。写しはまとめて 1 つ */
 export function geoOf(def, pc) { const f = finalOf(def, pc); return (f.geo ??= merge(f.insts, true)); }
+/** スジボリの型の座標（ブロックの、置き方 tf・写しを掛ける前）→ 写し k の座標（instances と同じ並び。円状に曲げた写しは、間隔を入れない） */
+export function sujiMat(pc, k) {
+  const fl = flipsOf(pc), f = fl[k % fl.length], i = bent(pc) ? 0 : Math.floor(k / fl.length), st = val(pc, 'arrayStep'), p = pc.pos ?? [0, 0, 0];
+  return new THREE.Matrix4().makeTranslation(-p[0], -p[1], -p[2]).multiply(new THREE.Matrix4().makeScale(f.x ? -1 : 1, 1, f.z ? -1 : 1))
+    .multiply(new THREE.Matrix4().makeTranslation(p[0] + st[0] * i, p[1] + st[1] * i, p[2] + st[2] * i)).multiply(tfMatrix(pc.tf));
+}
+/** 彫る前の形を、1 個ずつ（スジボリの型を置く所を探す。スジボリの無いブロックはできあがりと同じ） */
+export const solidGeosOf = (def, pc) => finalOf(def, pc).solid;
+/** 書き出すブロック pc と、その溝の面の部品（墨の色ごと）。shapesOf・freeShapes の並びと同じ順 */
+const INKPC = new WeakMap();
+export function inkPc(pc, color) {
+  const m = INKPC.get(pc) ?? INKPC.set(pc, new Map()).get(pc), k = `${color}|${pc.color}|${pc.role}|${pc.opacity}`;
+  if (!m.has(k)) {
+    const { suji, mouth, mouthN, joint, team, keepGlow, planes, pts, secs, tris, nors, fusedFrom, ...rest } = pc;
+    // （溝の面は当たり・関節の点・陣営の色を持たない。色は、選んだ墨の色か、自動ならブロックの塗りの色を暗くした色：paint.js colorOf の inkOf）
+    m.set(k, { ...rest, inkOf: color ?? 'auto', ...(color ? { role: 'keep' } : {}), color: color ?? inkAuto(pc.color ?? '#c3c9d2'), base: pc.color, glow: false, team: false, noHit: true, noHeight: true, pivot: 'none', metal: 0.1, rough: 0.8 });
+  }
+  return m.get(k);
+}
+export const exportPcs = def => def.pieces.filter(drawn).flatMap(pc => [pc, ...(geoOf(def, pc).userData.ink ?? []).map(k => inkPc(pc, k.color))]);
+const inkShapes = (pc, g) => (g.userData.ink ?? []).map(k => ({ pc: inkPc(pc, k.color), of: pc, shape: { kind: 'tri', planes: null, tris: Array.from(k.geo.attributes.position.array, r5), nors: Array.from(k.geo.attributes.normal.array, r5), trisLow: [],
+  op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, bevel: 0, corner: 0, side: null, top: null, blend: blendOf(pc), precut: true } }));   // （trisLow が空：遠くの形は彫る前の形で、溝の面は出さない）
 /** できあがりの形を、1 個ずつ（自由な部品：写しごとに付く骨が違う） */
 export const instGeosOf = (def, pc) => finalOf(def, pc).insts;
 /** ブロックそのものの形（削る前。引くブロックを薄く見せる・大きさを測る） */
@@ -781,21 +812,21 @@ const r5 = v => Math.round(v * 1e5) / 1e5;
  *   ほか（押し出し・回転体・削られた形・ミラー・繰り返し） → { kind: 'tri', tris, nors, trisLow }（三角形そのもの。trisLow は遠くの LOD 用：面取りなし・削らない）
  */
 export function shapesOf(def) {
-  return def.pieces.filter(drawn).map(pc => {
+  return def.pieces.filter(drawn).flatMap(pc => {
     if (isPlain(pc) && !(pc.smooth > 0) && !hasSmoothMarks(pc) && !cuttersOf(def, pc).length && !pc.formAt) return { pc, shape: { planes: pc.planes.map(p => p.slice()) } };   // smooth のある凸の形は、陰をつないだ面の向きごと三角形で渡す（面の式だと書き出しが面ごとに平らに作り直す）
     const g = geoOf(def, pc), xf = finalOf(def, pc).xf, low = merge(instances(pc, 1).map((q, k) => (xf ? q.applyMatrix4(xf[k]) : q)));
     const shape = { kind: 'tri', planes: null, tris: Array.from(g.attributes.position.array, r5), nors: Array.from(g.attributes.normal.array, r5), trisLow: Array.from(low.attributes.position.array, r5),
       op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, bevel: 0, corner: 0, side: null, top: null, blend: blendOf(pc), precut: true };   // (precut：この部品の削る形でもう削った三角形。書き出し（xsengine.js rebuild）がもう一度削ると、削った面が削る形の面に重なって欠ける [テスター WonD さん 2026-11-23「まだニャーノの口が少し欠けてました」])
     low.dispose();
-    return { pc, shape };
+    return [{ pc, shape }, ...inkShapes(pc, g)];
   });
 }
 /** 自由な部品（freeparts.js）を動かして置いたときの書き出し：1 個ずつ（写しごと）の三角形 [{ pc, shape }] */
 export function freeShapes(def) {
   return def.pieces.filter(drawn).flatMap(pc => {
     const xf = finalOf(def, pc).xf, low = instances(pc, 1).map((q, k) => (xf ? q.applyMatrix4(xf[k]) : q));
-    const out = instGeosOf(def, pc).map((g, k) => ({ pc, shape: { kind: 'tri', tris: Array.from(g.attributes.position.array, r5), nors: Array.from(g.attributes.normal.array, r5), trisLow: Array.from((low[k] ?? g).attributes.position.array, r5),
-      op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, bevel: 0, corner: 0, blend: blendOf(pc), precut: true } }));   // (precut：上の shapesOf と同じ)
+    const out = instGeosOf(def, pc).flatMap((g, k) => [{ pc, shape: { kind: 'tri', tris: Array.from(g.attributes.position.array, r5), nors: Array.from(g.attributes.normal.array, r5), trisLow: Array.from((low[k] ?? g).attributes.position.array, r5),
+      op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, bevel: 0, corner: 0, blend: blendOf(pc), precut: true } }, ...inkShapes(pc, g)]);   // (precut：上の shapesOf と同じ)
     for (const g of low) g.dispose();
     return out;
   });

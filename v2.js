@@ -36,7 +36,8 @@ import { FORM_DELAY_MAX, FORM_MAX, FORM_MS, ease as formEase, bakeForm, formAtBa
 import { addMidShapes, midKs } from './v2-midform.js';
 import { weldShapes, repackGlb } from './v2-weld.js';
 import { KEEP_R, KEEP_MAX, keepCount, paintAt, keepSpheres, markKeep, showKeep, clearKeepView } from './v2-keep.js';
-import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, drawBoxOf, cuttersOf, flipNames, tfMatrix, tfFromMatrix, soloGeo } from './partgeo.js';
+import { geoOf, isSub, disposeStale, instGeosOf, drawn, boxOf as blockBox, drawBoxOf, cuttersOf, flipNames, tfMatrix, tfFromMatrix, soloGeo, inkPc } from './partgeo.js';
+import { moveSuji } from './suji-frame.js';
 import { freeDef, blockOf, headOf, groupOfPart, isTrackedSet, hasTrackSet, hasTireSet, setLegsDrive, setWheelsDrive, anyLegsDrive, anyWheelsDrive, driveOf, setDrive, DRIVES, holderKey, isHeldPart, isGlowPart, sidedName, freeJoints, atRest, markTurret, BARREL_OTHER, partOf, pivotOfPart } from './freeparts.js';
 import { MESHES, ensureMeshes, importModel, applyJoints, ensureJoints, meshToBlocks, openJoints, meshReady, setMeshHost, IMPORT_BONES, rigRequest, installPack, GW_PREFIX } from './meshparts.js';
 import { AXIS_GLOW, axisGlowOf, DEFAULT_PAINT, ROLE_LABEL, GLOW_ROLES, colorOf, finishBase, finishOf, setFinish, opacityOf, opacityAt, roleAlphaAt, setFormAlpha, paintFormsUsed, loadPaint, randomPalette, randomVivid, hexToHsl } from './paint.js';
@@ -251,6 +252,17 @@ const material = (pc, def) => {
     ...(glow ? { emissive: c, emissiveIntensity: 0.85 } : {}), ...(op != null ? { transparent: true, opacity: op, depthWrite: false } : {}) }));
   return MATS.get(k);
 };
+/** スジボリの溝の面（partgeo.js の geo.userData.ink：墨の色ごと）を、ブロックのメッシュ m の子に付け直す。子は userData.pc を持たない（ink の印だけ）。
+ *  形か色が変わるたびに呼ぶ */
+function syncInk(m) {
+  const list = m.geometry.userData.ink ?? [], was = m.children.filter(c => c.userData.ink);
+  was.slice(list.length).forEach(c => m.remove(c));
+  list.forEach((k, i) => {
+    const mat = material(inkPc(m.userData.pc, k.color), m.userData.def), c = was[i] ?? new THREE.Mesh(k.geo, mat);
+    c.geometry = k.geo; c.material = mat; Object.assign(c.userData, { index: m.userData.index, noHit: true, ink: true });
+    if (!was[i]) m.add(c);
+  });
+}
 
 /** 置いた部品 1 個 → three の Group（mov・rot・scal を持つ）。蝶番のある piece は、蝶番の軸に置いた子の Group（hinges）に入れる。
  *  部品の中に、ほかの骨に付く piece があれば（すねの部品：中身は骨 shin、ひざの関節の節は骨 knee）、その骨ごとの別の Group（userData.extra）に入れる */
@@ -401,6 +413,7 @@ function freeGroup(item, index, def) {
       const bb = geo.boundingBox, cx = (bb.min.x + bb.max.x) / 2 * item.scal[0] + item.mov[0], key = holderKey(grp, cx);
       const m = new THREE.Mesh(geo, draft ? draftMat : material(pc, def));
       Object.assign(m.userData, { index, noHit: !!pc.noHit || draft, pc, def, inst: k, ebone: sidedName(grp, cx, (bb.min.z + bb.max.z) / 2) });
+      if (!draft) syncInk(m);
       put(key, m);
     });
   }
@@ -420,6 +433,7 @@ function groupOf(item, index) {
     const m = new THREE.Mesh(geo, material(pc, def));
     m.userData.index = index; m.userData.noHit = !!pc.noHit; m.userData.pc = pc; m.userData.def = def;
     if (pc.forms) m.userData.inst = k;
+    syncInk(m);
     const pos = new THREE.Vector3(...(pc.pos ?? [0, 0, 0]));
     if (pc.hinge) {
       const k = JSON.stringify(pc.hinge);
@@ -1131,7 +1145,7 @@ function movedPieces(pc, H, free, Hm = H, byTf = false) {
     if (kind === 'hull') {
       const T = M.clone().multiply(tfMatrix(pc.tf)), pl = planesOf(cornersOf(pc.planes).map(p => new THREE.Vector3(...p).applyMatrix4(T).toArray()));
       if (!pl) return '面で囲った形を作り直せないブロック';
-      q.planes = pl; delete q.tf; return q;
+      q.planes = pl; delete q.tf; if (q.suji) q.suji = moveSuji(q.suji, T.elements); return q;
     }
     // （置き方に拡大の前の回転 pre（issue 1493）を持つブロックは、pre も使って表す。持たないブロックは前のまま位置・回転・拡大だけで、表せなければ断る）
     const tf = asTf(M.clone().multiply(tfMatrix(pc.tf)));
@@ -3359,8 +3373,9 @@ const PE = initPartEdit({
   colorOf: (pc, def) => (def?.free && !pc.role ? pc.color ?? '#c3c9d2' : colorOf(pc, def?.cat ?? '', paint)),   // （自由なパーツでも役を書いたブロックは塗りの色。issue 1021）
   /** パーツ def のブロックの形が変わった：置いてあるメッシュを新しい形に付け替える */
   regeo: def => {
-    let redo = false; const n = new Map();   // n：ブロック → 出ている形の数
-    for (const g of groups) for (const t of [g, ...g.userData.extra.values()]) t.traverse(o => { if (o.isMesh && o.userData.meshPart) { if (o.userData.def === def) { applyTf(o, o.userData.pc); keepBase(o); } return; } if (o.isMesh && o.userData.def === def) { const q = o.userData.pc; n.set(q, (n.get(q) ?? 0) + 1); const ng = def.free || o.userData.inst != null ? instGeosOf(def, o.userData.pc)[o.userData.inst] : geoOf(def, o.userData.pc); if (!ng) redo = true; else if (o.geometry !== ng) o.geometry = ng; } });
+    let redo = false; const n = new Map(), inks = [];   // n：ブロック → 出ている形の数
+    for (const g of groups) for (const t of [g, ...g.userData.extra.values()]) t.traverse(o => { if (o.isMesh && o.userData.meshPart) { if (o.userData.def === def) { applyTf(o, o.userData.pc); keepBase(o); } return; } if (o.isMesh && o.userData.def === def) { const q = o.userData.pc; n.set(q, (n.get(q) ?? 0) + 1); const ng = def.free || o.userData.inst != null ? instGeosOf(def, o.userData.pc)[o.userData.inst] : geoOf(def, o.userData.pc); if (!ng) redo = true; else if (o.geometry !== ng) { o.geometry = ng; if (!o.userData.pc.blockout) inks.push(o); } } });
+    for (const o of inks) syncInk(o);
     // 写しの数が変わった（ミラー・繰り返し）ら、置いたパーツを作り直す。写しを 1 つずつの形で持つブロック（自由な部品・形態のあるブロック）ごとに数える
     // （前は自由な部品の合計だけを見ていて、形態のあるブロックは、ミラーを付けても次に作り直すまで写しが出なかった。下書きがあると合計が偶然合うこともあった
     //  [依頼主 2027-01-01「ミラーのチェックボックスを押下した直後反映されない事がある」]）
@@ -3474,7 +3489,7 @@ $('#bNewPart').onclick = () => { if (busy()) return; const t = byId[$('#newPartS
 
 // ---- 塗り：役ごとの色（パレット）とビビッド。色を変えたら、置いてあるパーツの材質だけ付け替える（形は作り直さない） ----
 function applyPaint() {
-  for (const g of groups) for (const t of [g, ...g.userData.extra.values()]) t.traverse(o => { if (o.isMesh && o.userData.pc && !o.userData.meshPart) o.material = formMat(o); });
+  for (const g of groups) for (const t of [g, ...g.userData.extra.values()]) { const inks = []; t.traverse(o => { if (o.isMesh && o.userData.pc && !o.userData.meshPart) { o.material = formMat(o); if (o.geometry.userData.ink) inks.push(o); } }); inks.forEach(syncInk); }
   showFormNow();
 }
 const ROLE_KEYS = Object.keys(ROLE_LABEL);
@@ -4263,7 +4278,7 @@ $('#bGlb').onclick = async () => {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
     setPose([]); root.updateMatrixWorld(true);
     const g = new THREE.Group();
-    for (const grp of groups) for (const t of [grp, ...grp.userData.extra.values()]) t.traverse(o => { if (o.isMesh && o.userData.pc && !o.userData.pc.blockout && o.material !== flashMat) { const geo = o.geometry.clone().applyMatrix4(o.matrixWorld); g.add(new THREE.Mesh(geo, o.material)); } });
+    for (const grp of groups) for (const t of [grp, ...grp.userData.extra.values()]) t.traverse(o => { if (o.isMesh && (o.userData.ink || (o.userData.pc && !o.userData.pc.blockout)) && o.material !== flashMat) { const geo = o.geometry.clone().applyMatrix4(o.matrixWorld); g.add(new THREE.Mesh(geo, o.material)); } });
     const data = await new Promise((ok, ng) => new GLTFExporter().parse(g, ok, ng, { binary: true }));
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'model/gltf-binary' })); a.download = `${safeName(unitName)}.glb`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     $('#gameOut').textContent = `${ownName(safeName(unitName))}.glb を書き出しました（${(data.byteLength / 1048576).toFixed(1)} MB。骨なし・立った姿勢。ゲームには「書き出す」のほうを使う）`;
@@ -4982,7 +4997,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'a3c3331';
+const BUILD = 'f655ca0';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

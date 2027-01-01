@@ -6,6 +6,8 @@
 // 辺の面取りは、隣り合う 2 面の面取り幅の小さい方で、bevelSegs 段（1 = 斜めに落とす、2 以上 = 丸める）。
 // 依存なし（three.js を使わない）。Node でもブラウザでも動く。
 
+import { affineOf, moveSuji } from './suji-frame.js';
+
 const EPS = 1e-7;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -235,15 +237,18 @@ const unitDirs = planes => planes.map(p => norm([p[0], p[1], p[2]]));
 export function markPlane(planes, m) { return nearestDir(unitDirs(planes), m); }
 /** 印の面の、角の番号の集まり（pts：今の角の並び）。形を直す前に取っておき、直した後に smoothFollow へ渡す。印が無ければ null */
 export function smoothSets(pc, pts) {
-  if (!hasSmoothMarks(pc)) return null;
+  // （スジボリの型も同じ道で付いて行く：まるごとの移動・回転・拡大なら同じだけ動かす。角だけを直した時は、彫る時に面へ寄せる（suji.js seat））
+  const S = pc.suji?.stamps?.length ? { pts: pts.map(p => p.slice()), suji: pc.suji } : null;
+  if (!hasSmoothMarks(pc)) return S ? { F: [], E: [], S } : null;
   const ns = unitDirs(pc.planes), on = k => { const q = pc.planes[k], l = len(q) || 1; return pts.map((_, i) => i).filter(i => Math.abs(dot(pts[i], q) / l - q[3] / l) < 1e-3); };
   const face = m => { const k = nearestDir(ns, m); return k >= 0 ? { on: on(k), n: ns[k] } : null; };
-  return { F: (pc.smoothF ?? []).map(face).filter(Boolean), E: (pc.smoothE ?? []).map(([a, b]) => [face(a), face(b)]).filter(([a, b]) => a && b) };
+  return { F: (pc.smoothF ?? []).map(face).filter(Boolean), E: (pc.smoothE ?? []).map(([a, b]) => [face(a), face(b)]).filter(([a, b]) => a && b), S };
 }
 /** 形を直した後、印を直した後の面の向きに付け替える。pts は直す前の角と同じ番号で、直した後の位置（消えた角は、どの面にも乗らないだけ）。
  *  角が 3 つ以上乗る面を探す（無ければ、その印は落とす） */
 export function smoothFollow(pc, sets, pts) {
   if (!sets) return;
+  if (sets.S) { const M = affineOf(sets.S.pts, pts); pc.suji = M ? moveSuji(sets.S.suji, M) : sets.S.suji; }
   const ns = unitDirs(pc.planes), r6 = v => Math.round(v * 1e6) / 1e6;
   const find = g => {
     let bi = -1, bn = Math.min(3, g.on.length) - 1, bd = -2;

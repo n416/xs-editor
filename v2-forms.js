@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { tfMatrix, tfFromMatrix, instFlip, isSub, formPerInst, drawn } from './partgeo.js';
 import { jointsOn } from './v2-joints.js';
+import { moveSuji } from './suji-frame.js';
 
 export const FORM_MAX = 4;
 export const FORM_MS = 700;
@@ -288,6 +289,7 @@ export function bakeForm(doc, n, boxOf, opt = {}) {
       if (S) {
         // （回りがつぶれを持つ：面で囲った形は面を行列で写し、置き方を持つ形は拡大の前の回転 pre も使って置き方にする）
         if (Array.isArray(pc.planes) && !pc.tf) {
+          if (pc.suji) pc.suji = moveSuji(pc.suji, M.elements);
           const Li = new THREE.Matrix3().setFromMatrix4(M).invert().transpose(), t = new THREE.Vector3().setFromMatrixPosition(M);
           pc.planes = pc.planes.map(pl => {
             const nr = new THREE.Vector3(pl[0], pl[1], pl[2]).applyMatrix3(Li), l = nr.length() / Math.hypot(pl[0], pl[1], pl[2]) || 1;
@@ -299,6 +301,7 @@ export function bakeForm(doc, n, boxOf, opt = {}) {
       if (Array.isArray(pc.planes) && !pc.tf) {
         // 面 n·x ≤ d → (R n)·x' ≤ s (d − n·c) + (R n)·(c + p)（s：縮める割合。ふだんは 1）
         const cp = new THREE.Vector3(c.x + p[0], c.y + p[1], c.z + p[2]);
+        if (pc.suji) pc.suji = moveSuji(pc.suji, M.elements);
         pc.planes = pc.planes.map(pl => {
           const nn = new THREE.Vector3(pl[0], pl[1], pl[2]), nr = nn.clone().applyQuaternion(q);
           return [nr.x, nr.y, nr.z, s * (pl[3] - nn.dot(c)) + nr.dot(cp), ...pl.slice(4)];

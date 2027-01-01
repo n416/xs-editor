@@ -13,6 +13,9 @@
 import * as THREE from 'three';
 import { buildHull, hullReach, movePlanes, hasSmoothMarks, smoothSets, smoothFollow, markPlane, hullTris, hullPlanes } from './hull.js';
 import { own as ownName } from './words.js';
+import { hasSuji } from './suji.js';
+import { moveSuji } from './suji-frame.js';
+import { sujiEditor } from './v2-suji.js';
 import { ROLE_LABEL, ROLE_COLOR, GLOW_ROLES, roleOf } from './paint.js';
 import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, drawBoxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs, cuttersOf, setOp } from './partgeo.js';
 import { BONE_CHOICES, PIVOT_CHOICES, groupOfPart, pivotOfPart, isGlowPart, isTrackedSet, markTurret } from './freeparts.js';
@@ -402,7 +405,7 @@ export function initPartEdit(ctx) {
   function drawOutline() {
     dropOutline();
     const pcs = blocksOf().map(i => st.def.pieces[i]);
-    if (!pcs.length) return;
+    if (!pcs.length || st.sj) return;   // （スジボリの間は、彫った所が見えるように枠を出さない）
     outline = new THREE.Group();
     for (const pc of pcs) {
       const g = moved(soloGeo(pc), posOf(pc)), e = new THREE.EdgesGeometry(g, 20); g.dispose();
@@ -452,6 +455,7 @@ export function initPartEdit(ctx) {
     dimOthers();
     for (const pc of st.def.pieces) drawGhost(pc);
     drawOutline();
+    if (st.sj) { SUJI.drawMark(); return; }   // （スジボリの間は、つまみ・角の印を出さない）
     if (pivotPt()) { const m = new THREE.Mesh(pivotGeo, pivotMat); m.position.copy(st.pivot); m.renderOrder = 11; holder.add(m); st.pivotMark = m; sizeHandles(); }
     const pc = block();
     if (!pc) return;
@@ -699,6 +703,7 @@ export function initPartEdit(ctx) {
     if (pcs.length < 2) return no('ブロックを 2 個以上選んでください');
     if (pcs.some(isSub)) return no('引くブロックは合体できません（足すブロックだけを選んでください）');
     if (pcs.some(p => kindOf(p) === 'mesh')) return no('取り込んだ形は合体できません');
+    if (pcs.some(hasSuji)) return no('スジボリのあるブロックは合体できません（スジボリを消してから合体し、合体した形に彫ってください）');
     if (pcs.some(p => jointsOn(p).length)) return no('ジョイントの付け根のブロックは合体できません（付け根は 1 つのブロックのまま、つなぐ側のブロックを合体してください）');
     // そろっているか：ブロックの設定（形・置き方のほか）と、名前から決まる付く骨・回転の中心・発光、色の役、削られる「引く」ブロック
     const tracked = isTrackedSet(ps), rest = pcs.map(fuseRest);
@@ -870,7 +875,7 @@ export function initPartEdit(ctx) {
     if (pos < 0 || pos >= st.hist.length) { ctx.note(pos < 0 ? 'これより前には戻せません（パーツエディタを開いたときの形）' : 'やり直す操作はありません'); return; }
     st.hpos = pos;
     const d = JSON.parse(st.hist[pos].s);
-    st.def.name = d.name; st.def.pieces.length = 0; st.def.pieces.push(...d.pieces);
+    st.def.name = d.name; st.def.pieces.length = 0; st.def.pieces.push(...d.pieces); SUJI.restored();
     st.sel = Math.min(st.hist[pos].sel, st.def.pieces.length - 1); clearSel();
     ctx.saveUserPart(st.def); keepWork();
     ctx.rebuild();
@@ -960,15 +965,17 @@ export function initPartEdit(ctx) {
       <button id="peSubs" class="small tog ${st.showSubs ? 'on' : ''}" title="引くブロックを、赤く薄い形で見せる">引くブロックを見せる</button>
       ${nBlk ? `<button id="peBlk" class="small tog ${st.showBlock ? 'on' : ''}" title="あたり（下書きのブロック。書き出す形には入らない）を見せる">あたりを見せる</button><button id="peBlkDel" class="small" title="あたり（下書き）のブロックを、ぜんぶ消す（装甲を付け終わったら）">あたりを消す（${nBlk} 個）</button>` : ''}`;
     E.tools.innerHTML = `
-      ${hull ? `<div class="g"><span>直し方</span>
+      ${hull && !st.sj ? `<div class="g"><span>直し方</span>
         <button data-mode="block" class="${st.mode === 'block' ? 'on' : ''}" title="ブロックごと動かす・回す・拡大する（1）">ブロックごと</button>
         <button data-mode="corner" class="${st.mode === 'corner' ? 'on' : ''}" title="黄色の角を押してから、つまみで動かす（2）">角</button>
         <button data-mode="edge" class="${st.mode === 'edge' ? 'on' : ''}" title="黄色の辺を押してから、つまみで動かす・回す・大きさを変える（3。W 移動・E 回転・R 拡大）">辺</button>
         <button data-mode="face" class="${st.mode === 'face' ? 'on' : ''}" title="面を押してから、つまみで動かす・回す・大きさを変える（4。W 移動・E 回転・R 拡大。緑の矢印で出し入れ）">面</button>
         <button id="peSym" class="${st.sym ? 'on' : ''}" title="角・辺・面を動かすとき、パーツの真ん中（x = 0）をはさんだ反対側も同じだけ動かす">左右対称に</button></div>` : ''}
-      ${st.mode === 'block' ? `<div class="g"><span>軸</span>${[['world', '世界', '左右・上下・前後の軸で動かす・回す・拡大する'], ['part', 'パーツ', '選んだブロックの向きの軸で動かす・回す・拡大する']].map(([k, t, tip]) => `<button data-axis="${k}" class="${axis === k ? 'on' : ''}" title="つまみの軸：${tip}（X で切り替え）">${t}</button>`).join('')}</div>` : ''}
-      ${pc ? `<div class="g"><span>回す中心</span><button data-pivot="center" class="${pivotMode === 'center' ? 'on' : ''}" title="形（選んだ角・辺・面）の真ん中のまわりに回す・拡大する">真ん中</button><button data-pivot="point" class="${pivotMode === 'point' ? 'on' : ''}" title="置いた点（桃色の印）のまわりに回す・拡大する">点</button><button id="pePivotPut" class="${st.placing ? 'on' : ''}" title="押してから形の上を押すと、そこに点を置く（角・形の真ん中の近くなら吸い付く）">点を置く</button>${st.mode !== 'block' ? '<button id="pePivotSel" title="選んでいる角・辺・面の真ん中に点を置く">選んだ所を点に</button>' : ''}</div>` : ''}`;
+      <div class="g"><button id="peSuji" class="${st.sj ? 'on' : ''}" title="表面に、型を選んで溝を彫る">スジボリ</button></div>
+      ${st.mode === 'block' && !st.sj ? `<div class="g"><span>軸</span>${[['world', '世界', '左右・上下・前後の軸で動かす・回す・拡大する'], ['part', 'パーツ', '選んだブロックの向きの軸で動かす・回す・拡大する']].map(([k, t, tip]) => `<button data-axis="${k}" class="${axis === k ? 'on' : ''}" title="つまみの軸：${tip}（X で切り替え）">${t}</button>`).join('')}</div>` : ''}
+      ${pc && !st.sj ? `<div class="g"><span>回す中心</span><button data-pivot="center" class="${pivotMode === 'center' ? 'on' : ''}" title="形（選んだ角・辺・面）の真ん中のまわりに回す・拡大する">真ん中</button><button data-pivot="point" class="${pivotMode === 'point' ? 'on' : ''}" title="置いた点（桃色の印）のまわりに回す・拡大する">点</button><button id="pePivotPut" class="${st.placing ? 'on' : ''}" title="押してから形の上を押すと、そこに点を置く（角・形の真ん中の近くなら吸い付く）">点を置く</button>${st.mode !== 'block' ? '<button id="pePivotSel" title="選んでいる角・辺・面の真ん中に点を置く">選んだ所を点に</button>' : ''}</div>` : ''}`;
     $('#peFrame').onclick = frame;
+    $('#peSuji').onclick = () => (st.sj ? SUJI.close() : SUJI.open());
     for (const el of document.querySelectorAll('#peShowSlot [data-others]')) el.onclick = () => { st.others = keepShow('others', el.dataset.others); refresh(); };
     for (const el of E.tools.querySelectorAll('[data-axis]')) el.onclick = () => setAxis(el.dataset.axis);
     for (const el of E.tools.querySelectorAll('[data-pivot]')) el.onclick = () => setPivot(el.dataset.pivot);
@@ -1200,6 +1207,7 @@ export function initPartEdit(ctx) {
   }
   function renderRight() {
     prof?.dispose(); prof = null; binds = {};
+    if (st.sj) { SUJI.panel(); return; }
     const d = st.def, pc = block();
     let skirtRef = null;   // （付く骨「スカート（蝶番）」にする時に写す蝶番・骨）
     let hingeRef = null;   // （蝶番の軸の位置を動かす蝶番）
@@ -1834,7 +1842,8 @@ export function initPartEdit(ctx) {
     delete c.joint; delete c.jt;   // （写しはジョイントを外し、形態のずれだけ残す：issue 1293。機体の「反対側にも」と同じ）
     delete c.grp;   // （写しはグループに入れない：issue 1907）
     c.name = uniqueName(pc.name + (mirror ? '（反転）' : '（写し）'));
-    if (hullEdit(pc)) { if (mirror) { c.planes = pc.planes.map(p => [-p[0], p[1], p[2], p[3]]); if (c.ax) c.ax = [c.ax[0], -c.ax[1], -c.ax[2], c.ax[3]]; if (c.smoothF) c.smoothF = c.smoothF.map(n => [-n[0], n[1], n[2]]); if (c.smoothE) c.smoothE = c.smoothE.map(e => e.map(n => [-n[0], n[1], n[2]])); } }
+    for (const s of c.suji?.stamps ?? []) for (const k of ['g', 'c', 'mir', 'all']) delete s[k];   // （写しの型は、元の型と別々に直せる）
+    if (hullEdit(pc)) { if (mirror) { c.planes = pc.planes.map(p => [-p[0], p[1], p[2], p[3]]); if (c.suji) c.suji = moveSuji(c.suji, MIRROR.elements); if (c.ax) c.ax = [c.ax[0], -c.ax[1], -c.ax[2], c.ax[3]]; if (c.smoothF) c.smoothF = c.smoothF.map(n => [-n[0], n[1], n[2]]); if (c.smoothE) c.smoothE = c.smoothE.map(e => e.map(n => [-n[0], n[1], n[2]])); } }
     else if (mirror) c.tf = { p: [-pc.tf.p[0], pc.tf.p[1], pc.tf.p[2]], r: [pc.tf.r[0], -pc.tf.r[1], -pc.tf.r[2]], s: [-pc.tf.s[0], pc.tf.s[1], pc.tf.s[2]], ...(pc.tf.pre ? { pre: pc.tf.pre.slice() } : {}) };   // （左右の反転は左から掛かるので、pre はそのまま）
     st.def.pieces.splice(st.sel + 1, 0, c); st.sel += 1; clearSel();
     changed(true); flashBlock();
@@ -1978,6 +1987,7 @@ export function initPartEdit(ctx) {
     if (pts.length > 140) { ctx.note(`角が ${pts.length} 個あって多すぎます。分割数・面取りの段数を減らしてから変えてください`, true); return; }
     const pl = planesOf(pts);
     if (!pl) { ctx.note('この形は変えられません', true); return; }
+    if (pc.suji) pc.suji = moveSuji(pc.suji, tfMatrix(pc.tf).elements);
     for (const k of ['pts', 'depth', 'corner', 'cornerSegs', 'taper', 'tiltY', 'ridge', 'arc', 'arcC', 'segments', 'secs', 'steps', 'side', 'top', 'tf']) delete pc[k];
     pc.kind = 'hull'; pc.planes = pl; pc.bevel = 0; pc.bevelSegs = 1;
     changed(false);
@@ -2033,7 +2043,7 @@ export function initPartEdit(ctx) {
   function begin(def, replaced, isNew) {
     ctx.restPose();
     // ブロックの置き場所（pos）を形に焼き込んで、パーツの座標だけで扱う。名前はパーツの中で 1 つに
-    for (const pc of def.pieces) { if (pc.pos && pc.pos.some(v => v)) { if (kindOf(pc) === 'hull') pc.planes = movePlanes(pc.planes, pc.pos).map(p => p.map(r5)); else if (pc.tf) pc.tf.p = pc.tf.p.map((v, k) => r5(v + pc.pos[k])); } pc.pos = [0, 0, 0]; }
+    for (const pc of def.pieces) { if (pc.pos && pc.pos.some(v => v)) { if (kindOf(pc) === 'hull') { pc.planes = movePlanes(pc.planes, pc.pos).map(p => p.map(r5)); if (pc.suji && !pc.tf) pc.suji = moveSuji(pc.suji, new THREE.Matrix4().makeTranslation(...pc.pos).elements); } else if (pc.tf) pc.tf.p = pc.tf.p.map((v, k) => r5(v + pc.pos[k])); } pc.pos = [0, 0, 0]; }
     const seen = new Set();
     for (const pc of def.pieces) { let n = pc.name; for (let k = 2; seen.has(n); k++) n = `${pc.name} ${k}`; pc.name = n; seen.add(n); }
     st = { def, replaced, isNew, sel: 0, mode: 'block', corner: -1, edge: -1, face: -1, more: [], blocks: [], handles: [], helper: null, ghosts: new Map(), others: recallShow('others', 'faint', OTHERS.map(([k]) => k)), showSubs: recallShow('subs', true), showBlock: recallShow('blockout', true), sym: true, profSym: false, snap: true, face2d: 'front',
@@ -2070,6 +2080,7 @@ export function initPartEdit(ctx) {
   // ---- 3D の操作（v2.js から呼ばれる） ----
   /** クリック：角の印 → 角を選ぶ。面を選ぶ動きなら面。それ以外はブロックを選ぶ。add（Ctrl・Shift を押しながら）：角・辺・面を選び足す・外す（issue #242） */
   function pick(ndc, add = false, one = false) {
+    if (st.sj) return;   // （スジボリの間は v2-suji.js が自分で受ける）
     ray.setFromCamera(ndc, camera);
     holder.updateMatrixWorld(true);   // （作り直したばかりの角の丸は、描くまで大きさが位置の行列に入っていない：続けて押すと、ほかの丸に当たる）
     if (st.mode === 'corner' && st.handles.length) {
@@ -2083,10 +2094,11 @@ export function initPartEdit(ctx) {
     }
     const ins = instance(); if (!ins?.group) return;
     const meshes = [];
-    for (const t of [ins.group, ...ins.group.userData.extra.values()]) t.traverse(o => { if (o.isMesh && o.userData.pc) meshes.push(o); });
+    for (const t of [ins.group, ...ins.group.userData.extra.values()]) t.traverse(o => { if (o.isMesh && (o.userData.pc || o.userData.ink)) meshes.push(o); });
     for (const [m] of st.ghosts.values()) meshes.push(m);
     const hit = ray.intersectObjects(meshes, false)[0];
     if (!hit) return;
+    if (hit.object.userData.ink) hit.object = hit.object.parent;   // （スジボリの溝の面：彫ったブロックを押した事に）
     if (st.placing) { placePivot(ndc, hit); return; }   // 回す中心の点を置く
     const i = st.def.pieces.indexOf(hit.object.userData.pc);
     if (i < 0) return;
@@ -2100,6 +2112,8 @@ export function initPartEdit(ctx) {
     }
     if (st.mode === 'block') chooseBlock(i, add, one); else selectBlock(i);
   }
+  const SUJI = sujiEditor({ st: () => st, E, holder, canvas, camera, orbit, live, commit, refresh: () => refresh(),
+    meshes: () => { const ins = instance(), out = []; if (ins?.group) for (const t of [ins.group, ...ins.group.userData.extra.values()]) t.traverse(o => { if (o.isMesh && o.visible && (o.userData.ink || (o.userData.pc && !o.userData.pc.blockout))) out.push(o); }); return out; } });
   /** つかんだ時からつまみを回した分（つまみの空間）：h.q · h.q0⁻¹ */
   const turned = () => st.helper.quaternion.clone().multiply(st.hq0.clone().invert());
   /** 移動のつまみを引いている間、つまみの位置を、描かれている矢印の向き（板ならその 2 本の面の中）へ動いた所に置き直す（issue 2104、WonD さん
@@ -2196,6 +2210,7 @@ export function initPartEdit(ctx) {
     if (mod && k === 'y') { e.preventDefault(); redo(); return true; }
     if (mod && k === 'd') { e.preventDefault(); copyBlock(false); return true; }
     if (mod) return false;
+    if (st.sj && SUJI.key(k)) return true;
     if (k === 'delete') { removeBlock(); return true; }
     if (k === 'escape') { if (st.placing) { st.placing = false; if (!st.pivot) pivotMode = 'center'; ctx.note('点を置くのをやめました'); refresh(false); return true; } // 角・辺・面を選んでいれば、まずそれだけを外す。ブロックだけなら、選んだブロックを全部外す [依頼主 2027-01-01「ESCキーを押下したら選択解除できるようにして」]
       const fine = st.mode !== 'block' && selOf().length > 0;

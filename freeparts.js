@@ -217,13 +217,14 @@ function freePartsOf(def, it, shapes) {
   // 拡大の前の回転 pre（issue 1493）を持つブロックも三角形で：機体エディタの部品の置き方（位置・回転・拡大）では表せない
   // 円状に曲げたブロック（arc）も三角形で：機体エディタの部品に曲げは無く、そのまま渡すと真っすぐに戻っていた
   // 前後ミラー（mirrorZ）のブロックも三角形で：機体エディタの部品には左右のミラーしか無い（写しを焼き込んだ三角形にする）
-  const native = pc => ['hull', 'extrude', 'lathe', 'mesh', 'tri'].includes(pc.kind ?? 'hull') && !smoothHull(pc) && !Array.isArray(pc.tf?.pre) && !pc.mirrorZ && !pc.arc;
+  // スジボリのあるブロックも三角形で：彫った形と、溝の面（墨の色の部品）にして渡す
+  const native = pc => !pc.suji?.stamps?.length && ['hull', 'extrude', 'lathe', 'mesh', 'tri'].includes(pc.kind ?? 'hull') && !smoothHull(pc) && !Array.isArray(pc.tf?.pre) && !pc.mirrorZ && !pc.arc;
   if (atRest(it) && def.pieces.every(native)) return def.pieces.map(pc => barrelFix(pc, turretFix(pc, partOf(pc)), it, tracked));
   // 機体エディタに無い形を三角形にして渡す（mov：置いた位置。写しごとに 1 個）
   const asTris = (mov) => {
-    const tri = new Map(); for (const s of shapes(def)) if (!native(s.pc)) (tri.get(s.pc) ?? tri.set(s.pc, []).get(s.pc)).push(s.shape);
+    const tri = new Map(); for (const s of shapes(def)) if (!native(s.of ?? s.pc)) (tri.get(s.of ?? s.pc) ?? tri.set(s.of ?? s.pc, []).get(s.of ?? s.pc)).push(s);
     return def.pieces.flatMap(pc => (native(pc) ? [(p => { p.pos = p.pos.map((v, k) => v + mov[k]); return barrelFix(pc, turretFix(pc, p), it, tracked); })(partOf(pc))]
-      : (tri.get(pc) ?? []).map(shape => { const { tf, pos, pts, planes, side, top, secs, ...rest } = pc; return barrelFix(pc, turretFix(pc, { ...structuredClone(rest), ...shape, pos: mov.slice(), rot: [0, 0, 0], scl: [1, 1, 1] }), it, tracked, shape); })));
+      : (tri.get(pc) ?? []).map(({ pc: q, shape }) => { const { suji, tf, pos, pts, planes, side, top, secs, ...rest } = q, out = barrelFix(pc, turretFix(pc, { ...structuredClone(rest), ...shape, pos: mov.slice(), rot: [0, 0, 0], scl: [1, 1, 1] }), it, tracked, shape); if (q.inkOf) out.pivot = 'none'; return out; })));
   };
   if (atRest(it)) return asTris([0, 0, 0]);
   // 動かしただけ（回していない・拡大していない）：元の部品の並びのまま、位置だけ足す（手に持たせた武器。形の作り方・遠くの形の簡略化が元のまま残る）。
@@ -233,9 +234,9 @@ function freePartsOf(def, it, shapes) {
   if (it.rot.every(v => Math.abs(v) < 1e-9) && it.scal.every(v => Math.abs(v - 1) < 1e-9) && !(Math.abs(it.mov[0]) > 1e-9 && def.pieces.some(pc => pc.mirror)) && !def.pieces.some(smoothHull))
     return asTris(it.mov);
   const R = rotMatrix(it.rot), e = new THREE.Euler().setFromRotationMatrix(R, 'XYZ');
-  return shapes(def).map(({ pc, shape }) => {
-    const { tf, pos, pts, planes, side, top, ...rest } = pc;
-    return barrelFix(pc, { ...structuredClone(rest), ...shape, bone: groupOfPart(pc, tracked), pivot: pivotOfPart(pc) ?? 'none', glow: !!isGlowPart(pc), gun: !!isGunPart(pc), pos: it.mov.slice(), rot: [e.x, e.y, e.z], scl: it.scal.slice() }, it, tracked, shape);
+  return shapes(def).map(({ pc: q, of, shape }) => {
+    const pc = of ?? q, { suji, tf, pos, pts, planes, side, top, ...rest } = q;
+    return barrelFix(pc, { ...structuredClone(rest), ...shape, bone: groupOfPart(pc, tracked), pivot: q.inkOf ? 'none' : pivotOfPart(pc) ?? 'none', glow: !q.inkOf && !!isGlowPart(pc), gun: !!isGunPart(pc), pos: it.mov.slice(), rot: [e.x, e.y, e.z], scl: it.scal.slice() }, it, tracked, shape);
   });
 }
 
