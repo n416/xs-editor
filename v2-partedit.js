@@ -17,7 +17,7 @@ import { hasSuji } from './suji.js';
 import { moveSuji } from './suji-frame.js';
 import { sujiEditor } from './v2-suji.js';
 import { ROLE_LABEL, ROLE_COLOR, GLOW_ROLES, roleOf } from './paint.js';
-import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, drawBoxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs, cuttersOf, setOp } from './partgeo.js';
+import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, drawBoxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs, cuttersOf, setOp, arcAuto, ARC_SEGS, geoOf } from './partgeo.js';
 import { BONE_CHOICES, PIVOT_CHOICES, groupOfPart, pivotOfPart, isGlowPart, isTrackedSet, markTurret } from './freeparts.js';
 import { profileEditor, symOk, symTwin, symInsert, symRemove, mirrorRight } from './v2-profile.js';
 import { FORM_DELAY_MAX, FORM_MAX, formDelayOf, formOf, setForm, ownWhenHtml, wireOwnWhen, setOwnWhen, FORM_WHEN } from './v2-forms.js';
@@ -689,7 +689,7 @@ export function initPartEdit(ctx) {
     commit(); refresh(); ctx.note(what);
   }
   // 合体の時に、ブロックごとに違ってよい物（形・置き方・名前・グループ・形態のずれ）。ほかの設定（色・色の役・付く骨・はたらき・あたり など）はそろっている時だけ合体する
-  const FUSE_OWN = new Set(['name', 'kind', 'planes', 'pts', 'depth', 'bevel', 'bevelSegs', 'corner', 'cornerSegs', 'taper', 'tiltY', 'ridge', 'arc', 'arcC', 'segments', 'secs', 'steps',
+  const FUSE_OWN = new Set(['name', 'kind', 'planes', 'pts', 'depth', 'bevel', 'bevelSegs', 'corner', 'cornerSegs', 'taper', 'tiltY', 'ridge', 'arc', 'arcC', 'arcSegs', 'segments', 'secs', 'steps',
     'rings', 'rOut', 'rIn', 'len', 'bend', 'bendDir', 'ringN', 'ringSteps', 'capA', 'capB', 'capR', 'side', 'top', 'tf', 'pos', 'mirror', 'mirrorZ', 'arrayCount', 'arrayStep',
     'smooth', 'smoothCut', 'smoothF', 'smoothE', 'ax', 'grp', 'forms', 'tris', 'nors', 'fid', 'fusedFrom']);
   const fuseRest = p => Object.fromEntries(Object.entries(p).filter(([k]) => !FUSE_OWN.has(k)).sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -1393,6 +1393,9 @@ export function initPartEdit(ctx) {
         // 円状に曲げる（partgeo.js の arc・arcC）[しゃりんさん 2026-11-27 #色々なツールへの要望「スリットを円状に曲げて調整できるスライダーと、円状に曲げる時の中心の位置を決めるスライダー」、issue 1234]
         bind('arc', () => val(pc, 'arc'), v => { if (Number.isFinite(v)) pc.arc = Math.max(0, Math.min(1, v)); });
         bind('arcC', () => val(pc, 'arcC'), v => { if (Number.isFinite(v)) pc.arcC = v; });
+        // 曲げの分割数：空（か 0）は自動 [匿名希望0907 さん 2027-01-01 #色々なツールへの要望「円柱の曲面数の指定に近い方向」、issue 2310]
+        bind('arcSegs', () => val(pc, 'arcSegs'), v => { if (v > 0) pc.arcSegs = Math.max(ARC_SEGS[0], Math.min(ARC_SEGS[1], Math.round(v))); else delete pc.arcSegs; });
+        binds.arcSegs.blank = 0;
       } else bind('segments', () => val(pc, 'segments'), v => { pc.segments = Math.max(3, Math.min(64, Math.round(v))); });
       bind('corner', () => val(pc, 'corner'), v => { pc.corner = Math.max(0, v); });
       bind('cornerSegs', () => val(pc, 'cornerSegs'), v => { pc.cornerSegs = Math.max(1, Math.round(v)); });
@@ -1416,6 +1419,8 @@ export function initPartEdit(ctx) {
         // 曲げの中心の幅：断面の大きさの 4 倍か、繰り返しで並ぶ長さの 2 倍（打った値がはみ出す時はそれも入れる）
         const aSt = val(pc, 'arrayStep'), aLen = Math.hypot(...aSt) * (Math.max(1, Math.round(val(pc, 'arrayCount'))) - 1), CR = +Math.max(P * 4, aLen * 2, Math.abs(val(pc, 'arcC')) * 1.2).toFixed(3);
         html.push('<h2>円状に曲げる</h2>', slider('曲げ', 'arc', 0, 1, 0.01), slider('曲げの中心', 'arcC', -CR, CR, st3),
+          `<div class="sl"><label>曲げの分割数</label><input type="range" data-f="arcSegs" min="${ARC_SEGS[0]}" max="${ARC_SEGS[1]}" step="1" value="${val(pc, 'arcSegs') || arcAuto(pc)}"><input type="number" data-f="arcSegs" step="1" placeholder="自動" value="${val(pc, 'arcSegs') || ''}"></div>`,
+          '<div class="hint" id="peArcNote"></div><div class="hint">曲げの分割数：曲がる向きを分ける数。少ないほど角ばって、三角形が減る。数を消すと自動</div>',
           '<div class="hint">正面から見て、円の弧に沿って曲げる（繰り返しの写しもまとめて 1 つの円に沿う：縦に並べたスリットは同じ中心の弧になる）。曲げ 0 でまっすぐ、1 で端と端がつながって円。円の中心は下の側（向きを変えるには上の「回転」で）で、いちばん下の線が長さを変えない。曲げの中心：円の中心を上下にずらす。＋で中心が上へ寄って弧がきつく、−でゆるくなる（上へは、形が裏返らない所まで）</div>');
       }
       html.push('<div class="pebar"><button id="peToHull" title="この形の外側を、角と面を動かせる形（凸）に変える。へこみは埋まり、断面の設定は使えなくなる">角と面を動かせる形に変える</button></div>');
@@ -1540,8 +1545,16 @@ export function initPartEdit(ctx) {
       ctx.repaint(); dimOthers(); commit(); renderLeft();
     };
     if ($('#peSameRole')) $('#peSameRole').onclick = e => selectSameRole(pc, e.ctrlKey || e.shiftKey || e.metaKey);
+    // 曲げの分割数の下の行：自動の数と、いまの三角形の数。自動の間は、つまみを自動の数の所に置く
+    const arcNote = () => {
+      const el = $('#peArcNote'); if (!el) return;
+      const on = val(pc, 'arc') > 1e-4, auto = arcAuto(pc);
+      if (!val(pc, 'arcSegs')) E.right.querySelector('input[type=range][data-f="arcSegs"]').value = auto;
+      el.textContent = on ? `自動なら ${auto}。このブロックの三角形 ${(geoOf(st.def, pc).attributes.position.count / 3).toLocaleString()} 個` : '曲げが 0 の間は使わない';
+    };
+    arcNote();
     for (const el of E.right.querySelectorAll('[data-f]')) {
-      el.oninput = () => { const v = parseFloat(el.value); if (!Number.isFinite(v)) return; binds[el.dataset.f].set(v); for (const o of E.right.querySelectorAll(`[data-f="${el.dataset.f}"]`)) if (o !== el) o.value = el.type === 'range' ? fmt(v) : v; live(); prof?.draw(); };
+      el.oninput = () => { let v = parseFloat(el.value); if (!Number.isFinite(v)) { if (el.value !== '' || binds[el.dataset.f].blank === undefined) return; v = binds[el.dataset.f].blank; } binds[el.dataset.f].set(v); for (const o of E.right.querySelectorAll(`[data-f="${el.dataset.f}"]`)) if (o !== el) o.value = el.type === 'range' ? fmt(v) : v; live(); prof?.draw(); arcNote(); };
       el.onchange = () => { if (st.keepCorner) { reselectCorner(st.keepCorner); st.keepCorner = null; } commit(); refresh(false); };
     }
     for (const el of E.right.querySelectorAll('[data-c]')) el.onchange = () => { binds[el.dataset.c].set(el.checked); if (['glow', 'blockout'].includes(el.dataset.c)) ctx.rebuild(); else { ctx.regeo(st.def); refresh(false); } commit(); };
@@ -1988,7 +2001,7 @@ export function initPartEdit(ctx) {
     const pl = planesOf(pts);
     if (!pl) { ctx.note('この形は変えられません', true); return; }
     if (pc.suji) pc.suji = moveSuji(pc.suji, tfMatrix(pc.tf).elements);
-    for (const k of ['pts', 'depth', 'corner', 'cornerSegs', 'taper', 'tiltY', 'ridge', 'arc', 'arcC', 'segments', 'secs', 'steps', 'side', 'top', 'tf']) delete pc[k];
+    for (const k of ['pts', 'depth', 'corner', 'cornerSegs', 'taper', 'tiltY', 'ridge', 'arc', 'arcC', 'arcSegs', 'segments', 'secs', 'steps', 'side', 'top', 'tf']) delete pc[k];
     pc.kind = 'hull'; pc.planes = pl; pc.bevel = 0; pc.bevelSegs = 1;
     changed(false);
   }

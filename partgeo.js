@@ -7,6 +7,7 @@
 //           正面（断面の xy）から見て、ブロックを円の弧に沿って曲げる。繰り返しの写しもまとめて 1 つの円に沿わせる（縦に並べたスリットは同じ中心の弧、横に並べれば円の上に並ぶ）。
 //           円の中心は下（-y）の側。全体のいちばん下（円の内側）の線の横の長さ L が、角度 arc × 360 度の弧になる（半径 R = L ÷ 角度）。上の所ほど外の大きい弧になる。
 //           arcC：円の中心を上へずらす（＋で弧がきつく（小さく）、−でゆるく（大きく））。中心が形に入って裏返らないよう、上へは 0.9 R まで [しゃりんさん 2026-11-27 #色々なツールへの要望、issue 1234; 作り 独自]
+//           arcSegs（曲げの分割数：曲がる向きを分ける数 3〜64。0・無しは自動。issue 2310）
 //   lathe   回転体：断面 pts（右半分）を縦の軸のまわりに回す。segments（分割数）・corner
 //   loft    断面をつなぐ形：高さごとの断面 secs = [{ y, w, f, b, n, x, z, hard }, ...] を下から上へなめらかにつなぐ（凸でなくてよい）。
 //           w = 横の半分の幅、f / b = 前 / 後ろへの奥行き（b を省くと f）、n = 角ばり（2 = 楕円、大きいほど四角、1 = ひし形）、
@@ -79,7 +80,7 @@ function toCreasedNormals(geo, crease) {
 }
 export const KIND_LABEL = { hull: '面で囲った形', extrude: '押し出し', lathe: '回転体', loft: '断面をつなぐ形', bellows: '蛇腹', fused: '合体した形' };
 /** ブロックの設定の既定値（持っていない項目はこれ） */
-export const BLOCK0 = { op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, arrayStep: [0, 0.05, 0], bevel: 0, bevelSegs: 1, corner: 0, cornerSegs: 1, taper: 1, tiltY: 0, ridge: 0, arc: 0, arcC: 0, depth: 0.1, segments: 24, steps: 4, side: null, top: null,
+export const BLOCK0 = { op: 'add', mirror: false, mirrorZ: false, arrayCount: 1, arrayStep: [0, 0.05, 0], bevel: 0, bevelSegs: 1, corner: 0, cornerSegs: 1, taper: 1, tiltY: 0, ridge: 0, arc: 0, arcC: 0, arcSegs: 0, depth: 0.1, segments: 24, steps: 4, side: null, top: null,
   rings: 10, rOut: 0.05, rIn: 0.04, len: 0.15, bend: 0, bendDir: 0, ringN: 2, ringSteps: 3, capA: 0, capB: 0, capR: 1.12, blendTo: null };
 const val = (pc, k) => pc[k] ?? BLOCK0[k];
 // 丸い物（回転体・筒・輪・曲げ）の回りの分割の上限：ゲームへの書き出しで多角形にして頂点を減らす（tools/sharexs.ts --seg-cap が globalThis.__xsSegCap に入れる）。
@@ -562,8 +563,22 @@ function retri(gr, dx, x0, out) {
   out.push(...tris);
   return true;
 }
+/** 円状に曲げる時の、自動の分割の数（弧の滑らかさ。円で 64：1 つの角が 5.6 度） */
+export const arcAuto = pc => Math.max(Math.min(12, segCap()), Math.ceil(Math.min(1, val(pc, 'arc')) * Math.min(64, segCap())));
+/** 作る人が入れた曲げの分割数 arcSegs（0・無しは自動）の範囲：円柱の分割数と同じ [匿名希望0907 さん 2027-01-01 #色々なツールへの要望、issue 2310; 範囲 独自] */
+export const ARC_SEGS = [3, 64];
 /** 円状に曲げる押し出しか（arc。上の説明） */
 const bent = pc => kindOf(pc) === 'extrude' && val(pc, 'arc') > 1e-4;
+/**
+ * 入れた数（arcSegs）で分ける時の、縦の線の間隔を返す。線のすぐそば（float の丸めの差）の頂点は線の上へ寄せる：
+ * 寄せないと、端や真ん中に幅がほぼ 0 の三角形ができて、減らした数より三角形が増える
+ */
+function snapX(g, segs, more) {
+  const x0 = g.boundingBox.min.x, dx = Math.max(1e-4, (g.boundingBox.max.x - x0 + more) / segs), a = Float64Array.from(g.attributes.position.array);
+  for (let i = 0; i < a.length; i += 3) { const c = x0 + Math.round((a[i] - x0) / dx) * dx; if (Math.abs(a[i] - c) < dx * 1e-5) a[i] = c; }
+  g.setAttribute('position', new THREE.BufferAttribute(a, 3));
+  return dx;
+}
 /**
  * 円状に曲げた押し出しの、繰り返しの写しごとの形（置き方 tf まで掛けたもの。ミラーはまだ）。
  * 写しを置き方の前の座標（断面の xy）に並べてから、まとめて 1 つの円の弧に沿わせる（写しの間隔 arrayStep はパーツの座標なので、置き方の向き・大きさを戻して並べる）
@@ -572,11 +587,14 @@ function bentCopies(pc, lod, n, step) {
   const m = tfMatrix(pc.tf), back = new THREE.Matrix3().setFromMatrix4(m).invert(), s = new THREE.Vector3(...step).applyMatrix3(back);
   const arc = Math.min(1, val(pc, 'arc')), xs = pc.pts.map(q => q[0]);
   const span = (Math.max(...xs) - Math.min(...xs)) * Math.max(1, val(pc, 'taper')) + Math.abs(s.x) * (n - 1);
-  const segs = lod ? Math.max(6, Math.ceil(arc * 24)) : Math.max(Math.min(12, segCap()), Math.ceil(arc * Math.min(64, segCap())));   // 全体の横の長さを分ける数（弧の滑らかさ。円で 64：1 つの角が 5.6 度）
-  const dx = Math.max(1e-4, span / segs);
-  let base = baseGeo(pc, lod, { raw: true, dx });
+  const auto = lod ? Math.max(6, Math.ceil(arc * 24)) : arcAuto(pc), own = val(pc, 'arcSegs') > 0;   // 全体の横の長さを分ける数
+  // 入れた数（arcSegs）：遠くの形（lod）は自動の数との小さい方、ゲームへの書き出しは円柱と同じ上限（segCap）まで
+  const segs = own ? Math.max(ARC_SEGS[0], Math.min(Math.round(val(pc, 'arcSegs')), ARC_SEGS[1], lod ? auto : Infinity, segCap())) : auto;
+  let dx = Math.max(1e-4, span / segs);
+  let base = baseGeo(pc, lod, { raw: true, dx: own ? 0 : dx });
   if (base.index) base = base.toNonIndexed();
   base.computeBoundingBox();
+  if (own) dx = snapX(base, segs, Math.abs(s.x) * (n - 1));
   base = splitWideX(base, dx, base.boundingBox.min.x);
   const copies = Array.from({ length: n }, (_, k) => (k ? base.clone().translate(s.x * k, s.y * k, s.z * k) : base));
   const box = new THREE.Box3();
@@ -633,7 +651,7 @@ function merge(geos, keep = false) {
 }
 
 // ---- できあがりの形（削った後）。ブロックごとに覚えておき、設定が変わったら作り直す ----
-const shapeKey = pc => JSON.stringify([kindOf(pc), pc.planes, pc.pts, pc.depth, pc.bevel, pc.bevelSegs, pc.corner, pc.cornerSegs, pc.taper, pc.tiltY, pc.ridge, pc.arc, pc.arcC, pc.segments, pc.secs, pc.steps, pc.rings, pc.rOut, pc.rIn, pc.len, pc.bend, pc.bendDir, pc.ringN, pc.ringSteps, pc.capA, pc.capB, pc.capR, pc.side, pc.top, pc.tf, pc.mirror, pc.mirrorZ, pc.arrayCount, pc.arrayStep, pc.pos, pc.smooth, pc.smoothCut, pc.smoothF, pc.smoothE, pc.fid]);   // （smooth・smoothF・smoothE：陰の付け方も形のうち。issue 1750。fid：合体した形の三角形の印、issue 1907）
+const shapeKey = pc => JSON.stringify([kindOf(pc), pc.planes, pc.pts, pc.depth, pc.bevel, pc.bevelSegs, pc.corner, pc.cornerSegs, pc.taper, pc.tiltY, pc.ridge, pc.arc, pc.arcC, pc.arcSegs, pc.segments, pc.secs, pc.steps, pc.rings, pc.rOut, pc.rIn, pc.len, pc.bend, pc.bendDir, pc.ringN, pc.ringSteps, pc.capA, pc.capB, pc.capR, pc.side, pc.top, pc.tf, pc.mirror, pc.mirrorZ, pc.arrayCount, pc.arrayStep, pc.pos, pc.smooth, pc.smoothCut, pc.smoothF, pc.smoothE, pc.fid]);   // （smooth・smoothF・smoothE：陰の付け方も形のうち。issue 1750。fid：合体した形の三角形の印、issue 1907）
 const FINAL = new WeakMap();   // ブロック → { key, geo }
 const STALE = new Set();       // 作り直して要らなくなった形（画面が付け替えた後で捨てる）
 /** 作り直す前の形を捨てる（置いてあるメッシュを新しい形に付け替えた後で呼ぶ） */

@@ -9,7 +9,7 @@ import { JOINT_KIND, JOINT_RANGE, jointAncestors, jointById, jointsOn, syncBlock
 import { tire } from './parts/free/tires.js';
 
 // パーツエディタの形のうち、xsengine.js の部品に無い項目（partgeo.js が形にする）の既定値。AI の仕様 ai.md・ai-part.md の表と同じ
-const SHAPES = { mirrorZ: false, arc: 0, arcC: 0, secs: null, steps: 4, rings: 10, rOut: 0.05, rIn: 0.04, len: 0.15, bend: 0, bendDir: 0, ringN: 2, ringSteps: 3, capA: 0, capB: 0, capR: 1.12 };
+const SHAPES = { mirrorZ: false, arc: 0, arcC: 0, arcSegs: 0, secs: null, steps: 4, rings: 10, rOut: 0.05, rIn: 0.04, len: 0.15, bend: 0, bendDir: 0, ringN: 2, ringSteps: 3, capA: 0, capB: 0, capR: 1.12 };
 /** AI が書ける形の項目（パーツ 1 つを作るとき、ブロックへ写す項目） */
 export const AI_SHAPE_KEYS = Object.keys(SHAPES);
 // 変形（形態 2〜4 の見た目）とジョイント。形はエディタと同じ（v2-forms.js・v2-joints.js）。違うのは joint.at だけ：AI は機体（パーツ）の座標で書き、settleJoints がブロックの真ん中からの座標に直す
@@ -95,7 +95,7 @@ export function parseAiText(text) {
 }
 const RANGES = { depth: [0.001, 20], bevel: [0, 5], bevelSegs: [1, 8], corner: [0, 5], cornerSegs: [1, 8], taper: [0.05, 3],
   tiltY: [-10, 10], ridge: [0, 10], segments: [3, 64], arrayCount: [1, 16], metal: [0, 1], rough: [0, 1],
-  arc: [0, 1], arcC: [-5, 5], steps: [1, 12], rings: [1, 40], rOut: [0.001, 5], rIn: [0.001, 5], len: [0.001, 10], bend: [-270, 270], bendDir: [-360, 360], ringN: [0.6, 12], ringSteps: [2, 8], capA: [0, 5], capB: [0, 5], capR: [1, 3] };
+  arc: [0, 1], arcC: [-5, 5], arcSegs: [0, 64], steps: [1, 12], rings: [1, 40], rOut: [0.001, 5], rIn: [0.001, 5], len: [0.001, 10], bend: [-270, 270], bendDir: [-360, 360], ringN: [0.6, 12], ringSteps: [2, 8], capA: [0, 5], capB: [0, 5], capR: [1, 3] };
 const LOFT_TRIS = 12000;   // 断面をつなぐ形 1 個の、まわり × 段の上限（ゲームの近距離の上限は機体ぜんぶで 30,000 三角形）[独自]
 const num = v => Number.isFinite(v);
 /** 断面をつなぐ形（loft）の断面の並び secs の、直す所（無ければ null） */
