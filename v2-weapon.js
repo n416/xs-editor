@@ -5,6 +5,8 @@
 //   ・点：握り・銃口・刃の根元・刃の先を、印で見せ、つまみで動かす。形態ごとに持つ（形態 2 は変形する武器：スピアのロッド ⇔ サイズ）
 //       def.hand：形態 1 の握り（前から：その武器を作ったときの右手の中心。動かすと武器が手の中で動く）
 //       def.wpts = { 1: { muzzle?, tip?, base? }, 2: { hand?, muzzle?, tip?, base? } }（パーツの座標＝def.hand と同じ座標）
+//     銃口は 2 つ以上置ける（ポッチャさん 2027-01-01 #色々なツールへの要望、issue 2304）：1 つ目が muzzle、2 つ目からが muzzles（[x, y, z] の並び）。
+//     並びが撃つ順番で、ゲームは 1 発ごとに次の口から描く（最後まで行ったら最初へ）。▲ で前の番と入れ替える
 //     置いていない点は、今までどおり部品の名前で決まる（「マズル」「銃口」の部品の真ん中・「柄」「刃先」「先端」の端）
 //   書き出し（v2.js exportWeaponGlb → xsengine.js buildWeapon の opt.points・opt.form2）が点と形態 2 を武器の模型に入れる
 // 座標：パーツの座標は機体の座標（全高 3。1 は 6 m）。武器の模型は m で握る所が原点、長さは −Z（xsengine.js buildWeapon の at）
@@ -18,9 +20,27 @@ let SHAPES = null;
 let CHOICES = null;
 const shapesP = fetch('./samples/weapon-shapes.json').then(r => r.json()).then(j => { CHOICES = j.weapons ?? null; return (SHAPES = j.shapes); }).catch(() => (SHAPES = []));
 
+const MUZZLE_MAX = 16;   // 置ける銃口の数 [独自]（ゲームが読む数 client/src/models.ts TURN_MAX と同じ）
+/** 点の組 w（def.wpts[n]）の銃口を、撃つ順に */
+const muzzlesOf = w => (w?.muzzle ? [w.muzzle, ...(w.muzzles ?? [])] : []);
+/** 銃口を撃つ順の並びで書く（1 つなら前と同じ muzzle だけ） */
+const putMuzzles = (w, list) => { if (list[0]) w.muzzle = list[0]; else delete w.muzzle; if (list.length > 1) w.muzzles = list.slice(1); else delete w.muzzles; };
+/** つまみの鍵：1 つ目の銃口は 'muzzle'、2 つ目からは 'muzzle:1'・'muzzle:2' … */
+const muzzleAt = k => (k === 'muzzle' ? 0 : k.startsWith('muzzle:') ? +k.slice(7) : -1);
+const muzzleKey = i => (i ? `muzzle:${i}` : 'muzzle');
+/** 印の横の番号（銃口が 2 つ以上の時） */
+function numberSprite(n) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'); g.font = 'bold 44px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 9; g.strokeStyle = '#1b1e24'; g.strokeText(String(n), 32, 34); g.fillStyle = '#ffd24a'; g.fillText(String(n), 32, 34);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
+  s.scale.setScalar(0.07); s.position.set(0, 0, 0.055); s.renderOrder = 1000; s.raycast = () => {};
+  return s;
+}
+
 /**
  * ctx：{ gizmo, orbit, camera, items(), groups(), byId, form()（今の形態）, own(i)（i 番目の置いたパーツの武器を自分のパーツにして def を返す）,
- *        persist()（自分のパーツを残す）, save(), rebuild(), note(text), side()（'a' / 'b'：書き出す陣営） }
+ *        persist()（自分のパーツを残す）, save(), rebuild(), note(text), fire(list)（撃つ順の { pos, dir } の並びで試し撃ち）, side()（'a' / 'b'：書き出す陣営） }
  */
 export function makeWeaponBench(ctx) {
   let only = false, show = true, markers = null, dragKey = null, dragForm = 1;
@@ -28,7 +48,9 @@ export function makeWeaponBench(ctx) {
   const formN = () => Math.min(2, Math.max(1, ctx.form()));
   const defNow = () => { const i = wIndex(); return i >= 0 ? ctx.byId[ctx.items()[i].part] : null; };
   /** 形態 n の点 k（置いていなければ null）。形態 2 の握りは、置いていなければ形態 1 の握り */
-  const pointOf = (def, n, k) => (k === 'hand' ? (n === 2 ? def.wpts?.[2]?.hand ?? def.hand : def.hand) : def.wpts?.[n]?.[k]) ?? null;
+  const pointOf = (def, n, k) => (k === 'hand' ? (n === 2 ? def.wpts?.[2]?.hand ?? def.hand : def.hand) : muzzleAt(k) >= 0 ? muzzlesOf(def.wpts?.[n])[muzzleAt(k)] : def.wpts?.[n]?.[k]) ?? null;
+  /** 形態 n の点の行：握り・銃口（置いた数だけ）・刃の根元・刃の先 */
+  const keysOf = (def, n) => { const c = muzzlesOf(def.wpts?.[n]).length; return c < 2 ? KEYS : KEYS.flatMap(r => (r[0] === 'muzzle' ? Array.from({ length: c }, (_, i) => [muzzleKey(i), r[1], r[2]]) : [r])); };
   /** 部品の名前で決まる銃口（「マズル」「銃口」の足すブロックの描いた形の真ん中。書き出し xsengine.js weaponPoints と同じ決め方）。点を置いていない時の印 */
   const autoMuzzle = () => {
     const g = ctx.groups()[wIndex()];
@@ -52,7 +74,7 @@ export function makeWeaponBench(ctx) {
 
   // ---- 印と点線の箱（置いた武器の組の子：武器と一緒に動く） ----
   function clear() {
-    if (markers) { if (ctx.gizmo.object?.userData.wpt) ctx.gizmo.detach(); markers.parent?.remove(markers); markers.traverse(o => { o.geometry?.dispose(); o.material?.dispose?.(); }); markers = null; }
+    if (markers) { if (ctx.gizmo.object?.userData.wpt) ctx.gizmo.detach(); markers.parent?.remove(markers); markers.traverse(o => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose?.(); }); markers = null; }
   }
   function draw() {
     clear();
@@ -61,13 +83,15 @@ export function makeWeaponBench(ctx) {
     const def = ctx.byId[ctx.items()[i].part], n = formN();
     if (dragKey && dragForm !== n) dragKey = null;   // （別の形態へ移った：その形態の点はつままない）
     markers = new THREE.Group(); markers.name = 'weapon-bench'; markers.renderOrder = 999;
-    for (const [k, , col] of KEYS) {
+    const many = muzzlesOf(def.wpts?.[n]).length > 1;
+    for (const [k, , col] of keysOf(def, n)) {
       const p = pointOf(def, n, k) ?? (k === 'muzzle' ? autoMuzzle() : null);
       if (!p) continue;
-      const placed = k === 'hand' || !!def.wpts?.[n]?.[k];
+      const placed = k === 'hand' || muzzleAt(k) > 0 || !!def.wpts?.[n]?.[k];
       const m = new THREE.Mesh(new THREE.SphereGeometry(k === 'hand' ? 0.03 : 0.022, 16, 12), new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: placed ? 0.95 : 0.45, wireframe: !placed }));
       m.position.set(...p); m.renderOrder = 999; m.userData.wpt = k; m.raycast = () => {};
       markers.add(m);
+      if (many && muzzleAt(k) >= 0) m.add(numberSprite(muzzleAt(k) + 1));
       if (k === 'hand') {   // 握り：手の大きさの目安の輪（手の甲の向きは機体の外 −x）
         const ring = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.006, 8, 24), new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: 0.7 }));
         ring.rotation.x = Math.PI / 2; ring.renderOrder = 999; ring.raycast = () => {}; m.add(ring);
@@ -133,11 +157,13 @@ export function makeWeaponBench(ctx) {
     const warn = len && want && Math.abs(len - want) > want * LEN_WARN;
     // 向き：腕を下ろした姿勢で、銃口（無ければ刃の先）は握りより下（−y）。上にあると、ゲームでは後ろ向きに構える
     const mz = pointOf(def, 1, 'muzzle') ?? autoMuzzle() ?? pointOf(def, 1, 'tip'), upside = mz && def.hand && mz[1] > def.hand[1];
+    const count = muzzlesOf(def.wpts?.[n]).length, many = count > 1;
     const row = ([k, label, col]) => {
-      const p = pointOf(def, n, k), placed = k === 'hand' ? true : !!def.wpts?.[n]?.[k];
+      const p = pointOf(def, n, k), placed = k === 'hand' || muzzleAt(k) > 0 ? true : !!def.wpts?.[n]?.[k], mi = muzzleAt(k), num = many && mi >= 0 ? ` ${mi + 1}` : '';
       const auto = !placed && k === 'muzzle' && autoMuzzle() ? '部品の名前で' : !placed && k === 'tip' ? '形の端' : !placed && k === 'base' ? '握り' : '';
       return `<div class="row" style="align-items:center;gap:4px"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#${col.toString(16).padStart(6, '0')}"></span>`
-        + `<span style="flex:1">${label}${placed && p ? '' : `<span class="hint">（${auto || 'なし'}）</span>`}</span>`
+        + `<span style="flex:1">${label}${num}${placed && p ? '' : `<span class="hint">（${auto || 'なし'}）</span>`}</span>`
+        + (many && mi > 0 ? `<button class="small" data-wup="${mi}" title="撃つ順番を 1 つ前へ">▲</button>` : '')
         + `<button class="small ${dragKey === k && dragForm === n ? 'acc' : ''}" data-wgrab="${k}" title="つまみで動かす（もう一度押すとやめる）">${placed ? 'つまむ' : '置く'}</button>`
         + (k !== 'hand' && placed ? `<button class="small" data-wdrop="${k}" title="この点を外す（部品の名前・形の端に戻る）">外す</button>` : '') + '</div>';
     };
@@ -145,7 +171,9 @@ export function makeWeaponBench(ctx) {
       + `<label class="chk" style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="wOnly" ${only ? 'checked' : ''}>武器だけを見る</label><label class="chk" style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="wShow" ${show ? 'checked' : ''}>点と目安を出す</label>`
       + `<div class="row" style="gap:4px"><label style="flex:none">元の武器</label><select id="wBase" style="flex:1;min-width:0" title="どのゲームの武器の見た目にするか。今のゲームの形を点線の箱で重ねる"><option value="">（選ぶ）</option>${opts}</select></div>`
       + `<div class="row" style="gap:4px"><label style="flex:none">陣営</label><select id="wSide"><option value="a" ${sideOf(def) === 'a' ? 'selected' : ''}>連合</option><option value="b" ${sideOf(def) === 'b' ? 'selected' : ''}>GIO</option></select></div>`
-      + `<div class="hint">点（形態 ${n}${ctx.form() > 2 ? '。形態 3 からは形態 2 の点' : ''}）：</div>` + KEYS.map(row).join('')
+      + `<div class="hint">点（形態 ${n}${ctx.form() > 2 ? '。形態 3 からは形態 2 の点' : ''}）：</div>` + keysOf(def, n).map(row).join('')
+      + `<div class="row" style="gap:4px"><button class="small" id="wMuzzleAdd" ${count >= MUZZLE_MAX ? 'disabled' : ''} title="銃口をもう 1 つ置く。ゲームでは 1 発ごとに、番号の順で次の銃口から弾・ビームが出る">＋ 銃口を足す</button><button class="small" id="wFire" title="置いた銃口から、番号の順に試しにビームを撃って見せる">銃口から試し撃ち</button></div>`
+      + (many ? '<div class="hint">番号が撃つ順番：1 発ごとに次の銃口から出て、最後まで行ったら最初へ戻る。変わるのは出る場所だけで、威力・連射・当たりは今の武器のまま</div>' : '')
       + `<div class="hint">長さ：握りから先まで ${len ? len.toFixed(2) + ' m' : '—'}${want ? `（今のゲームの形 ${want.toFixed(2)} m）` : ''}${warn ? ` <b style="color:var(--warn)">長さが今の形と大きく違います。${sh.kind === 'melee' ? '格闘の当たりの届きは今のままです' : '射程・当たりは今のままです'}</b>` : ''}</div>`
       // （ビームサーベル：柄の先の光るブロックが、ゲームの刃になる。client/src/models.ts ownBeam、issue 1053）
       + (cur === 'saber' ? '<div class="hint">ビームサーベル：柄の先に光るブロック（パーツエディタで色の役を「発光」に、または「発光する」）を置くと、ゲームではその形と色が刃になる（振る間だけ出て、柄の口から伸びる）。置かなければ、今までどおり陣営の色の光の刃</div>' : '')
@@ -155,8 +183,37 @@ export function makeWeaponBench(ctx) {
     el.querySelector('#wShow').onchange = e => { show = e.target.checked; if (!show) dragKey = null; draw(); };
     el.querySelector('#wBase').onchange = e => { const d = ctx.own(wIndex()); if (!d) return; d.wbase = e.target.value || undefined; d.wbaseName = e.target.selectedOptions[0]?.dataset.name || undefined; ctx.persist(); ctx.save(); draw(); render(); };
     el.querySelector('#wSide').onchange = e => { const d = ctx.own(wIndex()); if (!d) return; d.faction = e.target.value; ctx.persist(); ctx.save(); draw(); render(); };
+    el.querySelector('#wMuzzleAdd').onclick = addMuzzle;
+    el.querySelector('#wFire').onclick = fire;
+    for (const b of el.querySelectorAll('[data-wup]')) b.onclick = () => { dragKey = null; editMuzzles(list => { const l = list.slice(), i = +b.dataset.wup; [l[i - 1], l[i]] = [l[i], l[i - 1]]; return l; }); };
     for (const b of el.querySelectorAll('[data-wgrab]')) b.onclick = () => grab(b.dataset.wgrab);
-    for (const b of el.querySelectorAll('[data-wdrop]')) b.onclick = () => { const d = ctx.own(wIndex()); if (!d) return; delete d.wpts?.[formN()]?.[b.dataset.wdrop]; tidy(d); dragKey = null; ctx.persist(); ctx.save(); ctx.rebuild(); };
+    for (const b of el.querySelectorAll('[data-wdrop]')) b.onclick = () => { const d = ctx.own(wIndex()); if (!d) return; const w = d.wpts?.[formN()], k = b.dataset.wdrop, mi = muzzleAt(k); if (w && mi >= 0) putMuzzles(w, muzzlesOf(w).filter((_, i) => i !== mi)); else delete w?.[k]; tidy(d); dragKey = null; ctx.persist(); ctx.save(); ctx.rebuild(); };
+  }
+  /** 形態 n の銃口の並びを書き換えて残す */
+  function editMuzzles(change) {
+    const d = ctx.own(wIndex()); if (!d) return;
+    const n = formN(), w = { ...(d.wpts?.[n] ?? {}) };
+    putMuzzles(w, change(muzzlesOf(w), d, n));
+    d.wpts = { ...(d.wpts ?? {}), [n]: w };
+    ctx.persist(); ctx.save(); show = true; ctx.rebuild();
+  }
+  /** 銃口をもう 1 つ：最後の銃口の横に置いて、つまみを付ける。まだ 1 つも置いていなければ、先に今の銃口（名前で決まる所）を 1 番として置く */
+  function addMuzzle() {
+    editMuzzles((list, d, n) => {
+      const l = list.length ? list.slice() : [autoMuzzle() ?? [d.hand[0], d.hand[1] - 0.25, d.hand[2]]], [x, y, z] = l[l.length - 1];
+      l.push([x + 0.05, y, z]); dragKey = muzzleKey(l.length - 1); dragForm = n;
+      return l.map(p => p.map(v => +v.toFixed(4)));
+    });
+  }
+  /** 置いた銃口（無ければ名前で決まる所）から、撃つ順に試し撃ち。向きは武器の長さの向き（パーツの −y） */
+  function fire() {
+    const def = defNow(), g = ctx.groups()[wIndex()];
+    if (!def || !g) return;
+    const auto = autoMuzzle(), at = muzzlesOf(def.wpts?.[formN()]), list = at.length ? at : auto ? [auto] : [];
+    if (!list.length) { ctx.note('銃口がありません。「銃口」を置いてください', true); return; }
+    const h = holderOf(g); h.updateWorldMatrix(true, false);
+    const dir = new THREE.Vector3(0, -1, 0).transformDirection(h.matrixWorld);
+    ctx.fire(list.map(p => ({ pos: new THREE.Vector3(...p).applyMatrix4(h.matrixWorld), dir })));
   }
   const tidy = d => { for (const n of [1, 2]) if (d.wpts?.[n] && !Object.keys(d.wpts[n]).length) delete d.wpts[n]; if (d.wpts && !Object.keys(d.wpts).length) delete d.wpts; };
   /** 点 k をつまみに付ける（無ければ、今の形の真ん中あたりに置いてから） */
@@ -164,7 +221,7 @@ export function makeWeaponBench(ctx) {
     if (dragKey === k && dragForm === formN()) { dragKey = null; ctx.gizmo.detach(); render(); return; }
     const d = ctx.own(wIndex()); if (!d) return;
     const n = formN();
-    if (k !== 'hand' && !d.wpts?.[n]?.[k]) {
+    if (k !== 'hand' && muzzleAt(k) < 1 && !d.wpts?.[n]?.[k]) {
       const start = (k === 'muzzle' ? autoMuzzle() : null) ?? pointOf(d, n, k) ?? (k === 'base' ? d.hand : null) ?? [d.hand[0], d.hand[1] - (k === 'tip' ? 0.5 : 0.25), d.hand[2]];
       d.wpts = { ...(d.wpts ?? {}), [n]: { ...(d.wpts?.[n] ?? {}), [k]: start.map(v => +v.toFixed(4)) } };
       ctx.persist();
@@ -185,7 +242,7 @@ export function makeWeaponBench(ctx) {
       if (!o?.userData.wpt) return false;
       const d = defNow(), n = formN(), k = o.userData.wpt, p = o.position.toArray().map(v => +v.toFixed(4));
       if (k === 'hand' && n === 1) return true;   // （形態 1 の握りは、離した時に武器ごと動かす：onDragEnd）
-      if (k === 'hand') d.wpts[2].hand = p; else d.wpts[n][k] = p;
+      if (k === 'hand') d.wpts[2].hand = p; else if (muzzleAt(k) > 0) d.wpts[n].muzzles[muzzleAt(k) - 1] = p; else d.wpts[n][k] = p;
       render();
       return true;
     },

@@ -184,6 +184,7 @@ export function checkAiParts(list) {
     if (p.glow !== undefined && p.glow !== null && typeof p.glow !== 'boolean') return bad('glow は true か false です');
     if (p.arc && kind !== 'extrude') return bad('arc は押し出し（extrude）の部品だけに使えます');
     if (p.mouth !== undefined && p.mouth !== null && !(p.mouth in MOUTH_NODE)) return bad(`mouth は ${Object.keys(MOUTH_NODE).join(' / ')} のどれかです`);
+    if (p.mouthN !== undefined && p.mouthN !== null && !(Number.isInteger(p.mouthN) && p.mouthN >= 1 && p.mouthN <= 99)) return bad('mouthN は 1〜99 の整数です');
     if (p.bendJoint !== undefined && p.bendJoint !== null && !(BEND_TO.includes(p.bendJoint.to) && num(p.bendJoint.w) && p.bendJoint.w > 0)) return bad(`bendJoint は { "to": ${BEND_TO.join(' / ')} のどれか, "w": 幅 } です`);
     if (p.op === 'sub' && (p.forms || p.joint || p.jt)) return bad('引く部品（op: "sub"）は、変形・ジョイントに使えません（削られる部品の方に書くと、穴も一緒に動きます）');
     if (p.forms != null) { const why = badForms(p.forms); if (why) return bad(why); }

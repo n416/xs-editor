@@ -34,6 +34,8 @@ const OTHERS = [['faint', '薄く'], ['hide', '隠す'], ['show', 'そのまま'
 /** 「武器の口」（issue #144）：その武器の弾・ビームが、このブロックの真ん中から出る（ゲーム用に書き出した形で。xsengine.js MOUTH_NODE）。武器の種類と強さは機体の種別で決まる */
 export const MOUTH_CHOICES = { '': 'なし（名前に「銃口」「ビームの口」があればそこ）', muzzle: '手に持つ武器の銃口', arm: '腕の武器の口（ビーム・腕の銃）', head: '頭の機関砲の口', chest: '胸の武器の口', belly: '腹の武器の口', shoulder: '肩の砲・ロケットの口', back: 'ミサイルの発射口（背中・肩当て）', shield: '盾の武器の口', leg: '脚の武器の口（左右）', anchor: 'ハンドアンカー・ヒート・ウィップを出す口（左右。右から出す）' };
 const mouthRow = pc => `<div class="row"><label>武器の口</label><select id="peMouth">${Object.entries(MOUTH_CHOICES).map(([k, v]) => `<option value="${k}" ${(pc.mouth ?? '') === k ? 'selected' : ''}>${v}</option>`).join('')}</select><button id="peFire" class="small" title="選んだ口から、試しにビームを撃って見せる（このブロックの真ん中から機体の前へ）">試し撃ち</button></div>
+  ${pc.mouth && pc.mouth !== 'anchor' ? `<div class="row"><label>撃つ順番</label><input type="number" id="peMouthN" min="1" max="99" step="1" value="${pc.mouthN ?? ''}" placeholder="なし" title="同じ種類の口を 2 つ以上置く時の番号。1 発ごとに、番号の小さい口から順に出る"></div>
+  <div class="hint">同じ種類の口を 2 つ以上のブロックに付けて番号を入れると、1 発ごとに番号の順で次の口から出る（最後まで行ったら最初へ。同じ番号は 1 つの口）。番号が無ければ、全部をまとめた真ん中から出る</div>` : ''}
   <div class="hint">その種類の武器を撃つと、弾やビームがこのブロックの真ん中から出る（ゲーム用に書き出した形で）。決まるのは出る場所だけで、武器の種類と強さは機体の種別で決まる。左右のある口（腕・頭・肩・ミサイル）は、ブロックが機体のどちら側にあるかで左右が決まる</div>`;
 /** 「パージで外れる」（ブロックの印 pc.purge。v2-forms.js purgedDoc）：check は右の欄のチェックの作り方 */
 const purgeRow = check => check('パージで外れる（増加装甲の機体のスキンで、パージした後の姿から除く）', 'purge', 'ゲームでパージした時に、このブロックだけが外れる（増加装甲を付けて出る XS のスキンで使う。ほかの XS では何も起きない）。置いたパーツを丸ごと外すのは、右の「置いたパーツ」の「パージで外れる」。外れた後の姿は、パーツエディタを閉じて 3D の上の「見せ方 ▾」の「パージ後」で見られる');
@@ -1517,7 +1519,9 @@ export function initPartEdit(ctx) {
       moveHinge(d, hingeRef, y, z); ctx.rebuild(); commit(); refresh();
     };
     if ($('#peKneeBone')) $('#peKneeBone').onchange = e => { pc.bone = e.target.value; ctx.rebuild(); commit(); renderRight(); };
-    if ($('#peMouth')) { $('#peMouth').onchange = e => { if (e.target.value) pc.mouth = e.target.value; else delete pc.mouth; commit(); }; $('#peFire').onclick = () => ctx.testFire(pc); }
+    if ($('#peMouth')) { $('#peMouth').onchange = e => { if (e.target.value) pc.mouth = e.target.value; else delete pc.mouth; if (!pc.mouth || pc.mouth === 'anchor') delete pc.mouthN; commit(); renderRight(); };
+      if ($('#peMouthN')) $('#peMouthN').onchange = e => { const n = Math.round(+e.target.value); if (e.target.value !== '' && n >= 1) pc.mouthN = Math.min(99, n); else delete pc.mouthN; e.target.value = pc.mouthN ?? ''; commit(); };
+      $('#peFire').onclick = () => ctx.testFire(pc); }
     if ($('#peBake')) $('#peBake').onclick = bakeTf;
     if (!sub) { wireForms([pc], pc); wireJoint(pc); }
     if ($('#peBlend')) $('#peBlend').onchange = e => { if (e.target.value) pc.blendTo = e.target.value; else delete pc.blendTo; commit(); };

@@ -435,6 +435,7 @@ export function liftPieces(def, n, N, boxOf, stretch, jointsOf, sync, shown = pc
   // 武器の点（v2-weapon.js、形態 1・2 だけ）：形態 2 の点を形態 1 に（手で持つ所は def.hand）
   if (n === 2 && def.wpts?.[2]) {
     const { hand, ...pts } = def.wpts[2];
+    if (pts.muzzle) delete def.wpts[1]?.muzzles;   // （銃口は全部まとめて形態 2 の物に：形態 1 の 2 つ目からを残さない、issue 2304）
     if (Object.keys(pts).length) def.wpts[1] = { ...(def.wpts[1] ?? {}), ...pts };
     if (hand) def.hand = hand.slice();
     delete def.wpts[2];

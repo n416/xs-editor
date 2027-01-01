@@ -58,6 +58,7 @@ export const DEFAULTS = {
                            //     隣どうしでない骨の組なら何もしない（硬い部品のまま）
   mid: null,               // ... and the x of its centre line (left and right spheres mirror about it; none = 0)
   precut: false,           // kind 'tri' from Ver2, already cut by the cutters of its own part (partgeo.js): not cut again here
+  mouthN: null,            // 武器の口の撃つ順番（mouthOrder、1〜99）。null = 番号なし
   jet: null,               // Ver2's nozzle part or flame point (parts/back/jetshield.js): { r: the mouth's radius, point: a flame point with no
                            //     shape (a blockout) }; its mouth at the part's origin, blowing along its -z. A flame comes out of each (nozzlesOf);
                            //     with a flame point among them, from these alone (the parts named 噴射口 no longer)
@@ -952,6 +953,11 @@ export const MOUTH_NODE = { muzzle: 'muzzle', arm: 'arm_muzzle', head: 'mouth_he
 // （アンカー anchor：ハンドアンカー・ヒート・ロッドのワイヤーを出す口、左右 1 つずつ。ゲームは右（無ければ左）から線を出す。当たりはサーバーのまま、見た目だけ。
 //  ポッチャさん 2026-12-10 #色々なツールへの要望「機体エディタにて、ハンドアンカーなどを出す口を指定できるようにしてほしい」、issue 1709）
 // （脚 leg：脚の武器の口、左右 1 つずつ。節はほかの口と同じくそのブロックの骨（すね shin_l / shin_r など）の子で、脚の動きと一緒に動く。issue 1435）
+/** 武器の口の「撃つ順番」（ブロックの mouthN、1〜99 の整数。無ければ null）。番号のある口は番号ごとに別の口になる：同じ種類（左右のある物はその側）の 1 つ目の節が
+ *  今までの名前、2 つ目からは名前 + _m2・_m3 …で、どれも extras の order に番号を持つ。ゲームは 1 発ごとにその順で次の口から描く（client/src/models.ts mouthTurns）。
+ *  番号の無いブロックは今までどおり、まとめて 1 つの口（番号のある物があれば最後の番）。見た目だけ [ポッチャさん 2027-01-01 #色々なツールへの要望、issue 2304] */
+const mouthOrder = p => (Number.isInteger(p.mouthN) && p.mouthN >= 1 && p.mouthN <= 99 ? p.mouthN : null);
+const LAST_TURN = 100;   // （番号の無い口の番：番号のどれよりも後）
 const MOUTH_SIDED = new Set(['arm', 'head', 'shoulder', 'back', 'leg', 'anchor']);
 /** where the game turns side s's wrist (editor space; client/src/wristbone.ts): the middle of the corners of the parts 「腕・前腕（…）・手首」 on
  *  that forearm, else the corner of its 「腕・手（…）」 parts nearest the elbow (corners shared as the export welds them); with neither (a hand
@@ -1021,11 +1027,16 @@ function attachPoints(pieces) {
     for (const [box, half] of halves) {
       const cx = box.min.x + box.max.x, side = half ?? (/_l$/.test(pc.bone) ? 'l' : /_r$/.test(pc.bone) ? 'r' : cx >= 0 ? 'l' : 'r');
       const name = MOUTH_NODE[k] + (MOUTH_SIDED.has(k) ? '_' + side : '');
-      if (!marks.has(name)) marks.set(name, { box: new THREE.Box3(), bone: pc.bone });
-      marks.get(name).box.union(box);
+      const order = mouthOrder(pc.part), key = name + '#' + (order ?? '');
+      if (!marks.has(key)) marks.set(key, { name, order, box: new THREE.Box3(), bone: pc.bone });
+      marks.get(key).box.union(box);
     }
   }
-  for (const [name, m] of marks) out[name] = { pos: m.box.getCenter(new THREE.Vector3()), bone: m.bone };
+  const byName = new Map();
+  for (const m of marks.values()) byName.set(m.name, [...(byName.get(m.name) ?? []), m]);
+  const ordered = [...marks.values()].some(m => m.order != null);
+  for (const [name, list] of byName) list.sort((a, b) => (a.order ?? LAST_TURN) - (b.order ?? LAST_TURN))
+    .forEach((m, i) => { out[i ? `${name}_m${i + 1}` : name] = { pos: m.box.getCenter(new THREE.Vector3()), bone: m.bone, ...(ordered ? { order: m.order ?? LAST_TURN } : {}) }; });
   // a unit whose right forearm ends in a weapon, with no hand (アマビコさんの「アッガーノB案」, m_y2YjoFE69TMI: the launcher on the
   // right arm, the fist on the left): what is held (the heat axe's claws) comes out of the arm's beam mouth, not loose at the shoulder [独自]
   if (!out.hand_r && out.arm_muzzle_r?.bone === 'forearm_r') out.hand_r = { pos: out.arm_muzzle_r.pos.clone(), bone: 'forearm_r' };
@@ -1689,6 +1700,7 @@ function buildGameModel(opt = {}) {
   for (const [name, a] of Object.entries(attach)) if (a && bones[a.bone]) {
     const n = new THREE.Bone(); n.name = name;
     n.position.copy(toGame(a.pos, floor).sub(toGame(at[a.bone], floor)));
+    if (a.order != null) n.userData.order = a.order;   // （武器の口の撃つ順番、mouthOrder）
     bones[a.bone].add(n);
   }
   // 手首 (骨の原点, WonD さん 2026-12-05): only on a side whose wrist was moved, a node wrist_<s> under the forearm where the game's wrist bone
@@ -2025,7 +2037,8 @@ function buildVehicle(kind) {
 // hand) and the unit's front along +Y: the frame the game's melee props are made in. Nodes: `muzzle` (a part named
 // マズル / 銃口), `blade_base` (the grip) and `blade_tip` (the far end).
 // opt.points: the points placed in the editor's weapon bench (xs-editor/v2-weapon.js), in the same space as `hand`:
-//   { muzzle?, tip?, base? } — each [x, y, z]; one not placed is found as before (by the parts' names).
+//   { muzzle?, muzzles?, tip?, base? } — each [x, y, z]; one not placed is found as before (by the parts' names). muzzles: the 2nd muzzle and
+//   on, in the order they fire: the nodes `muzzle_m2`, `muzzle_m3` … (形態 2: `muzzle_2_m2` …); the game draws each shot from the next one (issue 2304)
 // opt.form2: a weapon that changes shape (its 形態 2, a transforming weapon such as the twin spear): { parts, hand?, points? } — the
 //   parts of 形態 2 (v2-forms.js bakeForm with shrinkHidden: the same pieces in the same order, so the same triangles). Its shape goes
 //   into the model as one morph target on each mesh (the game moves the weapon from 0 to 1 when its mode changes), and its points as
@@ -2061,22 +2074,27 @@ function weaponGroups(h) {
 function weaponPoints(h, pts = {}) {
   const at = (x, y, z) => [-(x - h[0]) * UNIT_M, (z - h[2]) * UNIT_M, (y - h[1]) * UNIT_M];
   const out = {};
-  if (pts?.muzzle) out.muzzle = at(...pts.muzzle);
+  if (pts?.muzzle) { out.muzzle = at(...pts.muzzle); if (pts.muzzles?.length) out.muzzles = pts.muzzles.map(p => at(...p)); }
   else {
     // （「武器の口」の印（mouth: 'muzzle'）のブロックがあれば、名前より先に、その全部の箱の、握りから遠い方の端の面の真ん中（印は長い銃身・軸に付く事があり、
     //  真ん中では銃口の 2 m 奥になった）。名前で見つけた物は今までどおり箱の真ん中。前は名前だけを見ていて、印しか無い武器（エクサス沿岸警備仕様の複合武装ユニット）は銃口の点が無いまま書き出され、弾が銃口から約 4 m 離れた所から出た、issue 2095）
     const solid = parts.filter(p => p.op === 'add' && !p.blockout), marked = solid.filter(p => p.mouth === 'muzzle');
     const mz = marked.length ? marked : solid.filter(p => /マズル|銃口/.test(p.name)).slice(0, 1);
-    if (mz.length) {
+    // （印のブロックに「撃つ順番」の番号があれば、番号ごとに別の銃口：1 つ目が muzzle、残りが muzzles。issue 2304）
+    const turns = new Map();
+    for (const p of mz) { const n = marked.length ? mouthOrder(p) ?? LAST_TURN : 0; turns.set(n, [...(turns.get(n) ?? []), p]); }
+    const spots = [...turns].sort((a, b) => a[0] - b[0]).map(([, mz]) => {
       const bb = new THREE.Box3();
       for (const p of mz) for (const g of worldGeometries(p)) { g.computeBoundingBox(); bb.union(g.boundingBox); }
-      const c = bb.getCenter(new THREE.Vector3());
-      out.muzzle = at(c.x, c.y, c.z);
+      const c = bb.getCenter(new THREE.Vector3()), spot = at(c.x, c.y, c.z);
       if (marked.length) {
-        const m = out.muzzle.map(Math.abs), k = m.indexOf(Math.max(...m)), ends = [at(...bb.min.toArray())[k], at(...bb.max.toArray())[k]];
-        out.muzzle[k] = out.muzzle[k] < 0 ? Math.min(...ends) : Math.max(...ends);
+        const m = spot.map(Math.abs), k = m.indexOf(Math.max(...m)), ends = [at(...bb.min.toArray())[k], at(...bb.max.toArray())[k]];
+        spot[k] = spot[k] < 0 ? Math.min(...ends) : Math.max(...ends);
       }
-    }
+      return spot;
+    });
+    if (spots.length) out.muzzle = spots[0];
+    if (spots.length > 1) out.muzzles = spots.slice(1);
   }
   // the far end the game's cuts are measured to: the end of a part named 柄 / 刃先 / 先端 when there is one, else of
   // everything that does not glow
@@ -2109,7 +2127,7 @@ function buildWeapon(hand, opt = {}) {
     const scP = P => { for (let i = 0; i < P.length; i++) P[i] *= sc[i % 3]; };
     const scN = N => { if (!N) return; for (let i = 0; i < N.length; i += 3) { const x = N[i] / sc[0], y = N[i + 1] / sc[1], z = N[i + 2] / sc[2], l = Math.hypot(x, y, z) || 1; N[i] = x / l; N[i + 1] = y / l; N[i + 2] = z / l; } };
     for (const gm of [groups, g2]) if (gm) for (const g of gm.values()) { scP(g.P); scN(g.N); }
-    for (const q of [pts, pts2]) if (q) for (const k of Object.keys(q)) if (Array.isArray(q[k])) q[k] = q[k].map((v, i) => v * sc[i]);
+    for (const q of [pts, pts2]) if (q) for (const k of Object.keys(q)) if (Array.isArray(q[k])) q[k] = Array.isArray(q[k][0]) ? q[k].map(p => p.map((v, i) => v * sc[i])) : q[k].map((v, i) => v * sc[i]);
   }
   let tris = 0, gi = 0;
   const mats = [], box = new THREE.Box3(), _p = new THREE.Vector3();
@@ -2146,18 +2164,19 @@ function buildWeapon(hand, opt = {}) {
     tris += P.length / 9; mats.push(mat.name);
   }
   const node = (name, p) => { const o = new THREE.Object3D(); o.name = name; o.position.set(...p); root.add(o); return o; };
-  if (pts.muzzle) node('muzzle', pts.muzzle);
+  const muzzleNodes = (name, p) => { if (p.muzzle) [p.muzzle, ...(p.muzzles ?? [])].forEach((at, i) => node(i ? `${name}_m${i + 1}` : name, at)); };
+  muzzleNodes('muzzle', pts);
   node('blade_base', pts.base);
   node('blade_tip', pts.tip);
   if (form2) {
-    if (pts2.muzzle) node('muzzle_2', pts2.muzzle);
+    muzzleNodes('muzzle_2', pts2);
     node('blade_base_2', pts2.base);
     node('blade_tip_2', pts2.tip);
     const h2 = opt.form2.hand;
     node('grip_2', h2 ? [-(h2[0] - h[0]) * UNIT_M * (sc?.[0] ?? 1), (h2[2] - h[2]) * UNIT_M * (sc?.[1] ?? 1), (h2[1] - h[1]) * UNIT_M * (sc?.[2] ?? 1)] : [0, 0, 0]);
   }
   const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
-  return { root, report: { len: -pts.tip[2], behind: box.isEmpty() ? 0 : box.max.z, width: size.x, height: size.y, tris: Math.round(tris), calls: groups.size, materials: mats, muzzle: !!pts.muzzle, points: pts, ...(form2 ? { form2: { ...form2, points: pts2 } } : {}) } };
+  return { root, report: { len: -pts.tip[2], behind: box.isEmpty() ? 0 : box.max.z, width: size.x, height: size.y, tris: Math.round(tris), calls: groups.size, materials: mats, muzzle: !!pts.muzzle, muzzles: pts.muzzle ? 1 + (pts.muzzles?.length ?? 0) : 0, points: pts, ...(form2 ? { form2: { ...form2, points: pts2 } } : {}) } };
 }
 
 // ---------- a body or a whole unit from 機体エディタ Ver2 / the body tools replaces the loaded model's body ----------

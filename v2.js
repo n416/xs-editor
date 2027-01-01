@@ -191,7 +191,7 @@ const bench = makeWeaponBench({
   get gizmo() { return gizmo; }, get orbit() { return orbit; }, get camera() { return camera; }, byId,
   items: () => items, groups: () => groups, form: () => formNow,
   own: i => { const it = items[i]; if (!it) return null; const d = byId[it.part]; if (d?.user) return d; const c = makeUserCopy(d); keepUser(c); it.part = c.id; return c; },
-  persist: () => persistUser(), save: () => save(), rebuild: () => rebuild(), note: (t, w) => note(t, w),
+  persist: () => persistUser(), save: () => save(), rebuild: () => rebuild(), note: (t, w) => note(t, w), fire: list => fireInTurn(list),
   side: () => ($('#gameId').value[0] === 'b' ? 'b' : 'a'),
 });
 gizmo.addEventListener('dragging-changed', e => { orbit.enabled = !e.value; if (!PE.active() && gizmo.object?.userData.wpt) { if (!e.value) bench?.onDragEnd(); return; } if (PE.active()) { if (!e.value) PE.onDragEnd(); return; } if (e.value) { if (gizmo.object === pivot) pivotStart(); return; } save(); rebuild(); });
@@ -3268,6 +3268,19 @@ function fillItemForm() {
 // ---- 武器の口の試し撃ち（issue #144）：「武器の口」を選んだブロックの真ん中から、機体の前（+Z）へ短いビームを見せる。見た目だけ ----
 const shotGeo = new THREE.CylinderGeometry(0.022, 0.022, 1, 10).rotateX(Math.PI / 2).translate(0, 0, 0.5);
 let shots = [];
+/** 1 本の試し撃ちのビーム：p から向き dir（無ければ機体の前 +Z）へ、時刻 t0 に */
+function addShot(p, t0, dir = null) {
+  const m = new THREE.Mesh(shotGeo, new THREE.MeshBasicMaterial({ color: 0x8cecff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  if (dir) m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+  m.position.copy(p); m.scale.set(1, 1, 1e-3); m.renderOrder = 12; m.visible = false; scene.add(m);
+  shots.push({ m, t0 });
+}
+/** 撃つ順の並び [{ pos, dir?, n? }] から 1 発ずつ、2 周（同じ番号 n は同時。issue 2304） */
+function fireInTurn(list) {
+  const t0 = performance.now(), turns = [...new Set(list.map((s, i) => s.n ?? `i${i}`))];
+  for (let k = 0; k < 2; k++) list.forEach((s, i) => addShot(s.pos, t0 + (k * turns.length + turns.indexOf(s.n ?? `i${i}`)) * 260, s.dir));
+  note(`${turns.length} か所の銃口から、番号の順に撃ちました（見た目だけ。ゲームでは 1 発ごとに次の銃口から出る）`);
+}
 function testFire(only) {
   const at = [];
   for (const t of formRoots()) t.traverse(o => {
@@ -3276,16 +3289,14 @@ function testFire(only) {
     // （カタログ型のパーツは、ミラー・繰り返しの写しが 1 つのメッシュ：写しごとに）
     for (const g of o.userData.inst == null && !o.userData.meshPart ? instGeosOf(o.userData.def, o.userData.pc) : [o.geometry]) {
       if (!g.boundingBox) g.computeBoundingBox();
-      at.push(g.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(o.matrixWorld));
+      at.push({ pos: g.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(o.matrixWorld), n: o.userData.pc.mouthN ?? null });
     }
   });
   if (!at.length) { note(only ? '先にこのブロックの「武器の口」を選んでください' : '「武器の口」を選んだブロックがありません（パーツエディタでブロックを選び、右の「ゲーム用」の「武器の口」で選ぶ）', true); return; }
+  // （「撃つ順番」の番号のある口があれば、番号の順に 1 つずつ。番号の無い口は最後）
+  if (!only && at.some(s => s.n != null)) { fireInTurn(at.map(s => ({ pos: s.pos, n: s.n ?? 100 })).sort((a, b) => a.n - b.n)); return; }
   const t0 = performance.now();
-  for (const p of at) for (let k = 0; k < 3; k++) {
-    const m = new THREE.Mesh(shotGeo, new THREE.MeshBasicMaterial({ color: 0x8cecff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-    m.position.copy(p); m.scale.set(1, 1, 1e-3); m.renderOrder = 12; m.visible = false; scene.add(m);
-    shots.push({ m, t0: t0 + k * 260 });
-  }
+  for (const s of at) for (let k = 0; k < 3; k++) addShot(s.pos, t0 + k * 260);
   note(`${at.length} か所の武器の口から撃ちました（見た目だけ。ゲームでは、その種類の武器を撃つとここから出る）`);
 }
 function shotTick(now) {
@@ -4218,9 +4229,9 @@ $('#bWeaponGlb').onclick = async () => {
     const r = await exportWeaponGlb(def, shape), p = r.report;
     const bin = atob(r.glb), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([u8], { type: 'model/gltf-binary' })); a.download = file; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    box.innerHTML = `<b>${file} を書き出しました</b>（${(u8.length / 1024).toFixed(0)} KB）<br>握る所から先まで ${p.len.toFixed(2)} m・後ろへ ${p.behind.toFixed(2)} m、三角形 ${p.tris.toLocaleString()}、描画 ${p.calls} 回${p.muzzle ? '、弾の出る所あり' : ''}<br>`
+    box.innerHTML = `<b>${file} を書き出しました</b>（${(u8.length / 1024).toFixed(0)} KB）<br>握る所から先まで ${p.len.toFixed(2)} m・後ろへ ${p.behind.toFixed(2)} m、三角形 ${p.tris.toLocaleString()}、描画 ${p.calls} 回${p.muzzles > 1 ? `、弾の出る所 ${p.muzzles} つ（1 発ごとに順に）` : p.muzzle ? '、弾の出る所あり' : ''}<br>`
         + (p.form2 ? (p.form2.ok ? '形態 2（変形）：動きとして入りました<br>' : `<span style="color:var(--warn)">形態 2（変形）：動きにできませんでした（${p.form2.why}）。削る部品が形態 2 で動くと、形が変わって動きにできません</span><br>`) : '')
-      + `<span class="hint">自分の画面だけで使うには：ゲームの設定の「自分のスキン」→「自分の武器のスキン」の「武器の .glb を選ぶ」でこのファイルを入れる（形の名前 ${shape} の武器が、次の出撃から自分の XS の手でこの見た目になる。「当てる範囲」で、同じ系統だけ・武器 1 つだけにもできる。ほかの人には見えない。当たり・性能・弾の出る所は今の武器のまま）。`
+      + `<span class="hint">自分の画面だけで使うには：ゲームの設定の「自分のスキン」→「自分の武器のスキン」の「武器の .glb を選ぶ」でこのファイルを入れる（形の名前 ${shape} の武器が、次の出撃から自分の XS の手でこの見た目になる。「当てる範囲」で、同じ系統だけ・武器 1 つだけにもできる。ほかの人には見えない。当たり・性能は今の武器のまま。弾の出る所も今の武器のまま、銃口を 2 つ以上置いた武器だけは置いた銃口から順に）。`
       + `みんなのゲームに入れるのは、作品を「みんなの機体」に投稿して採用された時（運営が tools/sharewpn.ts で取り込む）</span>`;
   } catch (e) { box.textContent = '書き出せませんでした：' + (e?.message ?? e); }
 };
@@ -4904,7 +4915,7 @@ ${conn.text}` };
     if (wdef) {
       const r = await onEngine(() => exportWeaponGlb(wdef, 'check')), p = r.report;
       const lines = [`武器だけの作品として調べました：握りから先まで ${p.len.toFixed(2)} m・三角形 ${p.tris.toLocaleString()}`,
-        p.muzzle ? '銃口の点 ✓' : '銃口の点なし（格闘の武器なら要りません）',
+        p.muzzles > 1 ? `銃口の点 ✓（${p.muzzles} つ。1 発ごとに順に出る）` : p.muzzle ? '銃口の点 ✓' : '銃口の点なし（格闘の武器なら要りません）',
         ...(p.form2 ? [p.form2.ok ? '形態 2（変形）✓' : `形態 2（変形）✗ ${p.form2.why}`] : [])];
       return { ok: !p.form2 || p.form2.ok, text: lines.join(String.fromCharCode(10)) };
     }
@@ -4957,7 +4968,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'c114a56';
+const BUILD = '0a1e494';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
