@@ -645,6 +645,56 @@ function cutterOf(pc) {
   return out;
 }
 /**
+ * 重なった 2 つ以上のブロックを 1 つの「引く」で抜くと、どのブロックにも同じ位置に穴の底・壁ができ、画面でもゲームでも色が混ざってちらついた
+ * [依頼主 2027-01-01「－で抜いた穴がシャバシャバになる」]。下になるブロックほど、削る形を GROW × 段 だけ外へふくらませて抜き、面をずらす：
+ * 見えるのは、並びでいちばん下（後から足した）ブロックの面だけになる。1 つだけを抜く時・重ならないブロックは、ふくらませない
+ */
+const GROW = 0.0004;   // [独自] パーツの長さ（機体の背丈 3.6 ほど）。v2.js のカメラ（近 0.01）の距離 5.6 で奥行きの 1 目盛りは 0.0002：0.0003 ではその距離でちらつきが残り、0.0006 は薄い筒・縁の減りが大きい（tools/v2holefighttest.ts）
+const BOXES = new WeakMap();   // ブロック → { key, boxes: 1 個ずつの範囲（パーツの座標。削る前） }
+function boxesOf(pc) {
+  const key = shapeKey(pc), c = BOXES.get(pc);
+  if (c?.key === key) return c.boxes;
+  const p = new THREE.Vector3(...(pc.pos ?? [0, 0, 0]));
+  const boxes = instances(pc).map(g => { g.computeBoundingBox(); const b = g.boundingBox.clone().translate(p); g.dispose(); return b; });
+  BOXES.set(pc, { key, boxes });
+  return boxes;
+}
+/** 削るブロック s が pc を抜く時の段：s で抜かれて pc と（s の中で）重なる、pc より後に並ぶブロックが無ければ 0、あればその段の最大 + 1 */
+function cutRank(def, s, pc) {
+  const from = def.pieces.indexOf(pc), on = def.pieces.slice(from, def.pieces.indexOf(s)).filter(q => q === pc || (drawn(q) && cutsOf(s, q)));
+  if (on.length < 2) return 0;
+  const subs = cutterOf(s).geos.map(g => g.boundingBox);
+  // そのブロックの、s の形と重なる範囲
+  const bits = on.map(q => boxesOf(q).flatMap(b => subs.filter(c => c.intersectsBox(b)).map(c => c.clone().intersect(b))));
+  const rank = on.map(() => 0);
+  for (let i = on.length - 2; i >= 0; i--) for (let j = i + 1; j < on.length; j++) if (rank[j] >= rank[i] && bits[i].some(a => bits[j].some(b => a.intersectsBox(b)))) rank[i] = rank[j] + 1;
+  return rank[0];
+}
+/** 形 g（閉じた三角形）を、面ごとに d だけ外へふくらませた写し。同じ位置の頂点はいっしょに動かすので、閉じたまま */
+function grow(g, d) {
+  const out = g.clone(), a = out.attributes.position, at = new Map(), u = new THREE.Vector3(), v = new THREE.Vector3(), w = new THREE.Vector3(), keys = [];
+  for (let i = 0; i < a.count; i += 3) {
+    u.fromBufferAttribute(a, i); v.fromBufferAttribute(a, i + 1).sub(u); w.fromBufferAttribute(a, i + 2).sub(u);
+    const n = v.clone().cross(w).normalize();
+    for (let k = i; k < i + 3; k++) {
+      const key = [a.getX(k), a.getY(k), a.getZ(k)].map(x => Math.round(x * 1e5)).join();
+      const ns = at.get(key) ?? at.set(key, []).get(key);
+      keys.push(key);
+      if (n.lengthSq() > 0.5 && !ns.some(m => m.dot(n) > 0.9999)) ns.push(n);
+    }
+  }
+  const move = new Map();
+  for (const [key, ns] of at) {   // 面の向きの和を、どの面からも d 以上離れる長さに（とがった所・へこんだ所は 4 倍まで）
+    const m = ns.reduce((t, n) => t.add(n), new THREE.Vector3());
+    const least = Math.min(...ns.map(n => n.dot(m)));
+    m.multiplyScalar(d / Math.max(least, 0.25));
+    move.set(key, m.clampLength(0, 4 * d));
+  }
+  for (let i = 0; i < a.count; i++) { const m = move.get(keys[i]); a.setXYZ(i, a.getX(i) + m.x, a.getY(i) + m.y, a.getZ(i) + m.z); }
+  out.computeBoundingBox();
+  return out;
+}
+/**
  * パーツ def のブロック pc の、できあがりの形（1 個ずつ：繰り返し・ミラーの写しごと）。「引く」ブロックは、自分より上に並ぶブロックを削る。
  * カタログのパーツ（自分のパーツでないもの）も削られる。一度作ったらそのまま
  */
@@ -652,12 +702,13 @@ function finalOf(def, pc) {
   const c = FINAL.get(pc);
   if (c && !def.user) return c;   // カタログのパーツは、一度作ったらそのまま
   const cutters = cuttersOf(def, pc);
-  const key = def.user ? shapeKey(pc) + cutters.map(shapeKey).join('') + (pc.formAt ? JSON.stringify(pc.formAt) : '') : '';
+  const ranks = isSub(pc) ? [] : cutters.map(s => cutRank(def, s, pc));
+  const key = def.user ? shapeKey(pc) + cutters.map(shapeKey).join('') + ranks.join() + (pc.formAt ? JSON.stringify(pc.formAt) : '') : '';
   if (c?.key === key) return c;
   let insts;
   if (!cutters.length || isSub(pc)) insts = instances(pc);
   else {
-    const p = pc.pos ?? [0, 0, 0], subs = cutters.flatMap(s => cutterOf(s).geos);
+    const p = pc.pos ?? [0, 0, 0], subs = cutters.flatMap((s, i) => (ranks[i] ? cutterOf(s).geos.map(g => grow(g, GROW * ranks[i])) : cutterOf(s).geos));
     insts = instances(pc).map(g => {
       g = dropFlat(g);   // （削られる側のつぶれた三角形も抜く。issue 1676）
       g.translate(p[0], p[1], p[2]); g.computeBoundingBox();
@@ -673,6 +724,7 @@ function finalOf(def, pc) {
       const r = out.index ? out.toNonIndexed() : out;
       return r.translate(-p[0], -p[1], -p[2]);
     });
+    cutters.forEach((s, i) => { if (ranks[i]) for (const g of subs.splice(0, cutterOf(s).geos.length)) g.dispose(); else subs.splice(0, cutterOf(s).geos.length); });   // （ふくらませた写しだけ捨てる）
   }
   // (形態で動かす印 pc.formAt：形態 1 で削った形を、写しごとに動かす。遠くの形（shapesOf・freeShapes の low）にも同じ行列 xf を掛ける)
   const xf = pc.formAt ? formXfs(pc, insts) : null;
