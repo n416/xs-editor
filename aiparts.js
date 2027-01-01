@@ -24,7 +24,7 @@ const BEND_TO = ['torso', 'hips', 'arm', 'fore', 'leg', 'shin', 'foot', 'head'];
 export class AiTextError extends Error {}
 // JS-ish text -> JSON text: strings are kept (single quotes become double), comments dropped, then outside
 // strings: trailing commas, bare keys and Python literals fixed
-function lenientJson(src) {
+export function lenientJson(src) {
   src = src.replace(/[“”＂]/g, '"').replace(/[‘’]/g, "'").replace(/ |　/g, ' ');
   const strs = [];
   let out = '';

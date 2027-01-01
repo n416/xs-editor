@@ -8,6 +8,7 @@ import { frameOf, moveStamp, upOf } from './suji-frame.js';
 import { SUJI0, hasSuji } from './suji.js';
 import { drawn, isSub, kindOf, solidGeosOf, sujiMat } from './partgeo.js';
 import { own as ownName } from './words.js';
+import { sujiAi } from './v2-sujiai.js';
 
 const INKS = [[null, 'おまかせ（パーツの色を暗く）'], ['#101216', '黒'], ['#4a4f58', '灰色'], ['#4b2f1e', '茶色'], ['#9c1f1f', '赤'], ['#1d3f8f', '青'], ['#d8a21c', '黄'], ['#e8edf4', '白']];
 const cm = v => (v * 600).toFixed(1) + ' cm', pct = v => Math.round(v * 100) + '%';
@@ -20,7 +21,8 @@ const svg = s => { const pt = q => q.map(([x, y]) => `${(x * 46 + 50).toFixed(1)
 const CSS = `.sjck { display: flex; gap: 8px; align-items: center; margin: 6px 0; } .sjpal { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; } .sjpal button { padding: 3px 2px 5px; font-size: 11px; line-height: 1.25; } .sjpal svg { display: block; width: 100%; height: 46px; margin-bottom: 2px; }
 .sjpal button.on, .sjlist button.on { background: #2b4a6f; border-color: #6aa6e6; } .sjlist button { display: flex; width: 100%; justify-content: space-between; gap: 8px; margin: 3px 0; text-align: left; } .sjlist i { font-style: normal; opacity: .65; font-size: 12px; }
 .sjr { display: grid; grid-template-columns: 62px 1fr 52px; gap: 8px; align-items: center; margin: 6px 0; } .sjr input { width: 100%; } .sjr output { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; opacity: .8; }
-.sjink { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; } .sjink button { height: 26px; padding: 0; font-size: 10px; } .sjink button.on, #sjAny.on { outline: 2px solid #6aa6e6; outline-offset: 1px; } #sjAny { width: 44px; height: 26px; padding: 1px; }`;
+.sjink { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; } .sjink button { height: 26px; padding: 0; font-size: 10px; } .sjink button.on, #sjAny.on { outline: 2px solid #6aa6e6; outline-offset: 1px; } #sjAny { width: 44px; height: 26px; padding: 1px; }
+#saPic { display: block; width: 100%; border-radius: 4px; margin: 4px 0; } #saWish, #saText { width: 100%; resize: vertical; } .sjmsg { padding: 7px 9px; border-radius: 5px; margin: 6px 0; font-size: 13px; line-height: 1.5; } .sjmsg.ok { background: #1f4a35; } .sjmsg.ng { background: #5a2a2a; }`;
 
 /** h（v2-partedit.js が渡す）：{ st() 今の状態, E 画面の入れ物, holder パーツの座標の入れ物, canvas, camera, orbit, note, meshes() 押せるメッシュ, live(), commit(), refresh() } */
 export function sujiEditor(h) {
@@ -40,14 +42,14 @@ export function sujiEditor(h) {
 
   // ---- 当たりを見る ----
   /** パーツの座標の線 o → d が、彫る前の形に最初に当たる所：{ pc, k, p, n }（パーツの座標） */
-  function cast(o, d, only = null) {
+  function cast(o, d, only = null, all = null) {
     let best = null;
     for (const pc of only ? [only] : pieces()) {
       if (!can(pc)) continue;
       const at = new THREE.Vector3(...(pc.pos ?? [0, 0, 0]));
       solidGeosOf(h.st().def, pc).forEach((g, k) => {
         probe.geometry = g; ray.set(o.clone().sub(at), d); const q = ray.intersectObject(probe, false)[0];
-        if (q && (!best || q.distance < best.d)) best = { pc, k, d: q.distance, p: q.point.add(at), n: q.face.normal.clone().multiplyScalar(q.face.normal.dot(d) > 0 ? -1 : 1) };
+        if (!q) return; const f = { pc, k, d: q.distance, p: q.point.add(at), n: q.face.normal.clone().multiplyScalar(q.face.normal.dot(d) > 0 ? -1 : 1) }; all?.push(f); if (!best || f.d < best.d) best = f;
       });
     }
     return best;
@@ -78,8 +80,9 @@ export function sujiEditor(h) {
   function under(v, wide) {
     const F = frameOf(v), n = new THREE.Vector3(...F.n), back = n.clone().negate(), out = [], N = wide ? 2 : 0;
     for (let i = -N; i <= N; i++) for (let j = -N; j <= N; j++) {
-      const o = new THREE.Vector3(...F.p).addScaledVector(new THREE.Vector3(...F.r), i / 2.2 * v.size * v.wide).addScaledVector(new THREE.Vector3(...F.u), j / 2.2 * v.size).addScaledVector(n, v.size + 0.05), q = cast(o, back);
-      if (q && q.d < v.size * 2 + 0.1 && q.n.dot(n) > 0.3 && !out.some(x => x.pc === q.pc && x.k === q.k)) out.push(q);
+      const o = new THREE.Vector3(...F.p).addScaledVector(new THREE.Vector3(...F.r), i / 2.2 * v.size * v.wide).addScaledVector(new THREE.Vector3(...F.u), j / 2.2 * v.size).addScaledVector(n, v.size + 0.05), hits = [], q = cast(o, back, null, wide ? hits : null);
+      // （すぐ下に重なっている板にも彫る：溝の底より浅い所にあると、そこで溝が埋まって見えた）
+      for (const f of wide ? hits : q ? [q] : []) if (f.d < q.d + glob().depth * 1.5 && f.d < v.size * 2 + 0.1 && f.n.dot(n) > 0.3 && !out.some(x => x.pc === f.pc && x.k === f.k)) out.push(f);
     }
     return out;
   }
@@ -94,10 +97,11 @@ export function sujiEditor(h) {
     if (s.mir) { const w = moveStamp(v, MX); for (const to of under(w, s.all)) put(to, w, 'm'); }
     tidy();
   }
-  const change = f => { const c = cur(); if (!c) return; const v = moveStamp(c.s, mat(c.pc)); f(v, c.s); Object.assign(c.s, moveStamp(v, inv(mat(c.pc)))); sync(c.pc, c.s); choose(c.s); show(); };
+  const change = f => { const c = cur(); if (!c) return; const v = moveStamp(c.s, mat(c.pc)); f(v, c.s); delete v.ai; delete c.s.ai;   // （手で直した型は手の物：次に AI に頼んでも消えない）
+    Object.assign(c.s, moveStamp(v, inv(mat(c.pc)))); sync(c.pc, c.s); choose(c.s); show(); };
   /** 型 v（パーツの座標）をブロック to に置く（あった型 s は、そこへ移す） */
   function drop(v, to, s = null) {
-    const t = moveStamp(v, inv(mat(to.pc, to.k))); if (s) { for (const q of pieces()) if (q.suji) q.suji.stamps = q.suji.stamps.filter(x => x !== s); Object.assign(s, t); } else s = t;
+    const t = moveStamp(v, inv(mat(to.pc, to.k))); if (s) { delete t.ai; delete s.ai; for (const q of pieces()) if (q.suji) q.suji.stamps = q.suji.stamps.filter(x => x !== s); Object.assign(s, t); } else s = t;
     bagOf(to.pc).stamps.push(s); sync(to.pc, s); choose(s); return s;
   }
   function fresh(type) {
@@ -158,8 +162,10 @@ export function sujiEditor(h) {
   function panel() {
     const q = sj(); if (!q) return;
     if (!document.getElementById('sjCss')) document.head.insertAdjacentHTML('beforeend', `<style id="sjCss">${CSS}</style>`);
+    if (q.ai) { AI.panel(); return; }
     const c = cur(), list = all(), v = c && moveStamp(c.s, mat(c.pc)), g = glob(), auto = v && (v.ink ?? null) === null;
     h.E.right.innerHTML = `<h2>スジボリ</h2>
+      <div class="pebar"><button id="sjAi" title="AI が、どこに何を彫るかを考える">AI におまかせ</button></div>
       <div class="hint">${q.armed ? '彫りたい面を押すと、そこに置きます（Esc でやめる）' : '型を選んで、彫りたい面を押す。置いた型は引っぱって動かせる'}</div>
       <div class="sjpal">${STENCILS.map(s => `<button data-t="${s.id}" class="${q.armed === s.id ? 'on' : ''}">${svg(s)}${s.name}</button>`).join('')}</div>
       <h2>置いた型</h2><div class="sjlist">${list.length ? list.map((x, i) => `<button data-i="${i}" class="${c?.s === x.s ? 'on' : ''}"><span>${nameOf[x.s.type] ?? '？'}</span><i>${esc(ownName(x.pc.name ?? ''))}</i></button>`).join('') : '<div class="hint">まだありません</div>'}</div>
@@ -183,6 +189,7 @@ export function sujiEditor(h) {
     }
     for (const el of R.querySelectorAll('[data-glob]')) { el.oninput = () => { text(el, ALL, el.dataset.glob); g[el.dataset.glob] = +el.value; spread(); show(); }; el.onchange = () => done(); }
     $('#sjInk').onchange = e => { g.flat = !e.target.checked; spread(); done(); };
+    $('#sjAi').onclick = () => { q.ai = true; q.armed = null; q.pi = q.si = -1; drawMark(); AI.open(); };
     $('#sjEnd').onclick = () => close();
     if (!v) return;
     const set = (id, k) => { $(id).onchange = e => { change(w => { w[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; }); lastOpt = optOf(); done(); }; };
@@ -192,7 +199,7 @@ export function sujiEditor(h) {
     $('#sjAny').oninput = e => ink(e.target.value, false); $('#sjAny').onchange = e => ink(e.target.value, true);
     $('#sjInkAll').onclick = () => { const k = cur().s.ink ?? null; for (const pc of pieces()) for (const s of pc.suji?.stamps ?? []) s.ink = k; done(); };
     $('#sjDel').onclick = remove;
-    $('#sjDup').onclick = () => { const w = moveStamp(cur().s, mat(cur().pc)), F = frameOf({ ...w, rot: 0 }); delete w.g; const to = under({ ...w, p: w.p.map((x, i) => x - F.u[i] * w.size * 0.8) }, false)[0] ?? { pc: cur().pc, k: 0, p: new THREE.Vector3(...w.p), n: new THREE.Vector3(...w.n) }; drop(placed(w, to), to); done(); };
+    $('#sjDup').onclick = () => { const w = moveStamp(cur().s, mat(cur().pc)), F = frameOf({ ...w, rot: 0 }); delete w.g; delete w.ai; const to = under({ ...w, p: w.p.map((x, i) => x - F.u[i] * w.size * 0.8) }, false)[0] ?? { pc: cur().pc, k: 0, p: new THREE.Vector3(...w.p), n: new THREE.Vector3(...w.n) }; drop(placed(w, to), to); done(); };
   }
   const optOf = () => { const s = cur()?.s; return s ? { line: moveStamp(s, mat(cur().pc)).line, keep: s.keep, cut: s.cut, mir: s.mir, all: s.all } : lastOpt; };
   const spread = () => { const { depth, margin, flat } = glob(); for (const pc of pieces()) if (pc.suji) Object.assign(pc.suji, { depth, margin, flat }); };
@@ -202,11 +209,18 @@ export function sujiEditor(h) {
     for (const pc of pieces()) if (pc.suji) pc.suji.stamps = pc.suji.stamps.filter(x => x !== c.s && (!c.s.g || x.g !== c.s.g));
     tidy(); sj().pi = sj().si = -1; done();
   }
+  const AI = sujiAi({ h, cast, normalAt, back: () => { sj().ai = false; panel(); },
+    aiStamps: () => all().filter(x => x.s.ai).map(x => x.s.ai),
+    /** AI の答えの型を置く。前に AI が置いた物と入れ替え、元に戻すは 1 回で */
+    put(list) {
+      for (const pc of pieces()) if (pc.suji) pc.suji.stamps = pc.suji.stamps.filter(x => !x.ai); tidy();
+      for (const { v, at } of list) drop(v, at); sj().pi = sj().si = -1; h.live(); drawMark(); h.commit();
+    } });
   function open() { const s = h.st(); s.sj = { armed: null, pi: -1, si: -1 }; const pc = pieces()[s.sel]; if (pc && hasSuji(pc)) { s.sj.pi = s.sel; s.sj.si = Math.max(0, pc.suji.stamps.findIndex(x => !x.c)); } h.refresh(); }
   function close() { h.st().sj = null; drag = null; h.orbit.enabled = true; if (mark) { mark.parent?.remove(mark); mark.geometry.dispose(); mark = null; } h.refresh(); }
-  return { open, close, panel, drawMark,
+  return { open, close, panel, drawMark, ai: AI,
     /** 元に戻した後：選んだ型・深さの控えを、戻した物に合わせる */
-    restored() { const q = sj(); if (!q) return; q.g = null; if (!cur() || cur().s.c) q.pi = q.si = -1; },
+    restored() { const q = sj(); if (!q) return; q.g = null; if (!cur() || cur().s.c) q.pi = q.si = -1; if (q.ai) AI.refresh(); },
     /** キー：Esc は 置くのをやめる → 選ぶのをやめる → 終える。Delete は型を消す（ブロックは消さない） */
-    key(k) { const q = sj(); if (k === 'delete') { remove(); return true; } if (k !== 'escape') return ['w', 'e', 'r', 'x', '1', '2', '3', '4'].includes(k); if (q.armed) q.armed = null; else if (q.si >= 0) q.pi = q.si = -1; else { close(); return true; } drawMark(); panel(); return true; } };
+    key(k) { const q = sj(); if (k === 'delete') { remove(); return true; } if (k !== 'escape') return ['w', 'e', 'r', 'x', '1', '2', '3', '4'].includes(k); if (q.ai) q.ai = false; else if (q.armed) q.armed = null; else if (q.si >= 0) q.pi = q.si = -1; else { close(); return true; } drawMark(); panel(); return true; } };
 }

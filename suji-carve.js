@@ -87,7 +87,9 @@ const flatOn = (F) => (p) => { const q = add(p, F.p, -1); return [dot(q, F.r), d
 function within(seen, F, region, margin) {
   const flat = flatOn(F), shade = seen.flatMap((f) => exPolys(clip(CT.ctUnion, f.out)).flatMap((e) => [fix(e.outer.map((q) => ip(flat(f.to3(op(q)))))), ...e.holes.map((h) => fix(h.map((q) => ip(flat(f.to3(op(q)))))).reverse())]));
   // 影どうしの境の丸めの隙間（1e-6）を、少し太らせてつないでから縁の分だけ縮める
-  return pathsOf(clip(CT.ctIntersection, region, offset(offset(pathsOf(clip(CT.ctUnion, shade)), 2e-5), -margin - 2e-5)));
+  // 余白を取ると何も残らない細い帯の板は、余白を小さくして彫る（重なった細い板だけ彫れず、そこで溝が途切れて見えた）
+  const whole = offset(pathsOf(clip(CT.ctUnion, shade)), 2e-5); let room = []; for (const m of [margin, margin / 2, margin / 4]) { room = offset(whole, -m - 2e-5); if (room.length) break; }
+  return pathsOf(clip(CT.ctIntersection, region, room));
 }
 /** 裏まで抜く形（型の 2D の輪の並び）。囲んだ中の板が切り離されて浮かないよう、輪の内側は全部抜く */
 export function punchOf(shape, { frame: F, region }, margin) {
