@@ -38,7 +38,7 @@ export function sujiSheet(def, F) {
     });
   });
   const sun = new THREE.DirectionalLight(0xffffff, 2.2), sky = new THREE.HemisphereLight(0xffffff, 0x667080, 1.5); scene.add(sun, sun.target, sky);
-  const cols = F.views.length > 4 ? 3 : 2, rows = Math.ceil(F.views.length / cols), W = CELL * cols, pal = Math.ceil(W / 12), cv = document.createElement('canvas'); cv.width = W; cv.height = CELL * rows + pal + 34;
+  const cols = F.views.length > 4 ? 3 : 2, rows = Math.ceil(F.views.length / cols), W = CELL * cols, pal = Math.ceil(W / 16), line = pal + 30, cv = document.createElement('canvas'); cv.width = W; cv.height = CELL * rows + line * Math.ceil(STENCILS.length / 16) + 4;
   const x = cv.getContext('2d'); x.fillStyle = '#eef1f5'; x.fillRect(0, 0, cv.width, cv.height);
   const cam = new THREE.OrthographicCamera(-SPAN * F.unit, SPAN * F.unit, SPAN * F.unit, -SPAN * F.unit, 0.001, 400 * F.unit), px = v => (v + SPAN) / (2 * SPAN) * CELL, views = [];
   F.views.forEach((id, n) => {
@@ -55,10 +55,10 @@ export function sujiSheet(def, F) {
   for (const d of dump) d.dispose();
   // 型の見本
   STENCILS.forEach((s, i) => {
-    const X = i * pal, Y = CELL * rows, at = ([a, b]) => [X + pal / 2 + a * pal * 0.4, Y + pal / 2 - b * pal * 0.4]; x.strokeStyle = x.fillStyle = '#101216';
+    const X = i % 16 * pal, Y = CELL * rows + Math.floor(i / 16) * line, at = ([a, b]) => [X + pal / 2 + a * pal * 0.4, Y + pal / 2 - b * pal * 0.4]; x.strokeStyle = x.fillStyle = '#101216';
     for (const l of s.lines ?? []) { x.lineWidth = 3 * (l.k ?? 1); x.beginPath(); l.pts.forEach((p, k) => x[k ? 'lineTo' : 'moveTo'](...at(p))); if (l.closed) x.closePath(); x.stroke(); }
     for (const f of s.fills ?? []) { x.beginPath(); f.forEach((p, k) => x[k ? 'lineTo' : 'moveTo'](...at(p))); x.fill(); }
-    x.font = 'bold 20px sans-serif'; x.textAlign = 'center'; x.fillText(s.id, X + pal / 2, Y + pal + 20);
+    x.font = 'bold 20px sans-serif'; x.textAlign = 'center'; x.fillText(s.id, X + pal / 2, Y + pal + 18);
   });
   return { canvas: cv, views };
 }
@@ -87,8 +87,8 @@ const num = (v, d) => (Number.isFinite(+v) && v !== null && v !== '' ? +v : d), 
 /** 答えの 1 つ → 置く型。k：{ cast, normalAt }（v2-suji.js）。面に当たらなければ null */
 export function stampFrom(a, F, k) {
   const t = byId[String(a.type ?? '').trim()], view = VIEWS[a.view] ? a.view : null; if (!t || !view || !Number.isFinite(+a.x) || !Number.isFinite(+a.y)) return null;
-  const e = extentOf(t), ew = e.hi[0] - e.lo[0], eh = e.hi[1] - e.lo[1], w = Math.min(90, Math.max(2, Math.abs(num(a.w, 14)))), h = Math.min(90, Math.max(1, Math.abs(num(a.h, w * eh / ew))));
-  const size = Math.min(0.6, Math.max(0.01, h * F.unit / eh)), wide = Math.min(3, Math.max(0.3, w * F.unit / ew / size)), rot = ((num(a.rot, 0) + 180) % 360 + 360) % 360 - 180, c = Math.cos(rot * Math.PI / 180), s = Math.sin(rot * Math.PI / 180);
+  const e = extentOf(t), ew = e.hi[0] - e.lo[0], eh = e.hi[1] - e.lo[1], w = Math.min(90, Math.max(2, Math.abs(num(a.w, 14)))), h = Math.min(90, Math.max(1, Math.abs(num(a.h, w * (eh || 0.1) / ew))));
+  const size = Math.min(0.6, Math.max(0.01, eh < 0.05 ? w * F.unit / ew / 4 : h * F.unit / eh)), wide = Math.min(8, Math.max(0.3, w * F.unit / ew / size)), rot = ((num(a.rot, 0) + 180) % 360 + 360) % 360 - 180, c = Math.cos(rot * Math.PI / 180), s = Math.sin(rot * Math.PI / 180);
   // （x・y は、描かれる溝の真ん中。型の原点はそこからずれている物がある）
   const ox = (e.lo[0] + e.hi[0]) / 2 * size * wide / F.unit, oy = (e.lo[1] + e.hi[1]) / 2 * size / F.unit, l = lineAt(F, view, +a.x - (ox * c - oy * s), +a.y - (ox * s + oy * c)), at = k.cast(l.o, l.d) ?? (() => { const m = lineAt(F, view, +a.x, +a.y); return k.cast(m.o, m.d); })();
   if (!at) return null;

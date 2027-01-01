@@ -4,7 +4,7 @@
 // 元の型を変えるたびに作り直す。画面の数字はパーツの座標での物（ブロックを伸ばしてあっても、見えている大きさ）
 import * as THREE from 'three';
 import { STENCILS } from './suji-stencils.js';
-import { frameOf, moveStamp, upOf } from './suji-frame.js';
+import { frameOf, moveStamp, backStamp, upOf } from './suji-frame.js';
 import { SUJI0, hasSuji } from './suji.js';
 import { drawn, isSub, kindOf, solidGeosOf, sujiMat } from './partgeo.js';
 import { own as ownName } from './words.js';
@@ -12,13 +12,16 @@ import { sujiAi } from './v2-sujiai.js';
 
 const INKS = [[null, 'おまかせ（パーツの色を暗く）'], ['#101216', '黒'], ['#4a4f58', '灰色'], ['#4b2f1e', '茶色'], ['#9c1f1f', '赤'], ['#1d3f8f', '青'], ['#d8a21c', '黄'], ['#e8edf4', '白']];
 const cm = v => (v * 600).toFixed(1) + ' cm', pct = v => Math.round(v * 100) + '%';
-const ONE = [['size', '大きさ', 0.02, 0.6, 0.005, v => (v * 12).toFixed(1) + ' m'], ['wide', '横の伸び', 0.3, 3, 0.05, pct], ['rot', '向き', -180, 180, 5, v => Math.round(v) + '°'], ['line', '線の太さ', 0.002, 0.03, 0.001, cm]];
+const WIDE = 8;   // 横の伸びの上限（長い直線のため）[独自]
+/** 型の半分の大きさ（真ん中から、いちばん遠い所まで）。直線は縦 0 */
+const HALF = Object.fromEntries(STENCILS.map(s => { const p = [...(s.lines ?? []).flatMap(l => l.pts), ...(s.fills ?? []).flat()]; return [s.id, [0, 1].map(k => Math.max(...p.map(q => Math.abs(q[k]))))]; }));
+const ONE = [['size', '大きさ', 0.02, 0.6, 0.005, v => (v * 12).toFixed(1) + ' m'], ['wide', '横の伸び', 0.3, WIDE, 0.05, pct], ['rot', '向き', -180, 180, 5, v => Math.round(v) + '°'], ['line', '線の太さ', 0.002, 0.03, 0.001, cm]];
 const ALL = [['depth', '深さ', 0.002, 0.025, 0.001, cm], ['margin', '縁の余白', 0.002, 0.06, 0.002, cm]];
-const nameOf = Object.fromEntries(STENCILS.map(s => [s.id, s.name])), MX = new THREE.Matrix4().makeScale(-1, 1, 1).elements;
+const KINDS = [...new Set(STENCILS.map(s => s.kind))], nameOf = Object.fromEntries(STENCILS.map(s => [s.id, s.name])), MX = new THREE.Matrix4().makeScale(-1, 1, 1).elements;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const svg = s => { const pt = q => q.map(([x, y]) => `${(x * 46 + 50).toFixed(1)},${(50 - y * 46).toFixed(1)}`).join(' ');
   return `<svg viewBox="0 0 100 100" aria-hidden="true">${(s.lines ?? []).map(l => `<${l.closed ? 'polygon' : 'polyline'} points="${pt(l.pts)}" fill="none" stroke="currentColor" stroke-width="${4 * (l.k ?? 1)}"/>`).join('')}${(s.fills ?? []).map(f => `<polygon points="${pt(f)}" fill="currentColor"/>`).join('')}</svg>`; };
-const CSS = `.sjck { display: flex; gap: 8px; align-items: center; margin: 6px 0; } .sjpal { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; } .sjpal button { padding: 3px 2px 5px; font-size: 11px; line-height: 1.25; } .sjpal svg { display: block; width: 100%; height: 46px; margin-bottom: 2px; }
+const CSS = `.sjck { display: flex; gap: 8px; align-items: center; margin: 6px 0; } .sjpal { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; max-height: 50vh; overflow-y: auto; } .sjpal h3 { grid-column: 1 / -1; margin: 4px 0 0; font-size: 12px; font-weight: normal; opacity: .7; } .sjpal button { padding: 2px 1px 3px; font-size: 10px; line-height: 1.2; } .sjpal svg { display: block; width: 100%; height: 32px; margin-bottom: 1px; }
 .sjpal button.on, .sjlist button.on { background: #2b4a6f; border-color: #6aa6e6; } .sjlist button { display: flex; width: 100%; justify-content: space-between; gap: 8px; margin: 3px 0; text-align: left; } .sjlist i { font-style: normal; opacity: .65; font-size: 12px; }
 .sjr { display: grid; grid-template-columns: 62px 1fr 52px; gap: 8px; align-items: center; margin: 6px 0; } .sjr input { width: 100%; } .sjr output { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; opacity: .8; }
 .sjink { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; } .sjink button { height: 26px; padding: 0; font-size: 10px; } .sjink button.on, #sjAny.on { outline: 2px solid #6aa6e6; outline-offset: 1px; } #sjAny { width: 44px; height: 26px; padding: 1px; }
@@ -31,11 +34,13 @@ export function sujiEditor(h) {
   // 枠のハンドル：四隅（拡大縮小）・辺の真ん中（横だけ・縦だけ）・上の丸（回す）。画面での大きさはいつも同じ
   const HAND = [[-1, -1], [1, -1], [1, 1], [-1, 1], [1, 0], [-1, 0], [0, 1], [0, -1]], knobMap = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.beginPath(); x.arc(16, 16, 15, 0, 7); x.fill(); return new THREE.CanvasTexture(c); })();
   const handMat = new THREE.PointsMaterial({ color: 0xffb347, size: 11, sizeAttenuation: false, depthTest: false, transparent: true }), knobMat = new THREE.PointsMaterial({ color: 0x6ad0ff, size: 15, sizeAttenuation: false, depthTest: false, transparent: true, map: knobMap, alphaTest: 0.5 });
-  let drag = null, mark = null, lastInk = null, lastOpt = null, soon = 0, ghostAt = null;
+  let rolled = 0, drag = null, mark = null, lastInk = null, lastOpt = null, soon = 0, ghostAt = null;
   const sj = () => h.st()?.sj ?? null, pieces = () => h.st().def.pieces, inv = M => new THREE.Matrix4().fromArray(M).invert().elements;
   const can = pc => drawn(pc) && !isSub(pc) && kindOf(pc) !== 'mesh' && !pc.blockout;
   /** ブロックの型の座標 → パーツの座標（写し k） */
   const mat = (pc, k = 0) => new THREE.Matrix4().makeTranslation(...(pc.pos ?? [0, 0, 0])).multiply(sujiMat(pc, k)).elements;
+  /** パーツの座標の型 v を、ブロックの座標に（戻すとちょうど v） */
+  const toBlock = (v, pc, k = 0) => { const M = mat(pc, k); return backStamp(v, inv(M), M); };
   const cur = () => { const q = sj(), pc = q && pieces()[q.pi], s = pc?.suji?.stamps?.[q.si]; return s ? { pc, s } : null; };
   const all = () => pieces().flatMap((pc, pi) => (pc.suji?.stamps ?? []).map((s, si) => ({ pc, s, pi, si }))).filter(x => !x.s.c);
   const glob = () => { const q = sj(); return q.g ??= { ...SUJI0, flat: false, ...(({ depth, margin, flat }) => ({ ...(depth ? { depth } : {}), ...(margin ? { margin } : {}), flat: !!flat }))(pieces().find(hasSuji)?.suji ?? {}) }; };
@@ -81,9 +86,9 @@ export function sujiEditor(h) {
   }
   /** 型の範囲で、いちばん手前に見えているブロック（写し）の並び */
   function under(v, wide) {
-    const F = frameOf(v), n = new THREE.Vector3(...F.n), back = n.clone().negate(), out = [], N = wide ? 2 : 0;
-    for (let i = -N; i <= N; i++) for (let j = -N; j <= N; j++) {
-      const o = new THREE.Vector3(...F.p).addScaledVector(new THREE.Vector3(...F.r), i / 2.2 * v.size * v.wide).addScaledVector(new THREE.Vector3(...F.u), j / 2.2 * v.size).addScaledVector(n, v.size + 0.05), hits = [], q = cast(o, back, null, wide ? hits : null);
+    const F = frameOf(v), n = new THREE.Vector3(...F.n), back = n.clone().negate(), out = [], N = wide ? 2 : 0, X = wide ? Math.min(8, Math.max(2, Math.round(v.wide * 1.5))) : 0;
+    for (let i = -X; i <= X; i++) for (let j = -N; j <= N; j++) {
+      const o = new THREE.Vector3(...F.p).addScaledVector(new THREE.Vector3(...F.r), i / (X * 1.1 || 1) * v.size * v.wide).addScaledVector(new THREE.Vector3(...F.u), j / 2.2 * v.size).addScaledVector(n, v.size + 0.05), hits = [], q = cast(o, back, null, wide ? hits : null);
       // （すぐ下に重なっている板にも彫る：溝の底より浅い所にあると、そこで溝が埋まって見えた）
       for (const f of wide ? hits : q ? [q] : []) if (f.d < q.d + glob().depth * 1.5 && f.d < v.size * 2 + 0.1 && f.n.dot(n) > 0.3 && !out.some(x => x.pc === f.pc && x.k === f.k)) out.push(f);
     }
@@ -95,16 +100,16 @@ export function sujiEditor(h) {
     if (!s.all && !s.mir) { delete s.g; tidy(); return; }
     s.g ??= `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
     const v = moveStamp(s, mat(pc)), near = (a, b) => Math.hypot(...a.p.map((x, i) => x - b.p[i])) < 1e-3;
-    const put = (to, view, c) => { const t = { ...moveStamp(view, inv(mat(to.pc, to.k))), c }; if (!(to.pc.suji?.stamps ?? []).some(x => x.g === s.g && near(x, t))) bagOf(to.pc).stamps.push(t); };
+    const put = (to, view, c) => { const t = { ...toBlock(view, to.pc, to.k), c }; if (!(to.pc.suji?.stamps ?? []).some(x => x.g === s.g && near(x, t))) bagOf(to.pc).stamps.push(t); };
     if (s.all) for (const to of under(v, true)) put(to, v, 'a');
     if (s.mir) { const w = moveStamp(v, MX); for (const to of under(w, s.all)) put(to, w, 'm'); }
     tidy();
   }
   const change = f => { const c = cur(); if (!c) return; const v = moveStamp(c.s, mat(c.pc)); f(v, c.s); delete v.ai; delete c.s.ai;   // （手で直した型は手の物：次に AI に頼んでも消えない）
-    Object.assign(c.s, moveStamp(v, inv(mat(c.pc)))); sync(c.pc, c.s); choose(c.s); show(); };
+    Object.assign(c.s, toBlock(v, c.pc)); sync(c.pc, c.s); choose(c.s); show(); };
   /** 型 v（パーツの座標）をブロック to に置く（あった型 s は、そこへ移す） */
   function drop(v, to, s = null) {
-    const t = moveStamp(v, inv(mat(to.pc, to.k))); if (s) { delete t.ai; delete s.ai; for (const q of pieces()) if (q.suji) q.suji.stamps = q.suji.stamps.filter(x => x !== s); Object.assign(s, t); } else s = t;
+    const t = toBlock(v, to.pc, to.k); if (s) { delete t.ai; delete s.ai; for (const q of pieces()) if (q.suji) q.suji.stamps = q.suji.stamps.filter(x => x !== s); Object.assign(s, t); } else s = t;
     bagOf(to.pc).stamps.push(s); sync(to.pc, s); choose(s); return s;
   }
   function fresh(type) {
@@ -115,22 +120,30 @@ export function sujiEditor(h) {
   /** 変えた形を見せる（1 コマに 1 回） */
   const show = () => { soon ||= requestAnimationFrame(() => { soon = 0; if (sj()) { h.live(); drawMark(); } }); };
   const rubMark = () => { if (!mark) return; mark.parent?.remove(mark); mark.traverse(o => o.geometry?.dispose()); mark = null; };
-  /** 選んだ型の枠の座標：v 型（パーツの座標）、F 向き、at(x, y) 枠の -1〜1 の点、knob 回す丸 */
+  /** 選んだ型の枠の座標：v 型（パーツの座標）、half 型の半分の大きさ、pad 型から枠までの余白（画面でいつも 12 px）、at(x, y) 枠の -1〜1 の点、knob 回す丸、flat 縦の無い型（直線） */
   function boxNow() {
-    const c = cur(); if (!c) return null; const v = moveStamp(c.s, mat(c.pc)), F = frameOf(v), to = (x, y) => new THREE.Vector3(...F.p).addScaledVector(new THREE.Vector3(...F.r), x).addScaledVector(new THREE.Vector3(...F.u), y).addScaledVector(new THREE.Vector3(...F.n), 0.01), w = v.size * v.wide + 0.01, t = v.size + 0.01;
-    return { v, F, at: (x, y) => to(x * w, y * t), knob: to(0, t + Math.max(0.03, v.size * 0.35)) };
+    const c = cur(); if (!c) return null; const v = moveStamp(c.s, mat(c.pc)), F = frameOf(v), [hx, hy] = HALF[v.type] ?? [1, 1], half = [hx * v.size * v.wide, hy * v.size];
+    const far = h.camera.position.distanceTo(new THREE.Vector3(...F.p).applyMatrix4(h.holder.matrixWorld)), px = h.camera.isPerspectiveCamera ? 2 * far * Math.tan(h.camera.fov * Math.PI / 360) / (h.camera.zoom * h.canvas.clientHeight) : 0.001, pad = 12 * px / h.holder.getWorldScale(new THREE.Vector3()).x;
+    const to = (x, y) => new THREE.Vector3(...F.p).addScaledVector(new THREE.Vector3(...F.r), x).addScaledVector(new THREE.Vector3(...F.u), y).addScaledVector(new THREE.Vector3(...F.n), 0.01), w = half[0] + pad, t = half[1] + pad;
+    return { v, F, half, pad, px: pad / 12, flat: hy < 0.05, w, t, at: (x, y) => to(x * w, y * t), knob: to(0, t + pad * 2.2) };
   }
+  const handsOf = b => (b.flat ? HAND.slice(0, 6) : HAND);
   function drawMark() {
     rubMark(); const b = boxNow(); if (!b || sj().ai) return;
     const line = (L, pts) => { const l = new L(new THREE.BufferGeometry().setFromPoints(pts), markMat); l.renderOrder = 10; return l; }, dots = (pts, m) => { const d = new THREE.Points(new THREE.BufferGeometry().setFromPoints(pts), m); d.renderOrder = 11; return d; };
-    mark = new THREE.Group(); mark.add(line(THREE.LineLoop, HAND.slice(0, 4).map(q => b.at(...q))), line(THREE.Line, [b.at(0, 1), b.knob]), dots(HAND.map(q => b.at(...q)), handMat), dots([b.knob], knobMat));
+    mark = new THREE.Group(); mark.add(line(THREE.LineLoop, HAND.slice(0, 4).map(q => b.at(...q))), line(THREE.Line, [b.at(0, 1), b.knob]), dots(handsOf(b).map(q => b.at(...q)), handMat), dots([b.knob], knobMat));
     mark.traverse(o => { o.userData.own = true; }); h.holder.add(mark);
   }
-  /** 画面のその所にあるハンドル：HAND の番号、8 は回す丸、無ければ -1 */
+  h.orbit.addEventListener('change', () => { if (mark && !drag) drawMark(); });   // （寄る・引くと、枠の余白も画面に合わせ直す）
+  /** 型の向き rot に合わせた 横・縦 */
+  const turned = (v, [x, y]) => { const a = (v.rot ?? 0) * Math.PI / 180; return [x * Math.cos(a) + y * Math.sin(a), y * Math.cos(a) - x * Math.sin(a)]; };
+  /** 選んだ型の枠の、画面のその所にある物：0〜7 HAND のハンドル、8 回す丸、9 枠の中（動かす）、-1 無し。枠の線より 4 px 中は、もう「動かす」 */
   function handAt(e) {
     const b = !sj()?.armed && !sj()?.ai && boxNow(); if (!b) return -1;
-    const r = h.canvas.getBoundingClientRect(), near = e.pointerType === 'touch' ? 24 : 11; let best = -1, bd = near;
-    [...HAND.map(q => b.at(...q)), b.knob].forEach((p, i) => { const w = p.applyMatrix4(h.holder.matrixWorld).project(h.camera), d = Math.hypot(r.left + (w.x + 1) / 2 * r.width - e.clientX, r.top + (1 - w.y) / 2 * r.height - e.clientY); if (w.z < 1 && d < bd) { bd = d; best = i; } });
+    const eye = h.holder.worldToLocal(h.camera.position.clone()).sub(new THREE.Vector3(...b.F.p)); if (eye.dot(new THREE.Vector3(...b.F.n)) <= 0) return -1;
+    const at = onPlate(e, b.v), q = at && turned(b.v, at), touch = e.pointerType === 'touch', inner = 4 * b.px; if (q && Math.abs(q[0]) < b.w - inner && Math.abs(q[1]) < b.t - inner) return 9;
+    const r = h.canvas.getBoundingClientRect(); let best = -1, bd = touch ? 26 : 14;
+    [...HAND.map((q, i) => (b.flat && i > 5 ? null : b.at(...q))), b.knob].forEach((p, i) => { if (!p) return; const w = p.applyMatrix4(h.holder.matrixWorld).project(h.camera), d = Math.hypot(r.left + (w.x + 1) / 2 * r.width - e.clientX, r.top + (1 - w.y) / 2 * r.height - e.clientY); if (w.z < 1 && d < bd) { bd = d; best = i; } });
     return best;
   }
   /** 画面のその所の、型の板の上での位置（向き rot を掛ける前の、型の真ん中からの 横・縦） */
@@ -140,13 +153,13 @@ export function sujiEditor(h) {
     const l = ray.ray.clone().applyMatrix4(h.holder.matrixWorld.clone().invert()), q = l.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, p), new THREE.Vector3()); if (!q) return null;
     q.sub(p); return [q.dot(new THREE.Vector3(...F.r)), q.dot(new THREE.Vector3(...F.u))];
   }
-  /** ハンドル k を引いた時の型：つかんだ時の型 v0・位置 q0 から（何度も掛け重ねない） */
-  function pulled(k, v0, q0, q) {
-    const lim = (x, a, b) => Math.min(b, Math.max(a, x)), turn = ([x, y]) => { const a = -(v0.rot ?? 0) * Math.PI / 180; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; };
+  /** ハンドル k を引いた時の型：つかんだ時の型 v0・位置 q0 から（何度も掛け重ねない）。half：その時の型の半分の大きさ */
+  function pulled(k, v0, half, q0, q) {
+    const lim = (x, a, b) => Math.min(b, Math.max(a, x));
     if (k === 8) { const d = (Math.atan2(q[1], q[0]) - Math.atan2(q0[1], q0[0])) * 180 / Math.PI; return { rot: ((Math.round(((v0.rot ?? 0) + d) / 5) * 5 + 180) % 360 + 360) % 360 - 180 }; }
-    const a = turn(q0), b = turn(q), ratio = i => Math.max(0.01, b[i] / (Math.abs(a[i]) > 1e-5 ? a[i] : 1e-5));
-    if (k >= 6) { const size = lim(v0.size * ratio(1), 0.01, 0.6); return { size, wide: lim(v0.wide * v0.size / size, 0.3, 3) }; }
-    if (k >= 4) return { wide: lim(v0.wide * ratio(0), 0.3, 3) };
+    const a = HAND[k].map((x, i) => x * half[i]), m0 = turned(v0, q0), m1 = turned(v0, q), b = a.map((x, i) => x + m1[i] - m0[i]), ratio = i => Math.max(0.01, b[i] / a[i]);
+    if (k >= 6) { const size = lim(v0.size * ratio(1), 0.01, 0.6); return { size, wide: lim(v0.wide * v0.size / size, 0.3, WIDE) }; }
+    if (k >= 4) return { wide: lim(v0.wide * ratio(0), 0.3, WIDE) };
     const size = lim(v0.size * Math.max(0.01, (a[0] * b[0] + a[1] * b[1]) / (a[0] * a[0] + a[1] * a[1])), 0.01, 0.6); return { size, ...(v0.keep === false ? { line: lim(v0.line * size / v0.size, 0.001, 0.06) } : {}) };
   }
   const values = () => { const c = cur(), v = c && moveStamp(c.s, mat(c.pc)); if (v) for (const [k, , , , , f] of ONE) { const el = $(`[data-one="${k}"]`); if (el) { el.value = v[k]; el.parentElement.querySelector('output').textContent = f(v[k]); } } };
@@ -160,25 +173,31 @@ export function sujiEditor(h) {
 
   // ---- マウス・指 ----
   const stop = e => { h.orbit.enabled = false; h.canvas.setPointerCapture(e.pointerId); };
+  /** 型 s をつかんで動かし始める（押した所と型の真ん中の、画面の上のずれを保つ）。inside：選んである型の枠の中を押した */
+  function grab(e, s, flip, inside) {
+    const v = moveStamp(s, mat(cur().pc)), p = new THREE.Vector3(...v.p); if (flip) p.x *= -1;
+    const w = p.applyMatrix4(h.holder.matrixWorld).project(h.camera), r = h.canvas.getBoundingClientRect();
+    drag = { s, flip, inside, id: e.pointerId, x: e.clientX, y: e.clientY, off: new THREE.Vector2(r.left + (w.x + 1) / 2 * r.width - e.clientX, r.top + (1 - w.y) / 2 * r.height - e.clientY) }; stop(e);
+  }
   h.canvas.addEventListener('pointerdown', e => {
     const q = sj(); if (!q || e.button !== 0) return;
     const k = handAt(e);
-    if (k >= 0) { const c = cur(), v0 = moveStamp(c.s, mat(c.pc)), q0 = onPlate(e, v0); if (q0) { drag = { s: c.s, hand: k, v0, q0, id: e.pointerId, x: e.clientX, y: e.clientY }; stop(e); return; } }
+    if (k === 9) { grab(e, cur().s, false, true); return; }
+    if (k >= 0) { const b = boxNow(), q0 = onPlate(e, b.v); if (q0) { drag = { s: cur().s, hand: k, v0: b.v, half: b.half, q0, id: e.pointerId, x: e.clientX, y: e.clientY }; stop(e); return; } }
     const at = hitAt(e); if (!at) return;
     if (q.armed) { const s = drop(placed(fresh(q.armed), at), at); q.armed = null; drag = { s, id: e.pointerId, off: new THREE.Vector2(), fresh: true, moved: true }; stop(e); show(); panel(); return; }
     const got = stampAt(at); if (!got?.s) { drag = { none: true, x: e.clientX, y: e.clientY, id: e.pointerId }; return; }
     q.ai = false; choose(got.s); const c = cur(), v = moveStamp(c.s, mat(c.pc)), p = new THREE.Vector3(...v.p), flip = got.c === 'm' || (at.p.x * v.p[0] < 0 && p.distanceTo(at.p) > v.size * (v.wide + 1)); if (flip) p.x *= -1;
-    const w = p.clone().applyMatrix4(h.holder.matrixWorld).project(h.camera), r = h.canvas.getBoundingClientRect();   // （押した所と型の真ん中の、画面の上のずれを保って動かす）
-    drag = { s: got.s, flip, id: e.pointerId, x: e.clientX, y: e.clientY, off: new THREE.Vector2(r.left + (w.x + 1) / 2 * r.width - e.clientX, r.top + (1 - w.y) / 2 * r.height - e.clientY) }; stop(e); drawMark(); panel();
+    grab(e, got.s, flip); drawMark(); panel();
   }, true);
   h.canvas.addEventListener('pointermove', e => {
-    if (sj() && !drag && !e.buttons) { const k = handAt(e); h.canvas.style.cursor = k < 0 ? '' : k === 8 ? 'grab' : 'pointer'; }
+    if (sj() && !drag && !e.buttons) { const k = handAt(e); h.canvas.style.cursor = k < 0 ? '' : k === 8 ? 'grab' : k === 9 ? 'move' : 'pointer'; }
     if (!sj() || !drag || drag.none || e.pointerId !== drag.id) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.moved = true; ghostAt = e; drag.wait ||= requestAnimationFrame(() => { if (!drag) return; drag.wait = 0; follow(); });
   }, true);
   function follow() {
-    if (drag.hand >= 0) { const e = ghostAt, q = e && onPlate(e, drag.v0); ghostAt = null; if (q) { const to = pulled(drag.hand, drag.v0, drag.q0, q); change(w => Object.assign(w, to)); values(); } return; }
+    if (drag.hand >= 0) { const e = ghostAt, q = e && onPlate(e, drag.v0); ghostAt = null; if (q) { const to = pulled(drag.hand, drag.v0, drag.half, drag.q0, q); change(w => Object.assign(w, to)); values(); } return; }
     const at = ghostAt && hitAt({ clientX: ghostAt.clientX + drag.off.x, clientY: ghostAt.clientY + drag.off.y }); ghostAt = null; if (!at) return;
     const c = cur(); if (!c) return;
     let v = placed(moveStamp(c.s, mat(c.pc)), at);
@@ -189,6 +208,7 @@ export function sujiEditor(h) {
     if (!drag || e.pointerId !== drag.id) return;
     const d = drag; if (d.wait) { cancelAnimationFrame(d.wait); d.wait = 0; if (sj()) follow(); } drag = null; h.orbit.enabled = true; if (!sj()) return;
     if (d.none) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4 && sj().si >= 0) { sj().pi = sj().si = -1; drawMark(); panel(); } return; }
+    if (d.inside && !d.moved) { const at = hitAt(e), got = at && stampAt(at); if (got?.s && got.s !== d.s) choose(got.s); drawMark(); }   // （動かさずに離したら、その下にある小さい型を選ぶ）
     if (d.moved) { h.live(); drawMark(); h.commit(); } panel();
   };
   h.canvas.addEventListener('pointerup', end, true); h.canvas.addEventListener('pointercancel', end, true);
@@ -201,10 +221,11 @@ export function sujiEditor(h) {
     if (!document.getElementById('sjCss')) document.head.insertAdjacentHTML('beforeend', `<style id="sjCss">${CSS}</style>`);
     if (q.ai) { AI.panel(); return; }
     const c = cur(), list = all(), v = c && moveStamp(c.s, mat(c.pc)), g = glob(), auto = v && (v.ink ?? null) === null;
+    const roll = $('.sjpal')?.scrollTop ?? rolled;
     h.E.right.innerHTML = `<h2>スジボリ</h2>
       <div class="pebar"><button id="sjAi" title="AI が、どこに何を彫るかを考える">AI におまかせ</button></div>
-      <div class="hint">${q.armed ? '彫りたい面を押すと、そこに置きます（Esc でやめる）' : '型を選んで、彫りたい面を押す。置いた型は引っぱって動かせる。枠の四隅で拡大縮小、辺で伸ばす、上の丸で回す'}</div>
-      <div class="sjpal">${STENCILS.map(s => `<button data-t="${s.id}" class="${q.armed === s.id ? 'on' : ''}">${svg(s)}${s.name}</button>`).join('')}</div>
+      <div class="hint">${q.armed ? '彫りたい面を押すと、そこに置きます（Esc でやめる）' : '型を選んで、彫りたい面を押す。枠の中を引っぱると動く。枠の四隅で拡大縮小、辺で伸ばす、上の丸で回す'}</div>
+      <div class="sjpal">${KINDS.map(k => `<h3>${k}</h3>${STENCILS.filter(s => s.kind === k).map(s => `<button data-t="${s.id}" class="${q.armed === s.id ? 'on' : ''}">${svg(s)}${s.name}</button>`).join('')}`).join('')}</div>
       <h2>置いた型</h2><div class="sjlist">${list.length ? list.map((x, i) => `<button data-i="${i}" class="${c?.s === x.s ? 'on' : ''}"><span>${nameOf[x.s.type] ?? '？'}</span><i>${esc(ownName(x.pc.name ?? ''))}</i></button>`).join('') : '<div class="hint">まだありません</div>'}</div>
       ${v ? `<h2>選んだ型</h2>${sliders(ONE, v, 'one')}
         ${chk('sjKeep', v.keep !== false, '大きさを変えても線の太さは同じ')}
@@ -215,6 +236,7 @@ export function sujiEditor(h) {
         <div class="pebar"><button id="sjDup">複製</button><button id="sjDel" title="選んだ型を消す（Delete）">消す</button></div>` : ''}
       <h2>全体</h2>${sliders(ALL, g, 'glob')}${chk('sjInk', !g.flat, '溝に墨を流す（スミ入れ）')}
       <div class="pebar"><button id="sjEnd" class="acc">スジボリを終える</button></div>`;
+    { const el = $('.sjpal'); el.scrollTop = rolled = roll; el.onscroll = () => { rolled = el.scrollTop; }; }
     const R = h.E.right;
     for (const el of R.querySelectorAll('[data-t]')) el.onclick = () => { q.armed = q.armed === el.dataset.t ? null : el.dataset.t; panel(); };
     for (const el of R.querySelectorAll('[data-i]')) el.onclick = () => { choose(list[+el.dataset.i].s); q.armed = null; drawMark(); panel(); };

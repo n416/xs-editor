@@ -19,6 +19,14 @@ export function moveStamp(s, M) {
   const u1 = unit(sub(u0, dot(u0, n1), n1)), fl = !!s.fl !== det < 0;
   return { ...s, p: lin(M, s.p).map((x, i) => r6(x + M[12 + i])), n: n1.map(r6), u: u1.map(r6), fl, size: r6(s.size * sy), wide: r6((s.wide * sx) / sy), ...(s.keep === false ? { line: r6(s.line * Math.sqrt(sx * sy)) } : {}) };
 }
+/**
+ * moveStamp(t, M) がちょうど v になる t（I は M の逆）。傾けて伸ばしたブロックでは、v を I で移しただけだと横の大きさが少しずれ、
+ * 引っぱっている間に積もって 300 コマで 2〜5 倍になっていた [依頼主 2027-01-01「枠が大きくなる事が頻発しています」]
+ */
+export function backStamp(v, I, M) {
+  const t = moveStamp(v, I), b = moveStamp(t, M), q = (a, c) => (c > 0 ? a / c : 1);
+  return { ...t, size: t.size * q(v.size, b.size), wide: t.wide * q(v.wide, b.wide), ...(v.keep === false ? { line: t.line * q(v.line, b.line) } : {}) };
+}
 /** ブロックの suji（{ depth, margin, flat, stamps }）をまるごと移す */
 export const moveSuji = (sj, M) => (sj ? { ...sj, stamps: sj.stamps.map((s) => moveStamp(s, M)) } : sj);
 /** 当てた型の向き：p・n・右 r・上 u・flip（裏返し）。向き rot を入れた物 */

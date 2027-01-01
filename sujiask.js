@@ -7,9 +7,9 @@ export const extentOf = s => { const p = [...(s.lines ?? []).flatMap(l => l.pts)
 export const LINES = { '細い': 0.003, '普通': 0.0045, '太い': 0.007 };   // [独自]
 export const AMOUNT = { few: ['少なめ', '4〜6 個'], mid: ['ふつう', '8〜12 個'], many: ['多め', '14〜20 個'] };   // [独自]
 export const VIEW_NAME = { front: '正面', back: '背面', left: '機体の左側面。絵の左が前', right: '機体の右側面。絵の右が前', top: '真上。絵の下が前' };
-const WHAT = { step: '段のある 1 本線。装甲の継ぎ目', branch: '1 本が 2 本に分かれる線。広い面を 3 つに割る', twin: '並んだ 2 本の段。見せ場の継ぎ目', notch: '途中が凹む線。板の合わせ目', corner: '角を落とした L 字が 2 重。板の隅に沿わせる（開いた側は右上。rot で回す）',
+const WHAT = { line: 'まっすぐな 1 本線。面を割る基本の線。rot で向きを変える', line2: '並んだ 2 本の直線', dot: '塗った丸い穴', circle: '丸い溝', circle2: '二重丸', screwp: 'ねじの頭', rect: '四角い板の継ぎ目', slot: '両端の丸い細長い穴', step: '段のある 1 本線。装甲の継ぎ目', branch: '1 本が 2 本に分かれる線。広い面を 3 つに割る', twin: '並んだ 2 本の段。見せ場の継ぎ目', notch: '途中が凹む線。板の合わせ目', corner: '角を落とした L 字が 2 重。板の隅に沿わせる（開いた側は右上。rot で回す）',
   hatch: '点検用の四角い蓋', hexa: 'ねじ穴付きの長い六角の板', trap: '台形の板。胸や腰の真ん中', holes: '小さな丸穴が 4 × 2', vents: '斜めにずれた 4 本の放熱の溝', hazard: '線と、斜めの短い刻み', comb: '短い縦の刻みの並び。縁のそば' };
-const typeText = () => STENCILS.map(s => { const e = extentOf(s); return `- "${s.id}"（${s.name}）：${WHAT[s.id]}。横 : 縦 = ${((e.hi[0] - e.lo[0]) / (e.hi[1] - e.lo[1])).toFixed(1)} : 1`; }).join('\n');
+const typeText = () => STENCILS.map(s => { const e = extentOf(s); return `- "${s.id}"（${s.name}）：${WHAT[s.id] ?? '見本のとおり'}。${e.hi[1] - e.lo[1] < 0.05 ? '横だけの線（h は使わない）' : `横 : 縦 = ${((e.hi[0] - e.lo[0]) / (e.hi[1] - e.lo[1])).toFixed(1)} : 1`}`; }).join('\n');
 
 /** 頼み方。o：{ name パーツの名前, cat 部位, views [{ id, name, areas }], symmetric, wish, amount, now 今ある型 } */
 export function sujiAsk(o) {
