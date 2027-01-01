@@ -801,7 +801,7 @@ $('#bViewHome').onclick = resetView;
   // カタログの ★ の ⋯ メニューも、外を押すと閉じる
   document.addEventListener('pointerdown', e => { if (!e.target.closest('.cat .ops')) document.querySelectorAll('.cat .ops.open').forEach(o => o.classList.remove('open')); });
   addEventListener('resize', close);
-  addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.menu.open')) close(); }, true);
+  addEventListener('keydown', e => { if (e.key === 'Escape' && document.querySelector('.menu.open')) { close(); e.stopPropagation(); } }, true);   // （メニューを閉じるだけ。選んだ物は外さない）
 }
 
 /** 頭の殻（部位「頭蓋」）の置いたパーツ。無ければ null */
@@ -953,6 +953,14 @@ function tick(now) {
 
 // ---- クリックで選ぶ・キー ----
 const ray = new THREE.Raycaster();
+/** 画面の点を通る光線を作る。空を飛ぶ形は描く間だけ前へ倒していて（tiltForView）、ほかの計算は立った形のままなので、光線の方を倒した分だけ戻す：
+ *  見えている所を押した物に当たる [依頼主 2027-01-01「変形後の翼をクリックしてるけど選択できない」] */
+function aim(ndc) {
+  ray.setFromCamera(ndc, camera);
+  if (!tiltForView()) return;
+  const back = flyGroup.matrixWorld.clone().invert(); untilt();
+  ray.ray.applyMatrix4(back);
+}
 let downAt = null;
 canvas.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
 canvas.addEventListener('pointerup', e => {
@@ -968,7 +976,7 @@ canvas.addEventListener('pointerup', e => {
 });
 /** 画面の点（-1〜1）にある置いたパーツの番号（無ければ -1） */
 function hitAt(ndc) {
-  ray.setFromCamera(ndc, camera);
+  aim(ndc);
   const shown = o => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };   // （「パージ後を見る」で隠した部品は押せない）
   // （骨ごとの別の入れ物 userData.extra に分けたブロックも押せる：「頭まるごと」などの自由なパーツは、形が全部 extra の側にあり、g には何も無い。
   //  前は g だけを見ていて、頭を押すと後ろの襟・胸が選ばれ、頭が動かせなかった。issue 1927）
@@ -981,6 +989,9 @@ canvas.addEventListener('dblclick', e => {   // ダブルクリック：グル�
   selectOne(hitAt(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)));
 });
 document.addEventListener('keydown', e => {
+  // パーツエディタの Esc（選ぶのをやめる）：チェック・つまみを触った後でも効く。文字・数字の欄では、まず欄から出る
+  if (e.key === 'Escape' && PE.active() && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !e.isComposing && !document.querySelector('dialog[open]')) { e.target.blur(); if (/^(checkbox|radio|range|color)$/.test(e.target.type)) PE.key(e); return; }
+  if (e.key === 'Escape' && document.querySelector('dialog[open]')) return;   // （開いている窓を閉じる Esc）
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
   if (e.key === 'Home' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); resetView(); return; }   // Home：視点を開いた時の位置へ（機体の画面でもパーツエディタでも）
   if (PE.active()) { PE.key(e); return; }   // パーツエディタを開いている間は、キーはパーツエディタのもの（元に戻す・やり直すも）
@@ -1568,7 +1579,7 @@ function decalRoom(extra = 0) {
 }
 /** 面を押した：その点に貼る（新しく・貼り直す） */
 function placeDecal(ndc) {
-  ray.setFromCamera(ndc, camera);
+  aim(ndc);
   const shown = o => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
   const hit = ray.intersectObjects(groups, true).find(h => shown(h.object) && h.object.userData.pc && !h.object.userData.pc.blockout);
   if (!hit) { note('パーツの面を押してください（Esc でやめる）', true); return; }
@@ -1668,7 +1679,7 @@ var keepMode = null;   // （var：上の pointerup が先に読む）null・'pa
 let keepDrag = false, keepRaf = 0, keepLast = null;
 function keepShown() { return !PE.active() && (!!keepMode || !!$('#keepShow')?.checked); }   // （function：rebuild がこの行より先に呼ぶ）
 const keepBrush = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), new THREE.MeshBasicMaterial({ color: 0xffb070, wireframe: true, transparent: true, opacity: 0.6, depthTest: false }));
-keepBrush.visible = false; keepBrush.renderOrder = 10; keepBrush.raycast = () => {}; scene.add(keepBrush);
+keepBrush.visible = false; keepBrush.renderOrder = 10; keepBrush.raycast = () => {}; flyGroup.add(keepBrush);   // （倒して見る形でも、塗る面に付いて見えるように）
 const keepRad = () => Number($('#keepR').value) || KEEP_R.def;
 function keepNote() { const n = keepCount(kept()); $('#keepInfo').textContent = n ? `塗った所 ${n} か所（上限 ${KEEP_MAX}）` : 'まだ塗っていません'; }
 function setKeepMode(m) {
@@ -1681,7 +1692,7 @@ function setKeepMode(m) {
 }
 function keepHits(e) {
   const r = canvas.getBoundingClientRect(), ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  ray.setFromCamera(ndc, camera);
+  aim(ndc);
   const shown = o => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
   const pick = () => ray.intersectObjects(groups.flatMap(g => [g, ...(g.userData.extra?.values() ?? [])]), true).find(h => shown(h.object) && h.object.userData.index != null && !h.object.userData.pc?.blockout);
   const hit = pick(), out = hit ? [hit] : [];
@@ -3348,10 +3359,13 @@ const PE = initPartEdit({
   colorOf: (pc, def) => (def?.free && !pc.role ? pc.color ?? '#c3c9d2' : colorOf(pc, def?.cat ?? '', paint)),   // （自由なパーツでも役を書いたブロックは塗りの色。issue 1021）
   /** パーツ def のブロックの形が変わった：置いてあるメッシュを新しい形に付け替える */
   regeo: def => {
-    let redo = false, n = 0;
-    for (const g of groups) for (const t of [g, ...g.userData.extra.values()]) t.traverse(o => { if (o.isMesh && o.userData.meshPart) { if (o.userData.def === def) { applyTf(o, o.userData.pc); keepBase(o); } return; } if (o.isMesh && o.userData.def === def) { n++; const ng = def.free || o.userData.inst != null ? instGeosOf(def, o.userData.pc)[o.userData.inst] : geoOf(def, o.userData.pc); if (!ng) redo = true; else if (o.geometry !== ng) o.geometry = ng; } });
-    // 自由な部品：写しの数が変わった（ミラー・繰り返し）ら、置いたパーツを作り直す
-    if (def.free && !redo) { const want = def.pieces.filter(drawn).reduce((a, pc) => a + instGeosOf(def, pc).length, 0) * items.filter(it => it.part === def.id).length; if (want !== n) redo = true; }
+    let redo = false; const n = new Map();   // n：ブロック → 出ている形の数
+    for (const g of groups) for (const t of [g, ...g.userData.extra.values()]) t.traverse(o => { if (o.isMesh && o.userData.meshPart) { if (o.userData.def === def) { applyTf(o, o.userData.pc); keepBase(o); } return; } if (o.isMesh && o.userData.def === def) { const q = o.userData.pc; n.set(q, (n.get(q) ?? 0) + 1); const ng = def.free || o.userData.inst != null ? instGeosOf(def, o.userData.pc)[o.userData.inst] : geoOf(def, o.userData.pc); if (!ng) redo = true; else if (o.geometry !== ng) o.geometry = ng; } });
+    // 写しの数が変わった（ミラー・繰り返し）ら、置いたパーツを作り直す。写しを 1 つずつの形で持つブロック（自由な部品・形態のあるブロック）ごとに数える
+    // （前は自由な部品の合計だけを見ていて、形態のあるブロックは、ミラーを付けても次に作り直すまで写しが出なかった。下書きがあると合計が偶然合うこともあった
+    //  [依頼主 2027-01-01「ミラーのチェックボックスを押下した直後反映されない事がある」]）
+    const put = items.filter(it => it.part === def.id).length;
+    if (!redo) redo = def.pieces.some(pc => (def.free ? !isSub(pc) && pc.kind !== 'mesh' : pc.forms && drawn(pc)) && (n.get(pc) ?? 0) !== instGeosOf(def, pc).length * put);
     if (redo) rebuild(); else showFormNow();
     disposeStale();
   },
@@ -3712,7 +3726,7 @@ let jetDrag = null;
 canvas.addEventListener('pointerdown', e => {
   if (PE.active() || gizmo.dragging || e.button !== 0 || selected < 0 || !(isJet(items[selected]) || isFx(items[selected])) || !groups[selected]) return;
   const r = canvas.getBoundingClientRect();
-  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  aim(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1));
   // (掴むのは矢印：口はつまみの真ん中と重なるので、つまみに譲る)
   if (!ray.intersectObject(groups[selected], true).some(h => /^向きの矢印/.test(h.object.userData.pc?.name ?? ''))) return;
   jetDrag = { i: selected, id: e.pointerId };
@@ -3722,7 +3736,7 @@ canvas.addEventListener('pointerdown', e => {
 canvas.addEventListener('pointermove', e => {
   if (!jetDrag || e.pointerId !== jetDrag.id) return;
   const g = groups[jetDrag.i], r = canvas.getBoundingClientRect();
-  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  aim(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1));
   g.updateWorldMatrix(true, false);
   const o = new THREE.Vector3().setFromMatrixPosition(g.matrixWorld), R = 0.29 * Math.max(0.3, Math.abs(g.getWorldScale(new THREE.Vector3()).y));
   const hit = ray.ray.intersectSphere(new THREE.Sphere(o, R), new THREE.Vector3()) ?? ray.ray.closestPointToPoint(o, new THREE.Vector3());
@@ -4968,7 +4982,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = '82c4c49';
+const BUILD = 'a3c3331';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {

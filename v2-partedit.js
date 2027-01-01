@@ -2197,7 +2197,10 @@ export function initPartEdit(ctx) {
     if (mod && k === 'd') { e.preventDefault(); copyBlock(false); return true; }
     if (mod) return false;
     if (k === 'delete') { removeBlock(); return true; }
-    if (k === 'escape') { if (st.placing) { st.placing = false; if (!st.pivot) pivotMode = 'center'; ctx.note('点を置くのをやめました'); refresh(false); return true; } clearSel(); refresh(); return true; }
+    if (k === 'escape') { if (st.placing) { st.placing = false; if (!st.pivot) pivotMode = 'center'; ctx.note('点を置くのをやめました'); refresh(false); return true; } // 角・辺・面を選んでいれば、まずそれだけを外す。ブロックだけなら、選んだブロックを全部外す [依頼主 2027-01-01「ESCキーを押下したら選択解除できるようにして」]
+      const fine = st.mode !== 'block' && selOf().length > 0;
+      clearSel(); if (!fine) { st.sel = -1; st.mode = 'block'; }
+      refresh(); return true; }
     if (k === 'f') { frame(); return true; }
     if (['1', '2', '3', '4'].includes(k)) { setEditMode(['block', 'corner', 'edge', 'face'][+k - 1]); return true; }
     if (['w', 'e', 'r'].includes(k)) { setGizmoMode({ w: 'translate', e: 'rotate', r: 'scale' }[k]); return true; }
