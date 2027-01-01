@@ -5609,7 +5609,7 @@ XSI18N.dict({
 "横の伸び": "Stretch sideways",
 "縁の余白": "Edge margin",
 "彫りたい面を押すと、そこに置きます（Esc でやめる）": "Press the face you want to carve to place it there (Esc to stop)",
-"型を選んで、彫りたい面を押す。置いた型は引っぱって動かせる": "Pick a stencil, then press the face to carve. Drag a placed stencil to move it",
+"型を選んで、彫りたい面を押す。置いた型は引っぱって動かせる。枠の四隅で拡大縮小、辺で伸ばす、上の丸で回す": "Pick a stencil, then press the face to carve. Drag a placed stencil to move it. Corners of the frame resize, edges stretch, the round knob on top rotates",
 "まだありません": "None yet",
 "大きさを変えても線の太さは同じ": "Keep line width when resizing",
 "多角形（台形）": "Polygonal (trapezoid)",

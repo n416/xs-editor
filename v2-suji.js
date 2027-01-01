@@ -28,6 +28,9 @@ const CSS = `.sjck { display: flex; gap: 8px; align-items: center; margin: 6px 0
 export function sujiEditor(h) {
   const ray = new THREE.Raycaster(), probe = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), $ = s => h.E.right.querySelector(s);
   const markMat = new THREE.LineBasicMaterial({ color: 0xffb347, depthTest: false, transparent: true });
+  // 枠のハンドル：四隅（拡大縮小）・辺の真ん中（横だけ・縦だけ）・上の丸（回す）。画面での大きさはいつも同じ
+  const HAND = [[-1, -1], [1, -1], [1, 1], [-1, 1], [1, 0], [-1, 0], [0, 1], [0, -1]], knobMap = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.beginPath(); x.arc(16, 16, 15, 0, 7); x.fill(); return new THREE.CanvasTexture(c); })();
+  const handMat = new THREE.PointsMaterial({ color: 0xffb347, size: 11, sizeAttenuation: false, depthTest: false, transparent: true }), knobMat = new THREE.PointsMaterial({ color: 0x6ad0ff, size: 15, sizeAttenuation: false, depthTest: false, transparent: true, map: knobMap, alphaTest: 0.5 });
   let drag = null, mark = null, lastInk = null, lastOpt = null, soon = 0, ghostAt = null;
   const sj = () => h.st()?.sj ?? null, pieces = () => h.st().def.pieces, inv = M => new THREE.Matrix4().fromArray(M).invert().elements;
   const can = pc => drawn(pc) && !isSub(pc) && kindOf(pc) !== 'mesh' && !pc.blockout;
@@ -111,12 +114,42 @@ export function sujiEditor(h) {
   }
   /** 変えた形を見せる（1 コマに 1 回） */
   const show = () => { soon ||= requestAnimationFrame(() => { soon = 0; if (sj()) { h.live(); drawMark(); } }); };
-  function drawMark() {
-    if (mark) { mark.parent?.remove(mark); mark.geometry.dispose(); mark = null; }
-    const c = cur(); if (!c) return;
-    const F = frameOf(moveStamp(c.s, mat(c.pc))), v = moveStamp(c.s, mat(c.pc)), at = (x, y) => new THREE.Vector3(...F.p).addScaledVector(new THREE.Vector3(...F.r), x * (v.size * v.wide + 0.01)).addScaledVector(new THREE.Vector3(...F.u), y * (v.size + 0.01)).addScaledVector(new THREE.Vector3(...F.n), 0.01);
-    mark = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)]), markMat); mark.renderOrder = 10; mark.userData.own = true; h.holder.add(mark);
+  const rubMark = () => { if (!mark) return; mark.parent?.remove(mark); mark.traverse(o => o.geometry?.dispose()); mark = null; };
+  /** 選んだ型の枠の座標：v 型（パーツの座標）、F 向き、at(x, y) 枠の -1〜1 の点、knob 回す丸 */
+  function boxNow() {
+    const c = cur(); if (!c) return null; const v = moveStamp(c.s, mat(c.pc)), F = frameOf(v), to = (x, y) => new THREE.Vector3(...F.p).addScaledVector(new THREE.Vector3(...F.r), x).addScaledVector(new THREE.Vector3(...F.u), y).addScaledVector(new THREE.Vector3(...F.n), 0.01), w = v.size * v.wide + 0.01, t = v.size + 0.01;
+    return { v, F, at: (x, y) => to(x * w, y * t), knob: to(0, t + Math.max(0.03, v.size * 0.35)) };
   }
+  function drawMark() {
+    rubMark(); const b = boxNow(); if (!b || sj().ai) return;
+    const line = (L, pts) => { const l = new L(new THREE.BufferGeometry().setFromPoints(pts), markMat); l.renderOrder = 10; return l; }, dots = (pts, m) => { const d = new THREE.Points(new THREE.BufferGeometry().setFromPoints(pts), m); d.renderOrder = 11; return d; };
+    mark = new THREE.Group(); mark.add(line(THREE.LineLoop, HAND.slice(0, 4).map(q => b.at(...q))), line(THREE.Line, [b.at(0, 1), b.knob]), dots(HAND.map(q => b.at(...q)), handMat), dots([b.knob], knobMat));
+    mark.traverse(o => { o.userData.own = true; }); h.holder.add(mark);
+  }
+  /** 画面のその所にあるハンドル：HAND の番号、8 は回す丸、無ければ -1 */
+  function handAt(e) {
+    const b = !sj()?.armed && !sj()?.ai && boxNow(); if (!b) return -1;
+    const r = h.canvas.getBoundingClientRect(), near = e.pointerType === 'touch' ? 24 : 11; let best = -1, bd = near;
+    [...HAND.map(q => b.at(...q)), b.knob].forEach((p, i) => { const w = p.applyMatrix4(h.holder.matrixWorld).project(h.camera), d = Math.hypot(r.left + (w.x + 1) / 2 * r.width - e.clientX, r.top + (1 - w.y) / 2 * r.height - e.clientY); if (w.z < 1 && d < bd) { bd = d; best = i; } });
+    return best;
+  }
+  /** 画面のその所の、型の板の上での位置（向き rot を掛ける前の、型の真ん中からの 横・縦） */
+  function onPlate(e, v) {
+    const r = h.canvas.getBoundingClientRect(), F = frameOf({ ...v, rot: 0 }), n = new THREE.Vector3(...F.n), p = new THREE.Vector3(...F.p);
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), h.camera);
+    const l = ray.ray.clone().applyMatrix4(h.holder.matrixWorld.clone().invert()), q = l.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, p), new THREE.Vector3()); if (!q) return null;
+    q.sub(p); return [q.dot(new THREE.Vector3(...F.r)), q.dot(new THREE.Vector3(...F.u))];
+  }
+  /** ハンドル k を引いた時の型：つかんだ時の型 v0・位置 q0 から（何度も掛け重ねない） */
+  function pulled(k, v0, q0, q) {
+    const lim = (x, a, b) => Math.min(b, Math.max(a, x)), turn = ([x, y]) => { const a = -(v0.rot ?? 0) * Math.PI / 180; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; };
+    if (k === 8) { const d = (Math.atan2(q[1], q[0]) - Math.atan2(q0[1], q0[0])) * 180 / Math.PI; return { rot: ((Math.round(((v0.rot ?? 0) + d) / 5) * 5 + 180) % 360 + 360) % 360 - 180 }; }
+    const a = turn(q0), b = turn(q), ratio = i => Math.max(0.01, b[i] / (Math.abs(a[i]) > 1e-5 ? a[i] : 1e-5));
+    if (k >= 6) { const size = lim(v0.size * ratio(1), 0.01, 0.6); return { size, wide: lim(v0.wide * v0.size / size, 0.3, 3) }; }
+    if (k >= 4) return { wide: lim(v0.wide * ratio(0), 0.3, 3) };
+    const size = lim(v0.size * Math.max(0.01, (a[0] * b[0] + a[1] * b[1]) / (a[0] * a[0] + a[1] * a[1])), 0.01, 0.6); return { size, ...(v0.keep === false ? { line: lim(v0.line * size / v0.size, 0.001, 0.06) } : {}) };
+  }
+  const values = () => { const c = cur(), v = c && moveStamp(c.s, mat(c.pc)); if (v) for (const [k, , , , , f] of ONE) { const el = $(`[data-one="${k}"]`); if (el) { el.value = v[k]; el.parentElement.querySelector('output').textContent = f(v[k]); } } };
   /** 当たった所 at の下にある型（いくつもあれば小さい方）。写しを押したら元の型と、どの写しか */
   function stampAt(at) {
     let best = null, size = Infinity; const p = new THREE.Vector3(...at.p.toArray()).applyMatrix4(new THREE.Matrix4().fromArray(mat(at.pc, at.k)).invert()).toArray();
@@ -129,19 +162,23 @@ export function sujiEditor(h) {
   const stop = e => { h.orbit.enabled = false; h.canvas.setPointerCapture(e.pointerId); };
   h.canvas.addEventListener('pointerdown', e => {
     const q = sj(); if (!q || e.button !== 0) return;
+    const k = handAt(e);
+    if (k >= 0) { const c = cur(), v0 = moveStamp(c.s, mat(c.pc)), q0 = onPlate(e, v0); if (q0) { drag = { s: c.s, hand: k, v0, q0, id: e.pointerId, x: e.clientX, y: e.clientY }; stop(e); return; } }
     const at = hitAt(e); if (!at) return;
     if (q.armed) { const s = drop(placed(fresh(q.armed), at), at); q.armed = null; drag = { s, id: e.pointerId, off: new THREE.Vector2(), fresh: true, moved: true }; stop(e); show(); panel(); return; }
     const got = stampAt(at); if (!got?.s) { drag = { none: true, x: e.clientX, y: e.clientY, id: e.pointerId }; return; }
-    choose(got.s); const c = cur(), v = moveStamp(c.s, mat(c.pc)), p = new THREE.Vector3(...v.p), flip = got.c === 'm' || (at.p.x * v.p[0] < 0 && p.distanceTo(at.p) > v.size * (v.wide + 1)); if (flip) p.x *= -1;
+    q.ai = false; choose(got.s); const c = cur(), v = moveStamp(c.s, mat(c.pc)), p = new THREE.Vector3(...v.p), flip = got.c === 'm' || (at.p.x * v.p[0] < 0 && p.distanceTo(at.p) > v.size * (v.wide + 1)); if (flip) p.x *= -1;
     const w = p.clone().applyMatrix4(h.holder.matrixWorld).project(h.camera), r = h.canvas.getBoundingClientRect();   // （押した所と型の真ん中の、画面の上のずれを保って動かす）
     drag = { s: got.s, flip, id: e.pointerId, x: e.clientX, y: e.clientY, off: new THREE.Vector2(r.left + (w.x + 1) / 2 * r.width - e.clientX, r.top + (1 - w.y) / 2 * r.height - e.clientY) }; stop(e); drawMark(); panel();
   }, true);
   h.canvas.addEventListener('pointermove', e => {
+    if (sj() && !drag && !e.buttons) { const k = handAt(e); h.canvas.style.cursor = k < 0 ? '' : k === 8 ? 'grab' : 'pointer'; }
     if (!sj() || !drag || drag.none || e.pointerId !== drag.id) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     drag.moved = true; ghostAt = e; drag.wait ||= requestAnimationFrame(() => { if (!drag) return; drag.wait = 0; follow(); });
   }, true);
   function follow() {
+    if (drag.hand >= 0) { const e = ghostAt, q = e && onPlate(e, drag.v0); ghostAt = null; if (q) { const to = pulled(drag.hand, drag.v0, drag.q0, q); change(w => Object.assign(w, to)); values(); } return; }
     const at = ghostAt && hitAt({ clientX: ghostAt.clientX + drag.off.x, clientY: ghostAt.clientY + drag.off.y }); ghostAt = null; if (!at) return;
     const c = cur(); if (!c) return;
     let v = placed(moveStamp(c.s, mat(c.pc)), at);
@@ -166,7 +203,7 @@ export function sujiEditor(h) {
     const c = cur(), list = all(), v = c && moveStamp(c.s, mat(c.pc)), g = glob(), auto = v && (v.ink ?? null) === null;
     h.E.right.innerHTML = `<h2>スジボリ</h2>
       <div class="pebar"><button id="sjAi" title="AI が、どこに何を彫るかを考える">AI におまかせ</button></div>
-      <div class="hint">${q.armed ? '彫りたい面を押すと、そこに置きます（Esc でやめる）' : '型を選んで、彫りたい面を押す。置いた型は引っぱって動かせる'}</div>
+      <div class="hint">${q.armed ? '彫りたい面を押すと、そこに置きます（Esc でやめる）' : '型を選んで、彫りたい面を押す。置いた型は引っぱって動かせる。枠の四隅で拡大縮小、辺で伸ばす、上の丸で回す'}</div>
       <div class="sjpal">${STENCILS.map(s => `<button data-t="${s.id}" class="${q.armed === s.id ? 'on' : ''}">${svg(s)}${s.name}</button>`).join('')}</div>
       <h2>置いた型</h2><div class="sjlist">${list.length ? list.map((x, i) => `<button data-i="${i}" class="${c?.s === x.s ? 'on' : ''}"><span>${nameOf[x.s.type] ?? '？'}</span><i>${esc(ownName(x.pc.name ?? ''))}</i></button>`).join('') : '<div class="hint">まだありません</div>'}</div>
       ${v ? `<h2>選んだ型</h2>${sliders(ONE, v, 'one')}
@@ -217,7 +254,7 @@ export function sujiEditor(h) {
       for (const { v, at } of list) drop(v, at); sj().pi = sj().si = -1; h.live(); drawMark(); h.commit();
     } });
   function open() { const s = h.st(); s.sj = { armed: null, pi: -1, si: -1 }; const pc = pieces()[s.sel]; if (pc && hasSuji(pc)) { s.sj.pi = s.sel; s.sj.si = Math.max(0, pc.suji.stamps.findIndex(x => !x.c)); } h.refresh(); }
-  function close() { h.st().sj = null; drag = null; h.orbit.enabled = true; if (mark) { mark.parent?.remove(mark); mark.geometry.dispose(); mark = null; } h.refresh(); }
+  function close() { h.st().sj = null; drag = null; h.orbit.enabled = true; rubMark(); h.canvas.style.cursor = ''; h.refresh(); }
   return { open, close, panel, drawMark, ai: AI,
     /** 元に戻した後：選んだ型・深さの控えを、戻した物に合わせる */
     restored() { const q = sj(); if (!q) return; q.g = null; if (!cur() || cur().s.c) q.pi = q.si = -1; if (q.ai) AI.refresh(); },
