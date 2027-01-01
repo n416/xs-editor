@@ -5488,6 +5488,7 @@ XSI18N.dict({
 "振れ止め": "Steady brace",
 "小さなひれ": "Small fin",
 "今の形": "current shape",
+"言語を替える（ページを読み直します）": "Change the language (reloads the page)",
 "作っている途中のパーツは、まだ保存されていません。言語を替えると、ページを読み直すので消えます。替えますか？": "The part you are making is not saved yet. Changing the language reloads the page, and it will be lost. Change anyway?",
 "+x の側": "+x side",
 "−x の側": "−x side",

@@ -51,31 +51,74 @@
     setLang(v) { if (api.leave && api.leave() === false) return false; store.set(v); location.reload(); return true; },
   };
   document.documentElement.lang = LANGS.find(l => l[0] === lang)[2];
-  // 言語の選び：LP（extendsuit.com）の頭の言語の札と同じ見た目（細い枠の札を並べ、今の言語は金の地）[依頼主 2026-12-22「LPのトンマナに合わせて」]
+  // 言語の選び：今の言語のボタン 1 つにたたみ、押すと 4 つの言語が下に開く。隣のボタンと押し間違えて、読み直しが挟まらないように
+  // [テスター Wijick さん 2027-01-02 #色々なツールへの要望、issue 2316]。色と字は LP（extendsuit.com）と同じ [依頼主 2026-12-22「LPのトンマナに合わせて」]
   const SHORT = { ja: '日本語', en: 'EN', zh: '中文', ko: '한국어' };
   const pickCss = () => {
     if (document.getElementById('xs-langpick-css')) return;
     const st = document.createElement('style'); st.id = 'xs-langpick-css';
-    st.textContent = '.xs-langpick{display:inline-flex;gap:4px;vertical-align:middle;font:500 13px/1 "Saira Extra Condensed","Chakra Petch","Zen Kaku Gothic New",system-ui,sans-serif;letter-spacing:.08em}'
-      + '.xs-langpick button{font:inherit;letter-spacing:inherit;margin:0;padding:6px 10px;border:1px solid #3a4658;box-shadow:none;background:transparent;color:#c2ccd9;cursor:pointer;white-space:nowrap;border-radius:0}'
-      + '.xs-langpick button:hover{color:#eef2f7;border-color:#7f8b9c}'
-      + '.xs-langpick button[aria-pressed="true"]{background:#f0b43c;border-color:#f0b43c;color:#12161d;cursor:default;font-weight:800}';
+    st.textContent = '.xs-langpick,.xs-langpop{font:500 13px/1 "Saira Extra Condensed","Chakra Petch","Zen Kaku Gothic New",system-ui,sans-serif;letter-spacing:.08em}'
+      + '.xs-langpick{display:inline-flex;vertical-align:middle}'
+      + '.xs-langpick button,.xs-langpop button{font:inherit;letter-spacing:inherit;margin:0;border:1px solid #3a4658;box-shadow:none;background:transparent;color:#c2ccd9;cursor:pointer;white-space:nowrap;border-radius:0}'
+      + '.xs-langpick button{display:inline-flex;align-items:center;gap:6px;padding:6px 10px}'
+      + '.xs-langpick svg{display:block;flex:none;fill:none;stroke:currentColor}'
+      + '.xs-langpick button:hover,.xs-langpick button[aria-expanded="true"]{color:#eef2f7;border-color:#7f8b9c}'
+      + '.xs-langpop{position:fixed;z-index:60;display:flex;flex-direction:column;min-width:132px;padding:4px;background:#151b25;border:1px solid #3a4658;box-shadow:0 8px 24px rgba(0,0,0,.5)}'
+      + '.xs-langpop button{padding:10px 12px;border-color:transparent;text-align:left}'
+      + '.xs-langpop button:hover,.xs-langpop button:focus-visible{color:#eef2f7;border-color:#7f8b9c;outline:none}'
+      + '.xs-langpop button[aria-checked="true"]{background:#f0b43c;border-color:#f0b43c;color:#12161d;font-weight:800}';
     document.head.append(st);
   };
+  // 開いた一覧（1 つだけ）。body の下に fixed で出す：横に送る上の段（overflow）や、ぼかした帯（backdrop-filter）の中でも、切れたりずれたりしない
+  let shut = null;
+  const openPick = btn => {
+    const pop = document.createElement('div');
+    pop.className = 'xs-langpop'; pop.setAttribute('role', 'menu'); pop.setAttribute('aria-label', 'Language / 言語'); pop.setAttribute('translate', 'no');
+    for (const [id, name, tag] of LANGS) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = name; b.lang = tag; b.dataset.lang = id;
+      b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(id === lang));
+      b.onclick = () => { shut?.(); btn.focus(); if (id !== lang) api.setLang(id); };   // （今の言語なら閉じるだけ。読み直さない）
+      pop.append(b);
+    }
+    document.body.append(pop);
+    const r = btn.getBoundingClientRect();
+    pop.style.left = Math.max(4, Math.min(r.right - pop.offsetWidth, innerWidth - pop.offsetWidth - 4)) + 'px';
+    pop.style.top = Math.max(4, Math.min(r.bottom + 4, innerHeight - pop.offsetHeight - 4)) + 'px';
+    btn.setAttribute('aria-expanded', 'true');
+    const down = e => { if (!pop.contains(e.target) && !btn.contains(e.target)) shut?.(); };
+    const scroll = e => { if (e.target.contains?.(btn)) shut?.(); };
+    // 開いている間のキーは一覧だけが使う（エディタの ↑↓ でパーツが動いたり、Esc で選んだ物が外れたりしない）
+    const key = e => {
+      if (e.key === 'Escape') { shut?.(); btn.focus(); e.preventDefault(); e.stopPropagation(); return; }
+      if (e.key === 'Tab') { shut?.(); btn.focus(); return; }
+      if (!pop.contains(e.target)) return;
+      e.stopPropagation();
+      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!step) return;
+      e.preventDefault();
+      const all = [...pop.children]; all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
+    };
+    shut = () => {
+      shut = null; pop.remove(); btn.setAttribute('aria-expanded', 'false');
+      removeEventListener('pointerdown', down, true); removeEventListener('keydown', key, true); removeEventListener('scroll', scroll, true); removeEventListener('resize', shutNow);
+    };
+    addEventListener('pointerdown', down, true); addEventListener('keydown', key, true); addEventListener('scroll', scroll, true); addEventListener('resize', shutNow);
+    pop.querySelector('[aria-checked="true"]').focus({ preventScroll: true });
+  };
+  const shutNow = () => shut?.();
   const pickers = root => {
     for (const box of root.querySelectorAll('[data-lang-pick]')) {
       if (box.firstChild) continue;
       pickCss();
-      const g = document.createElement('span');
-      g.className = 'xs-langpick'; g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Language / 言語'); g.setAttribute('translate', 'no'); g.dataset.langSel = '';
-      for (const [id, name, tag] of LANGS) {
-        const b = document.createElement('button');
-        b.type = 'button'; b.textContent = SHORT[id]; b.title = name; b.lang = tag; b.dataset.lang = id;
-        b.setAttribute('aria-pressed', String(id === lang));
-        b.onclick = () => { if (id !== lang) api.setLang(id); };
-        g.append(b);
-      }
-      box.append(g);
+      const g = document.createElement('span'), b = document.createElement('button'), now = document.createElement('span');
+      g.className = 'xs-langpick';
+      b.type = 'button'; b.title = '言語を替える（ページを読み直します）';   // （title は辞書で訳す）
+      b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false');
+      now.textContent = SHORT[lang]; now.setAttribute('translate', 'no');
+      b.innerHTML = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6"/><ellipse cx="7" cy="7" rx="2.6" ry="6"/><path d="M1 7h12"/></svg><svg width="8" height="6" viewBox="0 0 8 6" stroke-width="1.5" aria-hidden="true"><path d="M1 1l3 3 3-3"/></svg>';
+      b.firstChild.after(now);
+      b.onclick = () => { if (shut) shut(); else openPick(b); };
+      g.append(b); box.append(g);
     }
   };
   const ready = f => (document.readyState === 'loading' ? document.addEventListener('readystatechange', f, { once: true }) : f());
