@@ -947,6 +947,9 @@ function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) { renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 }
+// 押している間（つまみ・スライダーを引いている間）は、届いたモデルで作り直さない：作り直すと、つまみから手が離れた（開いた直後の数秒、回線越しで起きた。2027-01-02）
+let pressing = false;
+for (const [t, f] of [['pointerdown', () => true], ['pointerup', () => false], ['pointercancel', () => false], ['blur', () => false], ['pointermove', e => pressing && e.buttons !== 0]]) window.addEventListener(t, e => { pressing = f(e); }, true);
 function tick(now) {
   if (swing) {
     const a = Math.sin((now - t0) / 1000 * 1.6);
@@ -954,7 +957,7 @@ function tick(now) {
     $('#shinL').value = Math.round(-Math.max(0, a) * 60); $('#shinR').value = Math.round(-Math.max(0, -a) * 60);
     applyPose();
   }
-  if (meshDirty) { meshDirty = false; rebuild(); }
+  if (meshDirty && !pressing) { meshDirty = false; rebuild(); }
   if (playing) moveFrame(now);
   flashTick(now);
   if (formAnim) { showFormNow(); if (now - formAnim.t0 >= formSpanOf(items, it => byId[it.part])) { formAnim = null; showFormNow(); multiAt = null; fillMulti(); } }
@@ -4997,7 +5000,7 @@ $('#howBox').addEventListener('pointerdown', e => { if (e.target === $('#howBox'
 addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#howBox').hidden) $('#howBox').hidden = true; });
 $('#howCheck').onclick = () => { $('#howBox').hidden = true; const d = $('#bCheck').closest('details'); if (d) d.open = true; $('#bCheck').click(); $('#bCheck').scrollIntoView({ block: 'center' }); };
 // ---- 新しい版の知らせ：公開のとき BUILD がコミットの番号に書き換わる（.github/workflows/xs-editor-publish.yml）。version.json と違えば、読み直しをすすめる ----
-const BUILD = 'ba7012f';
+const BUILD = '7160719';
 let newBuild = null;
 $('#appTitle').title = `版: ${BUILD}`;
 async function checkUpdate() {
