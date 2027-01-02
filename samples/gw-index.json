@@ -81,7 +81,7 @@
   {
    "file": "w_a_heavy_bazooka",
    "v": "5586a410",
-   "name": "ハイパーバズーカ重撃型タイプ（連合）",
+   "name": "ハイ・バズーカ重撃型タイプ（連合）",
    "shape": "heavy_bazooka",
    "faction": "a"
   },
@@ -284,7 +284,7 @@
   {
    "file": "w_b_heavy_bazooka",
    "v": "8464e8d7",
-   "name": "ハイパーバズーカ重撃型タイプ（GIO）",
+   "name": "ハイ・バズーカ重撃型タイプ（GIO）",
    "shape": "heavy_bazooka",
    "faction": "b"
   },
