@@ -2029,6 +2029,8 @@ XSI18N.dict({
 "点の数値（単位：1 cm = 0.01。ブロックの位置・大きさと同じ）。番号は図の点の順。＋：次の点との間に点を足す ・ ↑↓：並べ替える ・ ×：消す{0}": "Point values (unit: 1 cm = 0.01, as for block position and size). Numbers follow the order of the points in the drawing. ＋: add a point before the next one ・ ↑↓: reorder ・ ×: delete{0}",
 "グリッドに合わせる": "Snap to grid",
 "全体を見る": "Fit all",
+"倍率と位置を保つ": "Keep zoom and position",
+"入れると、点を動かした後も拡大・縮小した倍率と見ている位置のまま（正面・側面・上面とも）。切ると、枠の外に点がある時は全体が入る倍率へ戻る。全体に戻すには「全体を見る」": "When on, the zoom and position you set stay after you move a point (front, side and top alike). When off, the view goes back to fit everything if any point is outside the frame. Use “Fit all” to see the whole shape",
 "厚み": "Thickness",
 "テーパー": "Taper",
 "厚みの方向の面取り": "Chamfer along thickness",

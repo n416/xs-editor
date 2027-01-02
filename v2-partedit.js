@@ -279,6 +279,11 @@ export function initPartEdit(ctx) {
   const E = { head: $('#peHead'), left: $('#peLeft'), right: $('#peRight'), tools: $('#peTools') };
   let st = null;   // 開いている間の状態
   let prof = null; // 断面を描く画面
+  // 断面の画面の「倍率と位置を保つ」（issue 2333）[dousan さん 2027-01-02 #色々なツールへの要望; 初めは切・ブラウザに覚えるのは 独自]。
+  // 入れている間は、右の欄を作り直しても（元に戻す・面の切り替え・ほかのブロックを選んで戻る）ブロックと面ごとの倍率と位置に戻す
+  let profKeep = recallShow('profKeep', false), profAt = '';
+  const profViews = new Map();   // 'ブロックの名前|面' → { cx, cy, span }
+  const dropProf = () => { if (prof && profKeep) profViews.set(profAt, prof.view()); prof?.dispose(); prof = null; };
   // ブロックごと動かす時のつまみの軸（issue 1465）：'world' 世界の軸（左右・上下・前後、今までどおり）／'part' そのブロックの向きの軸。
   // パーツエディタを閉じて開き直しても、ページを開いている間は覚えておく
   let axis = 'world';
@@ -1212,7 +1217,7 @@ export function initPartEdit(ctx) {
     }
   }
   function renderRight() {
-    prof?.dispose(); prof = null; binds = {};
+    dropProf(); binds = {};
     if (st.sj) { SUJI.panel(); return; }
     const d = st.def, pc = block();
     let skirtRef = null;   // （付く骨「スカート（蝶番）」にする時に写す蝶番・骨）
@@ -1415,7 +1420,8 @@ export function initPartEdit(ctx) {
         ${ex ? `<div class="pebar"><label class="chk" style="flex:1" title="点を動かす・足す・消すと、図の真ん中の縦の線をはさんだ反対側の点も同じように変わる"><input type="checkbox" id="peProfSym" ${st.profSym ? 'checked' : ''}><span>左右対称に描く</span></label><button id="peProfMirror" title="右半分（縦の線より右）を左へ写して、左右対称の形にする">右半分を左へ写す</button></div><div class="hint" id="peSymNote"></div>` : ''}
         <div id="pePts"></div>
         <div class="hint">点の数値（単位：1 cm = 0.01。ブロックの位置・大きさと同じ）。番号は図の点の順。＋：次の点との間に点を足す ・ ↑↓：並べ替える ・ ×：消す${ex ? '' : '。半径は 0 以上（両端は回転軸へつながる）'}</div>
-        <div class="pebar"><label class="chk" style="flex:1"><input type="checkbox" id="peSnap" ${st.snap ? 'checked' : ''}><span id="peSnapLabel">グリッドに合わせる</span></label>${ex && face !== 'front' && pc[face] ? '<button id="peFaceClear">この向きの形を消す</button>' : ''}<button id="peFit">全体を見る</button></div>`);
+        <div class="pebar"><label class="chk" style="flex:1"><input type="checkbox" id="peSnap" ${st.snap ? 'checked' : ''}><span id="peSnapLabel">グリッドに合わせる</span></label>${ex && face !== 'front' && pc[face] ? '<button id="peFaceClear">この向きの形を消す</button>' : ''}<button id="peFit">全体を見る</button></div>
+        <div class="pebar"><label class="chk" style="flex:1" title="入れると、点を動かした後も拡大・縮小した倍率と見ている位置のまま（正面・側面・上面とも）。切ると、枠の外に点がある時は全体が入る倍率へ戻る。全体に戻すには「全体を見る」"><input type="checkbox" id="peProfKeep" ${profKeep ? 'checked' : ''}><span>倍率と位置を保つ</span></label></div>`);
       if (ex) html.push('<h2>押し出し</h2>', slider('厚み', 'depth', 0.002, +(Math.max(P * 4, val(pc, 'depth') * 2)).toFixed(3), st3), slider('テーパー', 'taper', 0.2, 1.6, 0.01),
         '<h2>厚みの方向の面取り</h2>', slider('面取り幅', 'bevel', 0, +(P * 0.4).toFixed(4), st3), slider('段数', 'bevelSegs', 1, 8, 1));
       else html.push('<h2>回転体</h2>', slider('分割数', 'segments', 3, 64, 1), '<div class="hint">分割数 4・6・8 で角柱になる</div>');
@@ -1593,7 +1599,9 @@ export function initPartEdit(ctx) {
     if (face !== 'front' && !pc[key]) { const [x0, x1, y0, y1] = faceBox(), m = 0.02 * Math.max(x1 - x0, y1 - y0, 0.01); draft = [[x0 - m, y0 - m], [x1 + m, y0 - m], [x1 + m, y1 + m], [x0 - m, y1 + m]].map(q => q.map(r4)); }
     const pts = () => pc[key] ?? draft;
     let created = false;
+    profAt = `${pc.name}|${face}`;
     prof = profileEditor($('#peProfile'), {
+      keep: () => profKeep, view: profKeep ? profViews.get(profAt) : null,
       pts, closed: ex, flipY: face === 'top', sym: () => st.profSym, sub: isSub(pc), dim: !!draft && !pc[key], snap: () => st.snap,
       outline: () => (ex ? roundCorners(pts(), val(pc, 'corner'), val(pc, 'cornerSegs'), true) : latheLoop(pc)),
       box: face === 'front' ? null : faceBox,
@@ -1678,6 +1686,7 @@ export function initPartEdit(ctx) {
     };
     $('#peSnap').onchange = e => { st.snap = e.target.checked; };
     $('#peFit').onclick = () => prof.fit();
+    $('#peProfKeep').onchange = e => { profKeep = keepShow('profKeep', e.target.checked); if (!profKeep) profViews.clear(); };
     if ($('#peFaceClear')) $('#peFaceClear').onclick = () => { pc[key] = null; changed(false); };
   }
 
@@ -2079,7 +2088,7 @@ export function initPartEdit(ctx) {
     if (!st) return;
     const s = st;
     endFlash(); clearHelpers(); holder.parent?.remove(holder);
-    prof?.dispose(); prof = null;
+    dropProf(); profViews.clear();
     gizmo.showX = gizmo.showY = gizmo.showZ = true; gizmo.setSpace('world'); gizmo.setMode('translate');
     st = null; E.head.dataset.id = '';
     ctx.work?.clear();

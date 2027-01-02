@@ -13,10 +13,12 @@
 //   onCommit()       操作が終わった（元に戻すの 1 区切り）
 //   onGrid(snap, major)  グリッドの刻みが変わった（表示用）
 //   onSelect(i)      選んだ点が変わった（点を押した・消した。-1 は選んでいない）。数値の欄の行を光らせる（issue 1011）
+//   keep()           倍率と見ている位置を保つか（issue 2333）。false なら、点を離した時に枠の外へ出た点があれば全体が入る倍率へ戻す
+//   view             初めの倍率と位置 { cx, cy, span }（前に view() で取った物）。無ければ全体が入る倍率
 //   sym()            左右対称に描くか（押し出しだけ。issue 1310）。形が左右対称（symOk）の間だけ効く：点を動かす・辺に点を足す・
 //                    点を消すと、図の縦の線（x = 0）をはさんだ相手の点も同じように変わる。x = 0 の上の点は x = 0 のまま動く
 // }
-// 返す物：draw()・fit()・dispose()・select(i)（数値の欄から点を選ぶ）・selected()
+// 返す物：draw()・fit()・view()（いまの倍率と位置の写し）・dispose()・select(i)（数値の欄から点を選ぶ）・selected()
 // ---- 左右対称（issue 1310）[WonD さん 2026-11-28「断面エディタ上に、形を左右対称に編集する機能が欲しい」; 作り 独自：
 // パーツエディタの角を動かす「左右対称に」（v2-partedit.js mirrorIndex・symOn）と同じ考え] ----
 import { t as wordT } from './words.js';
@@ -165,7 +167,7 @@ export function profileEditor(canvas, o) {
   };
   canvas.onpointerup = () => {
     pan = null; canvas.style.cursor = 'default';
-    if (drag >= 0) { drag = -1; if (outOfView()) fit(); draw(); if (moved) { moved = false; o.onCommit(); } }
+    if (drag >= 0) { drag = -1; if (!o.keep?.() && outOfView()) fit(); draw(); if (moved) { moved = false; o.onCommit(); } }
   };
   canvas.onwheel = e => {
     e.preventDefault();
@@ -180,6 +182,7 @@ export function profileEditor(canvas, o) {
     if (i >= 0 && symRemove(o.pts(), i, min, symWant())) { hover = -1; setSel(-1); o.onChange(); draw(); o.onCommit(); }
   };
   function setSel(i) { if (i === sel) return; sel = i; o.onSelect?.(i); }
-  fit(); resize();
-  return { draw, fit: () => { fit(); draw(); }, dispose: () => ro.disconnect(), select: i => { sel = i; draw(); }, selected: () => sel };
+  if (o.view) view = { ...o.view }; else fit();
+  resize();
+  return { draw, fit: () => { fit(); draw(); }, view: () => ({ ...view }), dispose: () => ro.disconnect(), select: i => { sel = i; draw(); }, selected: () => sel };
 }
