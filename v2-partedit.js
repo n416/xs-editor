@@ -17,7 +17,7 @@ import { hasSuji } from './suji.js';
 import { moveSuji } from './suji-frame.js';
 import { sujiEditor } from './v2-suji.js';
 import { ROLE_LABEL, ROLE_COLOR, GLOW_ROLES, roleOf } from './paint.js';
-import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, drawBoxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs, cuttersOf, setOp, arcAuto, ARC_SEGS, geoOf } from './partgeo.js';
+import { KIND_LABEL, BLOCK0, kindOf, isSub, soloGeo, boxOf, drawBoxOf, pointsOf, roundCorners, latheLoop, tfMatrix, tfFromMatrix, loftSecs, cuttersOf, setOp, arcAuto, ARC_SEGS, geoOf, holdCuts } from './partgeo.js';
 import { BONE_CHOICES, PIVOT_CHOICES, groupOfPart, pivotOfPart, isGlowPart, isTrackedSet, markTurret } from './freeparts.js';
 import { profileEditor, symOk, symTwin, symInsert, symRemove, mirrorRight } from './v2-profile.js';
 import { FORM_DELAY_MAX, FORM_MAX, formDelayOf, formOf, setForm, ownWhenHtml, wireOwnWhen, setOwnWhen, FORM_WHEN } from './v2-forms.js';
@@ -438,16 +438,21 @@ export function initPartEdit(ctx) {
     const e = new THREE.LineSegments(new THREE.EdgesGeometry(g, 20), ghostEdge); e.userData.own = true;
     holder.add(m, e); st.ghosts.set(pc, [m, e]);
   }
-  /** 選んだブロックの形が変わった（ドラッグ中・数値を打っている間）：形と枠だけ作り直す */
+  /** 選んだブロックの形が変わった（ドラッグ中・数値を打っている間）：形と枠だけ作り直す。「引く」の計算は、決まってから（settle） */
   function live() {
-    ctx.regeo(st.def);
+    holdCuts(() => ctx.regeo(st.def)); cutDue = true; settleSoon();
     drawOutline();
     for (const i of blocksOf()) if (isSub(st.def.pieces[i])) drawGhost(st.def.pieces[i]);
   }
+  // ---- 引く計算は、形が決まってから 1 回だけ：離した時・数値を決めた時（commit・refresh）か、打つのが止まって 0.25 秒 [依頼主 2027-01-02「形が決まってから引けばいいのに」] ----
+  let cutDue = false, cutTimer = 0, pressed = false;
+  for (const [t, v] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false], ['blur', false]]) window.addEventListener(t, () => { pressed = v; }, true);
+  function settle() { clearTimeout(cutTimer); if (!cutDue) return; cutDue = false; if (st) ctx.regeo(st.def); }
+  function settleSoon() { clearTimeout(cutTimer); cutTimer = setTimeout(() => (pressed ? settleSoon() : settle()), 250); }
   /** いまの選び方に合わせて、画面（左右の欄・枠・影・つまみ・角の印）を作り直す */
   function refresh(panel = true) {
     if (!st) return;
-    clearHelpers();
+    settle(); clearHelpers();
     { const pc = block(); if (pc && !hullEdit(pc)) st.mode = 'block'; st.pts = hullEdit(pc) ? cornersOf(pc.planes) : null; st.mk = st.pts ? smoothSets(pc, st.pts) : null; }   // （st.mk：滑らかな陰の印の面の角。つまみで動かす間、印を付いてこさせる。issue 1750）   // 角の並び（右の欄の「角の位置」も使う）
     renderHead(); renderLeft(); renderTools();
     if (panel) renderRight();   // （数値を打ち終えたときは右の欄を作り直さない：次の欄へ移った入力が消えないように）
@@ -859,6 +864,7 @@ export function initPartEdit(ctx) {
   const snapshot = () => JSON.stringify({ name: st.def.name, pieces: st.def.pieces });
   /** 操作が 1 つ終わった：元に戻すの 1 区切りにして、このブラウザにも保存する（閉じても、直したところまで残る） */
   function commit() {
+    settle();
     tidyGroups();   // （1 個だけになったグループの印を外す：issue 1907）
     jointsSync();
     const s = snapshot();
@@ -2125,7 +2131,7 @@ export function initPartEdit(ctx) {
     }
     if (st.mode === 'block') chooseBlock(i, add, one); else selectBlock(i);
   }
-  const SUJI = sujiEditor({ st: () => st, E, holder, canvas, camera, orbit, live, commit, refresh: () => refresh(),
+  const SUJI = sujiEditor({ st: () => st, E, holder, canvas, camera, orbit, live: () => ctx.regeo(st.def), commit, refresh: () => refresh(),
     meshes: () => { const ins = instance(), out = []; if (ins?.group) for (const t of [ins.group, ...ins.group.userData.extra.values()]) t.traverse(o => { if (o.isMesh && o.visible && (o.userData.ink || (o.userData.pc && !o.userData.pc.blockout))) out.push(o); }); return out; } });
   /** つかんだ時からつまみを回した分（つまみの空間）：h.q · h.q0⁻¹ */
   const turned = () => st.helper.quaternion.clone().multiply(st.hq0.clone().invert());

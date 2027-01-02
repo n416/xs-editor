@@ -21,6 +21,23 @@ export function normPath(s) {
 /** 辺からの距離を変える（手で動かした点はそのまま） */
 export function offPath(s, off) { s.off = off; for (const q of s.pts) if (q.m) q.p = add(q.b, q.m, off); return normPath(s); }
 
+// ---- 節点を減らす・半分に分ける [依頼主 2027-01-02「連続線の節点を減らしたり、半分に分けたり」] ----
+/** 点を減らせるか（線は 2 点、輪は 3 点まで） */
+export const canThin = (s) => s.pts.length > (s.closed ? 3 : 2);
+/** いちばん目立たない点（消しても線の形が変わりにくい点）の番号。線の両端は残す。面の折れ目にかかる点は後まわし */
+export function thinnest(s) {
+  const m = s.pts.length; let best = -1, bd = Infinity; if (!canThin(s)) return best;
+  for (let i = s.closed ? 0 : 1; i < (s.closed ? m : m - 1); i++) { const a = s.pts[(i + m - 1) % m], q = s.pts[i], b = s.pts[(i + 1) % m], d = segDist3(q.p, a.p, b.p) + (dot(a.n, q.n) > 0.999 && dot(b.n, q.n) > 0.999 ? 0 : 10); if (d < bd - 1e-9) { bd = d; best = i; } }
+  return best;
+}
+/** 点 i で線を切る。輪は、そこで開いた 1 本、ほかは 2 本。返す物は pts の並び（切れない所なら null）。切り口の角が欠けないよう、曲がりの分だけ先へ伸ばす */
+export function cutAt(s, i) {
+  const m = s.pts.length; if (i < 0 || i >= m || (!s.closed && (i < 1 || i > m - 2))) return null;
+  const q = s.pts[i], a = s.pts[(i + m - 1) % m], b = s.pts[(i + 1) % m], x = unit(add(q.p, a.p, -1)), y = unit(add(b.p, q.p, -1)), c = dot(x, y), flat = dot(a.n, q.n) > 0.999 && dot(b.n, q.n) > 0.999, e = flat ? (s.line / 2) * Math.min(1.5, Math.sqrt(Math.max(0, 1 - c) / Math.max(1e-6, 1 + c))) : 0;
+  const end = (d, k) => ({ ...structuredClone(q), p: add(q.p, d, e * k), ...(q.b ? { b: add(q.b, d, e * k) } : {}) });
+  return s.closed ? [[end(y, -1), ...Array.from({ length: m - 1 }, (_, k) => s.pts[(i + 1 + k) % m]), end(x, 1)]] : [[...s.pts.slice(0, i), end(x, 1)], [end(y, -1), ...s.pts.slice(i + 1)]];
+}
+
 /** 点 p（面の上、向き n）が乗っている面 */
 function faceAt(shape, p, n) { let best = null, bd = 1e-3; for (const f of shape.faces) { if (dot(f.n, n) < 0.999) continue; const d = Math.abs(dot(f.n, p) - f.d); if (d < bd) { bd = d; best = f; } } return best; }
 /** 面の縁の角を、辺から off 離した点の輪の並び。小さい面では、向かいの線とぶつからないよう近づける */

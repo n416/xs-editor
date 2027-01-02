@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { STENCILS } from './suji-stencils.js';
 import { frameOf, moveStamp, backStamp, upOf } from './suji-frame.js';
 import { HIGH0, SUJI0, facesIn, hasSuji } from './suji.js';
-import { OFF0, link, normPath, offPath, pickOn, segDist3, segsOf } from './suji-pen.js';
+import { OFF0, canThin, cutAt, link, thinnest, normPath, offPath, pickOn, segDist3, segsOf } from './suji-pen.js';
 import { drawn, isSub, kindOf, solidGeosOf, sujiMat } from './partgeo.js';
 import { own as ownName } from './words.js';
 import { sujiAi } from './v2-sujiai.js';
@@ -198,7 +198,18 @@ export function sujiEditor(h) {
     if (isPath(v)) { const s = toBlock(got.v, got.to.pc, got.to.k); q.k = got.to.k; bagOf(got.to.pc).stamps.push(s); sync(got.to.pc, s); choose(s); } else drop(got.v, got.to);
     done(); return true;
   }
-  const rubPt = () => { const q = sj(), i = q.pt, v = pathNow(); if (!v || i < 0 || v.pts.length < 3) return false; change(w => { w.pts.splice(i, 1); if (w.pts.length < 3) delete w.closed; normPath(w); }); q.pt = -1; done(); return true; };
+  const rubPt = () => { const q = sj(), i = q.pt, v = pathNow(); if (!v || i < 0 || v.pts.length < 3) return false; change(w => { w.pts.splice(i, 1); if (w.pts.length < 3) w.closed = false; normPath(w); }); q.pt = -1; done(); return true; };
+  /** 区間 i の真ん中に点を足して、半分に分ける。面をまたぐ区間は、面の上へ載せる */
+  const halve = (w, i) => { const [a, b] = segsOf(w)[i], p = a.p.map((x, k) => (x + b.p[k]) / 2), n = new THREE.Vector3(...a.n).add(new THREE.Vector3(...b.n)).normalize(), q = new THREE.Vector3(...a.n).dot(new THREE.Vector3(...b.n)) < 0.999 && cast(new THREE.Vector3(...p).addScaledVector(n, 0.3), n.clone().negate(), cur().pc), ok = q && q.k === vk(cur().s); w.pts.splice(i + 1, 0, { p: ok ? q.p.toArray() : p, n: ok ? q.n.toArray() : a.n }); };
+  /** いちばん目立たない点を 1 つ消す */
+  const thin = () => { const v = pathNow(), i = v ? thinnest(v) : -1; if (i < 0) return; change(w => { w.pts.splice(i, 1); normPath(w); }); sj().pt = -1; done(); };
+  /** 選んだ点で線を切る：輪は開いた線に、線は 2 本に（後ろの方を選ぶ） */
+  function cutLine() {
+    const q = sj(), c = cur(), v = pathNow(), L = v && cutAt(v, q.pt); if (!L) return; penOff2(); const pc = c.pc, k = vk(c.s), rest = L[1] && { ...structuredClone(v), pts: L[1] };
+    change(w => { w.pts = L[0]; w.closed = false; normPath(w); });
+    if (rest) { for (const x of ['g', 'c', 'ai', 'closed']) delete rest[x]; const s = toBlock(normPath(rest), pc, k); bagOf(pc).stamps.push(s); sync(pc, s); choose(s); q.k = k; }
+    q.pt = -1; done();
+  }
   const handsOf = b => (b.flat ? HAND.slice(0, 6) : HAND);
   function drawMark() {
     rubMark(); const path = pathNow(), pen = sj()?.pen;
@@ -280,7 +291,7 @@ export function sujiEditor(h) {
     drag.moved = true; ghostAt = e; drag.wait ||= requestAnimationFrame(() => { if (!drag) return; drag.wait = 0; follow(); });
   }, true);
   function follow() {
-    if (drag.pt >= 0) { const e = ghostAt; ghostAt = null; if (!e) return; if (drag.pt >= 100) { const i = drag.pt - 100; change(w => { const [a, b] = segsOf(w)[i]; w.pts.splice(i + 1, 0, { p: a.p.map((x, k) => (x + b.p[k]) / 2), n: a.n }); }); drag.pt = i + 1; } sj().pt = drag.pt; movePt(e, drag.pt); return; }
+    if (drag.pt >= 0) { const e = ghostAt; ghostAt = null; if (!e) return; if (drag.pt >= 100) { const i = drag.pt - 100; change(w => halve(w, i)); drag.pt = i + 1; } sj().pt = drag.pt; movePt(e, drag.pt); return; }
     if (drag.hand >= 0) { const e = ghostAt, q = e && onPlate(e, drag.v0); ghostAt = null; if (q) { const to = pulled(drag.hand, drag.v0, drag.half, drag.q0, q); change(w => Object.assign(w, to)); values(); } return; }
     const at = ghostAt && hitAt({ clientX: ghostAt.clientX + drag.off.x, clientY: ghostAt.clientY + drag.off.y }); ghostAt = null; if (!at) return;
     const c = cur(); if (!c) return;
@@ -288,11 +299,13 @@ export function sujiEditor(h) {
     if (drag.flip) { const w = moveStamp(v, MX), to = under(w, false)[0]; if (!to) return; v = { ...w, u: upOf(w.n), fl: false }; drop(v, to, c.s); } else drop(v, at, c.s);
     show();
   }
+  let tap = null;
   const end = e => {
     if (!drag || e.pointerId !== drag.id) return;
     const d = drag; if (d.wait) { cancelAnimationFrame(d.wait); d.wait = 0; if (sj()) follow(); } drag = null; h.orbit.enabled = true; if (!sj()) return;
     if (d.pen) { if (sj().pen && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) { rubGhost(); penDown(e); } return; }
-    if (d.pt >= 0 && !d.moved) { sj().pt = d.pt < 100 ? d.pt : -1; drawMark(); }
+    if (d.pt >= 100 && !d.moved) { change(w => { halve(w, d.pt - 100); normPath(w); }); sj().pt = d.pt - 99; tap = null; done(); return; }   // 真ん中の小さい点を押す：そこで半分に分ける
+    if (d.pt >= 0 && !d.moved) { const now = performance.now(), twice = tap && tap.i === d.pt && tap.s === d.s && now - tap.t < 400; tap = twice ? null : { i: d.pt, s: d.s, t: now }; sj().pt = d.pt; if (twice && rubPt()) return; drawMark(); } else tap = null;   // 点をダブルクリック：消す
     if (d.none) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4 && sj().si >= 0) { sj().pi = sj().si = -1; drawMark(); panel(); } return; }
     if (d.inside && !d.moved) { const at = hitAt(e), got = at && stampAt(at); if (got?.s && got.s !== d.s) choose(got.s); drawMark(); }   // （動かさずに離したら、その下にある小さい型を選ぶ）
     if (d.moved) { h.live(); drawMark(); h.commit(); } panel();
@@ -311,11 +324,11 @@ export function sujiEditor(h) {
     h.E.right.innerHTML = `<h2>スジボリ</h2>
       <div class="pebar"><button id="sjAi" title="AI が、どこに何を彫るかを考える">AI におまかせ</button></div>
       <button id="sjPen" class="sjpen ${pen ? 'on' : ''}">連続線（辺を押してつなぐ）</button>
-      <div class="hint">${pen ? '面の縁の近くを押すと、その辺に沿った線になる。続けて押すとつながる。面の真ん中や、Shift を押しながらなら、好きな所に点を置ける。始まりの点を押すと輪になる。Enter で線を終え、Esc でやめる' : path ? '点を引っぱると動く。線の真ん中の小さい点を引くと、点が増える。点を選んで Delete で、その点だけ消える' : q.armed ? '彫りたい面を押すと、そこに置きます（Esc でやめる）' : '型を選んで、彫りたい面を押す。枠の中を引っぱると動く。枠の四隅で拡大縮小、辺で伸ばす、上の丸で回す'}</div>
+      <div class="hint">${pen ? '面の縁の近くを押すと、その辺に沿った線になる。続けて押すとつながる。面の真ん中や、Shift を押しながらなら、好きな所に点を置ける。始まりの点を押すと輪になる。Enter で線を終え、Esc でやめる' : path ? '点を引っぱると動く。ダブルクリックで消える。線の真ん中の小さい点を押すと、そこで半分に分かれて点が増える' : q.armed ? '彫りたい面を押すと、そこに置きます（Esc でやめる）' : '型を選んで、彫りたい面を押す。枠の中を引っぱると動く。枠の四隅で拡大縮小、辺で伸ばす、上の丸で回す'}</div>
       <div class="sjpal">${KINDS.map(k => `<h3>${k}</h3>${STENCILS.filter(s => s.kind === k).map(s => `<button data-t="${s.id}" class="${q.armed === s.id ? 'on' : ''}">${svg(s)}${s.name}</button>`).join('')}`).join('')}</div>
       <h2>置いた型</h2>${list.length || clip ? `<div class="hint">${q.msg ? 'ここには貼れる所がありません。コピーした型の近くの面を広くするか、別の型で試してください' : TIP}</div>` : ''}${clip ? '<div class="pebar"><button id="sjPaste">貼り付け</button></div>' : ''}<div class="sjlist">${list.length ? list.map((x, i) => `<button data-i="${i}" class="${c?.s === x.s ? 'on' : ''}"><span>${nameOf[x.s.type] ?? '？'}</span><i>${esc(ownName(x.pc.name ?? ''))}</i></button>`).join('') : '<div class="hint">まだありません</div>'}</div>
       ${v ? `<h2>選んだ型</h2>${sliders(onesOf(v), { high: HIGH0, ...v }, 'one')}
-        ${path ? '' : chk('sjKeep', v.keep !== false, '大きさを変えても線の太さは同じ')}${path ? `<div class="pebar">${pen?.live ? '<button id="sjPenEnd">この線を終える</button>' : v.closed ? '' : '<button id="sjPenOn">続きを描く</button>'}<button id="sjPt" ${q.pt >= 0 && v.pts.length > 2 ? '' : 'disabled'}>選んだ点を消す</button></div>` : ''}
+        ${path ? '' : chk('sjKeep', v.keep !== false, '大きさを変えても線の太さは同じ')}${path ? `<div class="pebar">${pen?.live ? '<button id="sjPenEnd">この線を終える</button>' : v.closed ? '' : '<button id="sjPenOn">続きを描く</button>'}<button id="sjPt" ${q.pt >= 0 && v.pts.length > 2 ? '' : 'disabled'}>選んだ点を消す</button></div><div class="pebar"><button id="sjThin" title="消しても形が変わりにくい点から、1 つずつ消す" ${canThin(v) ? '' : 'disabled'}>点を 1 つ減らす</button><button id="sjCutAt" title="点を選んでから押す。輪は開いた線に、線は 2 本になる" ${cutAt(v, q.pt) ? '' : 'disabled'}>選んだ点で線を切る</button></div>` : ''}
         <div class="row"><label>彫り方</label><select id="sjCut" ${v.through ? 'disabled' : ''}>${[['box', '垂直'], ['trap', '多角形（台形）'], ['v', '多角形（V 字）'], ['up', '盛る（膨らませる）']].map(([k, t]) => `<option value="${k}" ${(v.cut ?? 'box') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
         ${up ? '' : chk('sjThrough', v.through, '裏まで抜く（穴にする）')}${chk('sjMir', c.s.mir, up ? '左右にも盛る' : '左右にも彫る')}${path ? '' : chk('sjAll', c.s.all, up ? '重なるブロック全部に盛る' : '重なるブロック全部に彫る')}
         <h2>${up ? '盛った所の色' : '墨の色'}</h2><div class="sjink">${INKS.map(([k, n], i) => `<button data-ink="${i}" title="${n}" aria-label="${n}" class="${(v.ink ?? null) === k ? 'on' : ''}" ${k ? `style="background:${k}"` : ''}>${k ? '' : '自動'}</button>`).join('')}</div>
@@ -341,7 +354,7 @@ export function sujiEditor(h) {
     $('#sjEnd').onclick = () => close();
     if (!v) return;
     const set = (id, k) => { $(id).onchange = e => { change(w => { w[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; }); lastOpt = optOf(); done(); }; };
-    if (path) { if (pen?.live) $('#sjPenEnd').onclick = penStop; else if (!v.closed) $('#sjPenOn').onclick = () => { q.pen = { live: true, wait: null }; q.pt = -1; drawMark(); panel(); }; $('#sjPt').onclick = rubPt; } else { set('#sjKeep', 'keep'); set('#sjAll', 'all'); }
+    if (path) { if (pen?.live) $('#sjPenEnd').onclick = penStop; else if (!v.closed) $('#sjPenOn').onclick = () => { q.pen = { live: true, wait: null }; q.pt = -1; drawMark(); panel(); }; $('#sjPt').onclick = rubPt; $('#sjThin').onclick = thin; $('#sjCutAt').onclick = cutLine; } else { set('#sjKeep', 'keep'); set('#sjAll', 'all'); }
     set('#sjMir', 'mir'); if (!up) set('#sjThrough', 'through');
     // （盛る：色はパーツの色から始める。彫るに戻したら、前の墨の色に戻す）
     $('#sjCut').onchange = e => { const to = e.target.value; change(w => { if ((to === 'up') !== (w.cut === 'up')) w.ink = to === 'up' ? null : lastInk; w.cut = to; if (to === 'up') { w.high ??= HIGH0; w.through = false; } }); lastOpt = optOf(); done(); };

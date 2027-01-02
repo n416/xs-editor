@@ -721,12 +721,22 @@ function grow(g, d) {
  * パーツ def のブロック pc の、できあがりの形（1 個ずつ：繰り返し・ミラーの写しごと）。「引く」ブロックは、自分より上に並ぶブロックを削る。
  * カタログのパーツ（自分のパーツでないもの）も削られる。一度作ったらそのまま
  */
+let held = false;
+/**
+ * f の間は「引く」の計算をしない [依頼主 2027-01-02「形が決まってから引けばいいのに」]：動かしている間に使う。
+ * 引くブロックだけが変わったブロックは前の穴のまま、自分の形が変わったブロックは穴の無い形を返す。済んだら、f の外でもう一度求めると引いた形になる
+ */
+export function holdCuts(f) { held = true; try { return f(); } finally { held = false; } }
 function finalOf(def, pc) {
   const c = FINAL.get(pc);
   if (c && !def.user) return c;   // カタログのパーツは、一度作ったらそのまま
-  const cutters = cuttersOf(def, pc);
+  let cutters = cuttersOf(def, pc);
+  const own = def.user ? shapeKey(pc) + (pc.formAt ? JSON.stringify(pc.formAt) : '') : '', wait = held && c && cutters.length > 0 && !isSub(pc);
+  if (wait && c.own === own) return c;
+  if (wait) cutters = [];
   const ranks = isSub(pc) ? [] : cutters.map(s => cutRank(def, s, pc));
-  const solidKey = def.user ? shapeKey(pc) + cutters.map(shapeKey).join('') + ranks.join() + (pc.formAt ? JSON.stringify(pc.formAt) : '') : '';
+  let solidKey = def.user ? shapeKey(pc) + cutters.map(shapeKey).join('') + ranks.join() + (pc.formAt ? JSON.stringify(pc.formAt) : '') : '';
+  if (wait) solidKey = `引く前 ${solidKey}`;   // （離した後、引いた形と取り違えない）
   const key = solidKey + (def.user && hasSuji(pc) ? JSON.stringify(pc.suji) : '');
   if (c?.key === key) return c;
   let insts;
@@ -757,7 +767,7 @@ function finalOf(def, pc) {
   const xf = pc.formAt ? formXfs(pc, solid) : null;
   if (xf) insts.forEach((g, k) => { g.applyMatrix4(xf[k]); for (const q of g.userData.ink ?? []) q.geo.applyMatrix4(xf[k]); });
   if (c) for (const g of [...c.insts, ...c.solid, ...(c.geo ? [c.geo] : [])]) if (!insts.includes(g) && !solid.includes(g)) STALE.add(g);
-  const out = { key, solidKey, solid, insts, geo: null, xf };
+  const out = { key, solidKey, own, solid, insts, geo: null, xf };
   FINAL.set(pc, out);
   return out;
 }
