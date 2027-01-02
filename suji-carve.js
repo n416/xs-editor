@@ -28,6 +28,17 @@ function exPolys(t) {
 }
 function offset(paths, d, end = C.EndType.etClosedPolygon) { const o = new C.ClipperOffset(4); o.AddPaths(paths, C.JoinType.jtMiter, end); const r = new C.Paths(); o.Execute(r, d * S); return r; }
 
+/** 面 f の縁の輪（3D の点の並び。外は左回り、穴は右回り＝いつも左が面の中）。まっすぐな所の途中の点は抜く */
+export function faceRings(f) {
+  if (f.rings) return f.rings;
+  const turn = (a, b, c) => { const x = b[0] - a[0], y = b[1] - a[1], u = c[0] - b[0], v = c[1] - b[1]; return Math.abs(x * v - y * u) > 2e-3 * Math.hypot(x, y) * Math.hypot(u, v); };
+  return (f.rings = exPolys(clip(CT.ctUnion, f.out)).flatMap((e) => [e.outer, ...e.holes]).map((R) => {
+    let q = R.map(op); q = q.filter((a, i) => { const b = q[(i + 1) % q.length]; return Math.hypot(a[0] - b[0], a[1] - b[1]) > 1e-5; }); return q.filter((b, i) => turn(q[(i + q.length - 1) % q.length], b, q[(i + 1) % q.length])).map(f.to3);
+  }).filter((R) => R.length > 2));
+}
+/** 面 f の縁から d 離しても、中に何か残るか */
+export const insetFits = (f, d) => offset(pathsOf(clip(CT.ctUnion, f.out)), -d).length > 0;
+
 const area3 = (t) => Math.abs((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])) / 2;
 /** 穴のある多角形を三角形に分ける。穴が縁に触れる形では tri（earcut）が形をはみ出す・落とす事があるので、面積が合わなければ半分に切ってやり直す */
 function fill(tri, e, left = 9) {
@@ -83,29 +94,34 @@ const COS = 0.3;   // 当てた向きからこれより寝た面（約 72 度）
 
 const fix = (path) => (C.Clipper.Orientation(path) ? path : path.slice().reverse());
 const flatOn = (F) => (p) => { const q = add(p, F.p, -1); return [dot(q, F.r), dot(q, F.u)]; };
-/** 型の形を、当てた向きから見た外形の内側（縁から margin 離した中）に収める */
-function within(seen, F, region, margin) {
-  const flat = flatOn(F), shade = seen.flatMap((f) => exPolys(clip(CT.ctUnion, f.out)).flatMap((e) => [fix(e.outer.map((q) => ip(flat(f.to3(op(q)))))), ...e.holes.map((h) => fix(h.map((q) => ip(flat(f.to3(op(q)))))).reverse())]));
+/**
+ * 型の形を、当てた向きから見た外形の内側（縁から margin 離した中）に収める。
+ * 急で彫らない面（COS より寝た面）も形の続きなので、縁とは数えない。縁とみなしていた時は、その面との境のへこんだ角から余白を取って、
+ * 近くの溝の角を斜めに欠いていた [依頼主 2027-01-02「なんで角が欠けるのか」]。彫る面との境からは、少しだけ（余白の 1/4、3 mm まで）離す
+ */
+function within(faces, F, region, margin) {
+  const flat = flatOn(F), shade = (fs) => fs.flatMap((f) => exPolys(clip(CT.ctUnion, f.out)).flatMap((e) => [fix(e.outer.map((q) => ip(flat(f.to3(op(q)))))), ...e.holes.map((h) => fix(h.map((q) => ip(flat(f.to3(op(q)))))).reverse())]));
   // 影どうしの境の丸めの隙間（1e-6）を、少し太らせてつないでから縁の分だけ縮める
   // 余白を取ると何も残らない細い帯の板は、余白を小さくして彫る（重なった細い板だけ彫れず、そこで溝が途切れて見えた）
-  const whole = offset(pathsOf(clip(CT.ctUnion, shade)), 2e-5); let room = []; for (const m of [margin, margin / 2, margin / 4]) { room = offset(whole, -m - 2e-5); if (room.length) break; }
-  return pathsOf(clip(CT.ctIntersection, region, room));
+  const inset = (fs, d) => { const whole = offset(pathsOf(clip(CT.ctUnion, shade(fs))), 2e-5); let room = []; for (const m of [d, d / 2, d / 4]) { room = offset(whole, -m - 2e-5); if (room.length) break; } return room; };
+  const seen = faces.filter((f) => dot(f.n, F.n) > COS), front = faces.filter((f) => dot(f.n, F.n) > 0.02), reg = pathsOf(clip(CT.ctIntersection, region, inset(front, margin)));
+  return front.length === seen.length ? reg : pathsOf(clip(CT.ctIntersection, reg, inset(seen, Math.min(margin / 4, 0.003))));
 }
 /** 裏まで抜く形（型の 2D の輪の並び）。囲んだ中の板が切り離されて浮かないよう、輪の内側は全部抜く */
-export function punchOf(shape, { frame: F, region }, margin) {
-  const reg = within(shape.faces.filter((f) => dot(f.n, F.n) > COS), F, region, margin);
+export function punchOf(shape, { frame: F, region, margin: own }, margin) {
+  const reg = within(shape.faces, F, region, own ?? margin);
   return exPolys(clip(CT.ctUnion, exPolys(clip(CT.ctUnion, reg)).map((e) => fix(e.outer)))).map((e) => e.outer.map(op));
 }
 /**
  * shape（facesOf）に stamps（{ frame, region }）を彫る。{ surf, groove }：それぞれ { pos, nor }。
  * この作り方では彫れない形なら null（呼ぶ側が立体の引き算で彫る）。depth 深さ、margin 形の縁から溝を離す幅。tri(outer, holes) は穴のある多角形を三角形に分ける関数（three の ShapeUtils）
  */
-export function carve(shape, stamps, { depth, margin, tri }) {
-  const { faces, pos, nor } = shape, cut = new Map();
-  for (const { frame: F, region } of stamps) {
+export function carve(shape, stamps, { depth, margin, tri, straight = false, root = 0 }) {
+  const { faces, pos, nor } = shape, cut = new Map(), up = depth < 0, sink = straight ? stamps[0].frame.n : null;   // （depth が負：沈める代わりに盛り上げる。straight：型 1 つを、当てた向きにまっすぐ）
+  for (const { frame: F, region, margin: own } of stamps) {
     const seen = faces.filter((f) => dot(f.n, F.n) > COS);
     if (!seen.length) continue;
-    const reg = within(seen, F, region, margin);
+    const reg = within(faces, F, region, own ?? margin);
     if (!reg.length) continue;
     for (const f of seen) {
       const k = dot(f.n, F.n);
@@ -126,6 +142,7 @@ export function carve(shape, stamps, { depth, margin, tri }) {
   // 溝の底の点：その点に集まる彫られる面を、どれも depth だけ沈めた平面の交わる所
   // （折れ目の点は、どの面から見ても同じ点にする：面ごとに計算すると、曲がった形で 0.1 mm ほど食い違い、底に隙間が開いた）
   const memo = [], bottom = (P, f) => {
+    if (sink) return add(P, sink, -depth);
     if (!onRim(hit.get(f).segs, f.to2(P), NEAR)) return add(P, f.n, -depth);
     const was = memo.find((m) => Math.abs(m.P[0] - P[0]) < NEAR && Math.abs(m.P[1] - P[1]) < NEAR && Math.abs(m.P[2] - P[2]) < NEAR); if (was) return was.B;
     const ns = []; for (const [g, h] of hit) if ((g === f || (Math.abs(dot(g.n, P) - g.d) < NEAR && onRim(h.segs, g.to2(P), NEAR))) && !ns.some((n) => dot(n, g.n) > 0.999999)) ns.push(g.n);
@@ -141,7 +158,7 @@ export function carve(shape, stamps, { depth, margin, tri }) {
     for (const e of exPolys(clip(CT.ctDifference, f.out, R))) for (const t of fill(tri, e)) putSoft(f, t);
     for (const e of h.reg) {
       const low = (path) => path.map((q) => { const P = f.to3(op(q)); return { P, B: bottom(P, f) }; }), O = low(e.outer), H = e.holes.map(low);
-      const at = new Map(), flat = (r) => r.map((q) => { const p = ip(f.to2(q.B)); at.set(`${p.X},${p.Y}`, q.B); return p; }), B = (p) => at.get(`${Math.round(p[0] * S)},${Math.round(p[1] * S)}`) ?? add(add(f.n.map((k) => k * (f.d - depth)), f.u, p[0]), f.v, p[1]);
+      const at = new Map(), flat = (r) => r.map((q) => { const p = ip(f.to2(q.B)); at.set(`${p.X},${p.Y}`, q.B); return p; }), B = (p) => at.get(`${Math.round(p[0] * S)},${Math.round(p[1] * S)}`) ?? add(add(f.n.map((k) => k * (f.d - (sink ? depth * dot(sink, f.n) : depth))), f.u, p[0]), f.v, p[1]);
       const rings = [O, ...H].map(flat), sum = (r) => Math.abs(r.reduce((t, q) => t + C.Clipper.Area(q), 0)) / S / S;
       // （とがった折れ目のすぐ脇では、沈めた底の輪郭が裏返って自分と交わる：この作り方では穴が開くので、立体の引き算に任せる）
       if (Math.abs(sum(C.Clipper.SimplifyPolygons(rings, C.PolyFillType.pftEvenOdd)) - sum(rings)) > 1e-8) return null;
@@ -151,8 +168,9 @@ export function carve(shape, stamps, { depth, margin, tri }) {
         ring.forEach((a, i) => {
           const b = ring[(i + 1) % ring.length], mid = add(a.P, b.P).map((x) => x / 2), m2 = f.to2(mid);
           if (onRim(h.segs, m2)) for (const [g, k] of hit) if (g !== f && Math.abs(dot(g.n, mid) - g.d) < 1e-5 && onRim(k.segs, g.to2(mid)) && onRim(k.rims, g.to2(mid))) return;   // 折れ目：隣の面の溝へ続く
-          const side = cross(f.n, unit(add(b.P, a.P, -1))).map((x) => (inside ? x : -x));   // 溝の中へ向く
-          put(groove, a.P, b.P, b.B, side); put(groove, a.P, b.B, a.B, side);
+          const side = cross(f.n, unit(add(b.P, a.P, -1))).map((x) => (inside !== up ? x : -x));   // 溝の中へ向く（盛った時は外へ）
+          const A = root ? add(a.P, f.n, -root) : a.P, Z = root ? add(b.P, f.n, -root) : b.P;   // （root：盛った物の壁を、下を通る溝の底まで伸ばす）
+          put(groove, A, Z, b.B, side); put(groove, A, b.B, a.B, side);
         });
       }
     }
@@ -165,8 +183,8 @@ export function carve(shape, stamps, { depth, margin, tri }) {
  * 深さは、型の縁からの距離で決める（縁で 0、slope 入った所で depth）。面の折れ目の両側で同じ値になるので、斜めの壁も折れ目でつながる
  */
 export function volumeOf(shape, job, slope, opt, straight = false) {
-  const { frame: F, region } = job, { depth, margin, tri } = opt;
-  const seen = shape.faces.filter((f) => dot(f.n, F.n) > COS), reg = within(seen, F, region, margin), out = { pos: [], nor: [] };
+  const { frame: F, region } = job, { depth, tri } = opt, margin = job.margin ?? opt.margin;
+  const seen = shape.faces.filter((f) => dot(f.n, F.n) > COS), reg = within(shape.faces, F, region, margin), out = { pos: [], nor: [] };
   if (!reg.length) return null;
   const flat = flatOn(F), UP = 0.002, segs = [], cells = [];
   for (const path of reg) {

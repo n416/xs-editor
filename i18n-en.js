@@ -5693,5 +5693,20 @@ XSI18N.dict({
 "型を手で直す": "Adjust by hand",
 "少なめ": "Few",
 "多め": "Many",
-"ふつう": "Normal"
+"ふつう": "Normal",
+"連続線": "Polyline",
+"連続線（辺を押してつなぐ）": "Polyline (click edges to connect)",
+"面の縁の近くを押すと、その辺に沿った線になる。続けて押すとつながる。面の真ん中や、Shift を押しながらなら、好きな所に点を置ける。始まりの点を押すと輪になる。Enter で線を終え、Esc でやめる": "Press near the rim of a face to get a line along that edge. Keep pressing to connect. In the middle of a face, or with Shift held, you can put a point anywhere. Press the first point to close the loop. Enter ends the line, Esc quits",
+"点を引っぱると動く。線の真ん中の小さい点を引くと、点が増える。点を選んで Delete で、その点だけ消える": "Drag a point to move it. Drag the small dot in the middle of a line to add a point. Select a point and press Delete to remove only that point",
+"辺からの距離": "Distance from edge",
+"この線を終える": "End this line",
+"続きを描く": "Continue this line",
+"選んだ点を消す": "Remove the point",
+"盛る（膨らませる）": "Raise (emboss)",
+"左右にも盛る": "Raise on both sides",
+"重なるブロック全部に盛る": "Raise on all overlapping blocks",
+"盛った所の色": "Color of the raised part",
+"選んだ型は Ctrl+C でコピー、Ctrl+V ですぐ隣に貼れる": "Ctrl+C copies the selected stencil, Ctrl+V pastes it right beside",
+"ここには貼れる所がありません。コピーした型の近くの面を広くするか、別の型で試してください": "There is no room to paste here. Make the face around the copied stencil larger, or try another stencil",
+"すぐ隣に、同じ物をもう 1 つ": "One more of the same, right beside"
 });

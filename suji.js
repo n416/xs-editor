@@ -7,8 +7,9 @@ import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import { facesOf, carve, punchOf, volumeOf, ownersOf, regionOf } from './suji-carve.js';
 import { frameOf, moveStamp } from './suji-frame.js';
 import { STENCILS } from './suji-stencils.js';
+import { pathParts } from './suji-pen.js';
 
-export const SUJI0 = { depth: 0.006, margin: 0.012 };   // [独自]
+export const SUJI0 = { depth: 0.006, margin: 0.012 }, HIGH0 = 0.01;   // [独自]（HIGH0：盛る高さ）
 const byId = Object.fromEntries(STENCILS.map((s) => [s.id, s]));
 export const hasSuji = (pc) => !!pc.suji?.stamps?.length;
 let evaluator = null;
@@ -98,8 +99,8 @@ function seal(soups) {
 }
 /** 斜めの壁の幅：台形は線の幅の 1/4 ずつ（底が半分残る）、V 字は半分近く。型の中のいちばん細い線（穴は半径）で決める */
 function slopeOf(s) {
-  if (s.through || !s.cut || s.cut === 'box') return 0;
-  const t = byId[s.type], ws = (t.lines ?? []).map((l) => Math.min(s.line * (l.k ?? 1), (l.max ?? 9) * s.size)), rs = (t.fills ?? []).map((f) => (Math.max(...f.map((q) => q[1])) - Math.min(...f.map((q) => q[1]))) * s.size * Math.min(1, s.wide));
+  if (s.through || !s.cut || s.cut === 'box' || s.cut === 'up') return 0;
+  const t = byId[s.type] ?? { lines: [{}] }, ws = (t.lines ?? []).map((l) => Math.min(s.line * (l.k ?? 1), (l.max ?? 9) * s.size)), rs = (t.fills ?? []).map((f) => (Math.max(...f.map((q) => q[1])) - Math.min(...f.map((q) => q[1]))) * s.size * Math.min(1, s.wide));
   return (Math.min(...ws, ...rs) / 2) * (s.cut === 'v' ? 0.96 : 0.5);
 }
 /** 彫る前の形から：面の組と、当たりを見る物（形ごとに 1 回だけ作る） */
@@ -118,17 +119,37 @@ function seat(b, s) {
   for (const h of ray.intersectObject(b.probe, false)) { const d = Math.abs(h.distance - L); if (h.face.normal.dot(n) > 0.3 && d < bd) { bd = d; best = h; } }
   return best && bd < b.reach * 0.6 ? best.point.toArray() : s.p;
 }
+/** 形 g の平らな面の並び（facesOf。彫る前の形で、形ごとに 1 回だけ） */
+export const facesIn = (g) => { const b = baseOf(g); return (b.shape ??= facesOf(b.base.pos, b.base.nor)); };
+/** 型 s（写しの座標）→ 彫る・盛る仕事。連続線は、当てる向きの替わる所で分かれて何個かになる */
+function jobsOf(b, s) {
+  const up = s.cut === 'up', how = { through: !!s.through && !up, slope: slopeOf(s), ink: s.ink ?? null, high: up ? s.high ?? HIGH0 : 0 };
+  if (s.type !== 'path') { s.p = seat(b, s); return [{ frame: frameOf(s), region: regionOf(byId[s.type], s), ...how }]; }
+  // （線は置いた所そのものに彫る：縁の余白で消さない）
+  return pathParts(b.shape, s, (q) => seat(b, q), how.slope ? s.line / 2 : 0).map((t) => ({ frame: t.frame, region: regionOf(t, { size: 1, wide: 1, line: s.line }), margin: 0.0005, ...how }));
+}
+/** 盛り上げた形：面の上にかぶせる（上の面と、まわりの壁）。元の面は下に残す */
+function raised(b, jobs, opt) {
+  const depth = -jobs[0].high, r = carve(b.shape, jobs, { ...opt, depth, tri }); if (r) return [r.groove];
+  return jobs.map((j) => carve(b.shape, [j], { ...opt, depth, tri, straight: true })?.groove).filter(Boolean);   // （とがった折れ目で裏返る時は、1 つずつまっすぐ上へ）
+}
 /** 写し 1 個の形 g に、ブロック pc の型を彫った形。M：ブロックの座標 → この写しの座標（partgeo.js sujiMat） */
 export function engraved(g, pc, M) {
-  const b = baseOf(g), sj = { ...SUJI0, ...pc.suji }; b.shape ??= facesOf(b.base.pos, b.base.nor);
-  const jobs = sj.stamps.filter((s) => byId[s.type]).map((s0) => { const s = moveStamp(s0, M.elements); s.p = seat(b, s); return { frame: frameOf(s), region: regionOf(byId[s.type], s), through: !!s.through, slope: slopeOf(s), ink: s.ink ?? null }; });
-  const r = engrave(b.base, b.probe, b.shape, jobs, sj);
-  const o = sj.flat ? null : ownersOf(r.groove, jobs, (j) => j.ink ?? '', tri), by = new Map();
+  const b = baseOf(g), sj = { ...SUJI0, ...pc.suji }; facesIn(g);
+  const every = sj.stamps.filter((s) => byId[s.type] || (s.type === 'path' && s.pts?.length > 1)).flatMap((s) => jobsOf(b, moveStamp(s, M.elements))), jobs = every.filter((j) => !j.high);
+  const r = jobs.length ? engrave(b.base, b.probe, b.shape, jobs, sj) : { surf: b.base, groove: { pos: [], nor: [] } };
+  const o = sj.flat || !jobs.length ? null : ownersOf(r.groove, jobs, (j) => j.ink ?? '', tri), by = new Map();
   o?.who.forEach((w, i) => { const c = jobs[w].ink, t = by.get(c) ?? by.set(c, { pos: [], nor: [] }).get(c); for (let k = i * 9; k < i * 9 + 9; k++) { t.pos.push(o.groove.pos[k]); t.nor.push(o.groove.nor[k]); } });
-  const [surf, ...inks] = seal([r.surf, ...(o ? by.values() : [r.groove])]), colors = [...by.keys()];
-  if (!o) return geo({ pos: [...surf.pos, ...inks[0].pos], nor: [...surf.nor, ...inks[0].nor] });
+  const [surf, ...inks] = seal([r.surf, ...(o ? by.values() : sj.flat ? [r.groove] : [])]), colors = [...by.keys()];
+  // 盛った所：高さと色の同じ物をまとめて。色を選んでいなければパーツの色のまま
+  const ups = new Map(); for (const j of every) if (j.high) { const k = `${j.high}|${j.ink ?? ''}`; (ups.get(k) ?? ups.set(k, []).get(k)).push(j); }
+  for (const list of ups.values()) for (const t of raised(b, list, { ...sj, root: jobs.length ? sj.depth : 0 })) {
+    let to = surf; if (!sj.flat && list[0].ink) { let i = colors.indexOf(list[0].ink); if (i < 0) { i = colors.push(list[0].ink) - 1; inks[i] = { pos: [], nor: [] }; } to = inks[i]; }
+    for (const k of ['pos', 'nor']) for (const x of t[k]) to[k].push(x);
+  }
+  if (sj.flat) return geo({ pos: [...surf.pos, ...inks.flatMap((t) => t.pos)], nor: [...surf.nor, ...inks.flatMap((t) => t.nor)] });
   const out = geo(surf);
-  out.userData.ink = inks.map((t, i) => ({ color: colors[i], geo: geo(t) }));
+  if (inks.length) out.userData.ink = inks.map((t, i) => ({ color: colors[i], geo: geo(t) }));
   return out;
 }
 /** 墨「自動」の色：パーツの色を暗くした色 */

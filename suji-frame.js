@@ -1,6 +1,7 @@
 // スジボリの型の置き方（three を使わない）。型 1 つ s は、ブロックの座標（置き方 tf・ミラー・繰り返しを掛ける前。面で囲った形は面と同じ座標）で持つ：
 //   p 当てた点、n 当てた向き（面の外）、u 型の上の向き、fl 裏返し（左右の写し）、rot 向き（度）、size 大きさ（縦の半分）、wide 横の伸び、line 線の太さ、
 //   keep（false：大きさと一緒に太さも変わる）、type 型、cut 彫り方（box・trap・v）、through 裏まで、ink 墨の色（null 自動）、
+//   cut が 'up'：彫らずに盛る（high 高さ）、pts・off・closed 連続線（type が path。suji-pen.js）、
 //   g 組（同じ組の型は、ほかのブロック・反対側に置いた写し）、c 写しの印
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const mul = (a, k) => a.map((x) => x * k), len = (a) => Math.hypot(...a), unit = (a) => mul(a, 1 / (len(a) || 1)), sub = (a, k, b) => a.map((x, i) => x - k * b[i]);
@@ -17,7 +18,9 @@ export function moveStamp(s, M) {
   const det = dot(a, cross(b, c)), sg = det < 0 ? -1 : 1, cof = [cross(b, c), cross(c, a), cross(a, b)];   // （面の向きは、M の逆を転置した物で移る）
   const n1 = unit([0, 1, 2].map((i) => sg * (cof[0][i] * n[0] + cof[1][i] * n[1] + cof[2][i] * n[2]))), u0 = lin(M, u), r0 = lin(M, r), sy = len(u0) || 1, sx = len(r0) || 1;
   const u1 = unit(sub(u0, dot(u0, n1), n1)), fl = !!s.fl !== det < 0;
-  return { ...s, p: lin(M, s.p).map((x, i) => r6(x + M[12 + i])), n: n1.map(r6), u: u1.map(r6), fl, size: r6(s.size * sy), wide: r6((s.wide * sx) / sy), ...(s.keep === false ? { line: r6(s.line * Math.sqrt(sx * sy)) } : {}) };
+  const at = (p) => lin(M, p).map((x, i) => r6(x + M[12 + i])), nor = (n) => unit([0, 1, 2].map((i) => sg * (cof[0][i] * n[0] + cof[1][i] * n[1] + cof[2][i] * n[2]))).map(r6);
+  const pts = s.pts && { pts: s.pts.map((q) => ({ p: at(q.p), n: nor(q.n), ...(q.m ? { b: at(q.b), m: lin(M, q.m).map(r6) } : {}) })) };   // （連続線の点。suji-pen.js）
+  return { ...s, ...pts, p: at(s.p), n: n1.map(r6), u: u1.map(r6), fl, size: r6(s.size * sy), wide: r6((s.wide * sx) / sy), ...(s.keep === false ? { line: r6(s.line * Math.sqrt(sx * sy)) } : {}) };
 }
 /**
  * moveStamp(t, M) がちょうど v になる t（I は M の逆）。傾けて伸ばしたブロックでは、v を I で移しただけだと横の大きさが少しずれ、

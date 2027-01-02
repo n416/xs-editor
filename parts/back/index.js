@@ -30,7 +30,7 @@ const DEFAULT_PACK = 'backpack', DEFAULT_WING = 'wingblade';
 export const DEFAULT_RACK = 'wingrackrow';
 const add = (a, b, s = [1, 1, 1]) => [a[0] + b[0] * s[0], a[1] + b[1] * s[1], a[2] + b[2] * s[2]];
 const onPack = (pack, slot) => { const m = backById[pack.part].mounts ?? backById[DEFAULT_PACK].mounts; return add(pack.mov, m[slot] ?? m.back, pack.scal ?? [1, 1, 1]); };
-const onWing = (wing, slot) => { const m = backById[wing.part].mounts; return add([Math.abs(wing.mov[0]), wing.mov[1], wing.mov[2]], m[slot] ?? m.root, (wing.scal ?? [1, 1, 1]).map(Math.abs)); };
+const onWing = (wing, slot) => { const m = backById[wing.part]?.mounts ?? backById[DEFAULT_WING].mounts; return add([Math.abs(wing.mov[0]), wing.mov[1], wing.mov[2]], m[slot] ?? m.root, (wing.scal ?? [1, 1, 1]).map(Math.abs)); };
 /** 装備・エフェクトを付ける所（世界の座標、+x 側）：pack・wing は置いてあるバックパック・翼（無ければ null） */
 function mountOf(def, pack, wing) {
   if (def.slot === 'center') return AURA_AT.slice();

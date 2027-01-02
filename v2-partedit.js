@@ -2221,6 +2221,7 @@ export function initPartEdit(ctx) {
     const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
     if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return true; }
     if (mod && k === 'y') { e.preventDefault(); redo(); return true; }
+    if (mod && st.sj && ['c', 'v', 'd'].includes(k)) { if (!SUJI.clipKey(k)) return false; e.preventDefault(); return true; }   // （スジボリの間は、型をコピーして貼る）
     if (mod && k === 'd') { e.preventDefault(); copyBlock(false); return true; }
     if (mod) return false;
     if (st.sj && SUJI.key(k)) return true;
